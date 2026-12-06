@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -109,21 +110,49 @@ func loadBeadsYAML(beadsDir string) beadsYAML {
 }
 
 // userConfigYAMLPaths returns bd's user-level config.yaml files, highest
-// priority first: ~/.config/bd, the native user config dir, then the legacy
-// ~/.beads.
+// priority first: ~/.config/bd, bd's user config dir (bdUserConfigDir), then
+// the legacy ~/.beads.
 func userConfigYAMLPaths() []string {
 	var paths []string
 	home, homeErr := os.UserHomeDir()
 	if homeErr == nil && filepath.IsAbs(home) {
 		paths = append(paths, filepath.Join(home, ".config", "bd", "config.yaml"))
 	}
-	if native, err := os.UserConfigDir(); err == nil && filepath.IsAbs(native) {
+	if native, err := bdUserConfigDir(); err == nil && filepath.IsAbs(native) {
 		paths = append(paths, filepath.Join(native, "bd", "config.yaml"))
 	}
 	if homeErr == nil && filepath.IsAbs(home) {
 		paths = append(paths, filepath.Join(home, ".beads", "config.yaml"))
 	}
 	return paths
+}
+
+// bdUserConfigDir is bd's user config root (beads config.UserConfigDir):
+// os.UserConfigDir, except on darwin and ios, where bd follows the Unix rule
+// instead and never reads ~/Library/Application Support, which macOS 26 can
+// guard with a privacy prompt (beads #8533).
+func bdUserConfigDir() (string, error) {
+	return bdUserConfigDirFor(runtime.GOOS, os.Getenv, os.UserConfigDir)
+}
+
+// bdUserConfigDirFor is bdUserConfigDir with its inputs injected. On darwin
+// and ios it is $XDG_CONFIG_HOME when set (it must be absolute), else
+// $HOME/.config; elsewhere it is osUserConfigDir's answer.
+func bdUserConfigDirFor(goos string, getenv func(string) string, osUserConfigDir func() (string, error)) (string, error) {
+	if goos != "darwin" && goos != "ios" {
+		return osUserConfigDir()
+	}
+	if dir := getenv("XDG_CONFIG_HOME"); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", errors.New("path in $XDG_CONFIG_HOME is relative")
+		}
+		return dir, nil
+	}
+	home := getenv("HOME")
+	if home == "" {
+		return "", errors.New("neither $XDG_CONFIG_HOME nor $HOME are defined")
+	}
+	return home + "/.config", nil
 }
 
 func readYAMLFile(path string) map[string]any {

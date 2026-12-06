@@ -1,8 +1,10 @@
 package infrastructure
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -99,6 +101,63 @@ func TestBeadsYAML_LayerPrecedence(t *testing.T) {
 
 	t.Setenv("BD_DOLT_MODE", "env")
 	require.Equal(t, "env", loadBeadsYAML(beadsDir).get("dolt.mode"), "BD_* environment wins")
+}
+
+func TestBDUserConfigDirFor(t *testing.T) {
+	osDir := func() (string, error) { return "/os/config", nil }
+	osErr := errors.New("os config dir unavailable")
+	failingOSDir := func() (string, error) { return "", osErr }
+	env := func(vars map[string]string) func(string) string {
+		return func(name string) string { return vars[name] }
+	}
+
+	for _, goos := range []string{"darwin", "ios"} {
+		t.Run(goos, func(t *testing.T) {
+			dir, err := bdUserConfigDirFor(goos, env(map[string]string{"HOME": "/home/u"}), failingOSDir)
+			require.NoError(t, err)
+			require.Equal(t, "/home/u/.config", dir, "never ~/Library/Application Support")
+
+			dir, err = bdUserConfigDirFor(goos, env(map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/xdg"}), osDir)
+			require.NoError(t, err)
+			require.Equal(t, "/xdg", dir, "$XDG_CONFIG_HOME wins")
+
+			_, err = bdUserConfigDirFor(goos, env(map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "rel"}), osDir)
+			require.Error(t, err, "a relative $XDG_CONFIG_HOME is refused, not replaced by $HOME")
+
+			_, err = bdUserConfigDirFor(goos, env(nil), osDir)
+			require.Error(t, err, "neither $XDG_CONFIG_HOME nor $HOME")
+		})
+	}
+
+	for _, goos := range []string{"linux", "windows"} {
+		dir, err := bdUserConfigDirFor(goos, env(map[string]string{"HOME": "/home/u", "XDG_CONFIG_HOME": "/xdg"}), osDir)
+		require.NoError(t, err)
+		require.Equal(t, "/os/config", dir, "%s uses os.UserConfigDir", goos)
+		_, err = bdUserConfigDirFor(goos, env(nil), failingOSDir)
+		require.ErrorIs(t, err, osErr, "%s returns os.UserConfigDir's error", goos)
+	}
+}
+
+func TestBeadsYAML_MacOSIgnoresApplicationSupport(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("bd reads ~/Library/Application Support only as os.UserConfigDir on darwin")
+	}
+	home := isolateBeadsEnv(t)
+	beadsDir := newBeadsDir(t)
+	writeFile(t, home, "Library/Application Support/bd/config.yaml", "dolt:\n  mode: server\n  host: app-support-host\n")
+
+	for _, p := range userConfigYAMLPaths() {
+		require.NotContains(t, p, "Application Support")
+	}
+	require.Empty(t, loadBeadsYAML(beadsDir).get("dolt.host"), "bd no longer reads ~/Library/Application Support/bd/config.yaml")
+
+	xdg := filepath.Join(home, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	writeFile(t, xdg, "bd/config.yaml", "dolt:\n  host: xdg-host\n")
+	require.Equal(t, "xdg-host", loadBeadsYAML(beadsDir).get("dolt.host"), "$XDG_CONFIG_HOME/bd/config.yaml is read on macOS")
+
+	writeFile(t, home, ".config/bd/config.yaml", "dolt:\n  host: user-host\n")
+	require.Equal(t, "user-host", loadBeadsYAML(beadsDir).get("dolt.host"), "~/.config/bd wins over $XDG_CONFIG_HOME/bd")
 }
 
 func TestBeadsYAML_LocalConfigNeedsConfigYAML(t *testing.T) {
