@@ -234,8 +234,15 @@ func TestExecutor_ReadyMatchesBdReady(t *testing.T) {
 			WithIssue("child-of-deferred").
 			WithIssue("past-epic", testutil.IssueType("epic"), testutil.DeferUntil(past)).
 			WithIssue("child-of-past").
+			// Plain `bd defer` sets status deferred and no date: its children
+			// are not ready, its grandchildren are.
+			WithIssue("undated-epic", testutil.IssueType("epic"), testutil.Status("deferred")).
+			WithIssue("child-of-undated").
+			WithIssue("grandchild-of-undated").
 			WithDependency("child-of-deferred", "deferred-epic", "parent-child").
 			WithDependency("child-of-past", "past-epic", "parent-child").
+			WithDependency("child-of-undated", "undated-epic", "parent-child").
+			WithDependency("grandchild-of-undated", "child-of-undated", "parent-child").
 			WithBlockedCache("cached-blocked")
 	})
 	defer func() { _ = db.Close() }()
@@ -243,12 +250,13 @@ func TestExecutor_ReadyMatchesBdReady(t *testing.T) {
 	executor := newTestExecutor(t, db)
 	ready := executeIDs(t, executor, "ready = true")
 
-	for _, id := range []string{"plain", "decision", "unpinned-flag", "past-epic", "child-of-past"} {
+	for _, id := range []string{"plain", "decision", "unpinned-flag", "past-epic", "child-of-past", "grandchild-of-undated"} {
 		require.True(t, ready[id], "%s should be ready", id)
 	}
 	for _, id := range []string{
 		"in-progress", "pinned-flag", "ephemeral", "gate", "molecule", "message", "agent",
 		"cached-blocked", "self-deferred", "deferred-epic", "child-of-deferred",
+		"undated-epic", "child-of-undated",
 	} {
 		require.False(t, ready[id], "%s should not be ready", id)
 	}
@@ -257,7 +265,7 @@ func TestExecutor_ReadyMatchesBdReady(t *testing.T) {
 	for id := range ready {
 		require.False(t, notReady[id], "%s cannot be both ready and not ready", id)
 	}
-	require.Len(t, notReady, 16-len(ready), "ready = false is the complement of ready = true")
+	require.Len(t, notReady, 19-len(ready), "ready = false is the complement of ready = true")
 }
 
 // TestExecutor_SQLiteIsBlockedAndCustomStatuses adds current-beads columns
@@ -462,19 +470,26 @@ func TestDoltDialect_CurrentSchema_Ready(t *testing.T) {
 	insertCurrentIssue(t, db, "xb-child-of-deferred", "open", "task", nil)
 	insertCurrentIssue(t, db, "past-epic", "open", "epic", map[string]any{"defer_until": past})
 	insertCurrentIssue(t, db, "child-of-past", "open", "task", nil)
+	insertCurrentIssue(t, db, "undated-epic", "deferred", "epic", nil)
+	insertCurrentIssue(t, db, "child-of-undated", "open", "task", nil)
+	insertCurrentIssue(t, db, "grandchild-of-undated", "open", "task", nil)
 	insertTypedDep(t, db, "child-of-deferred", "deferred-epic", issueDependencyTargetColumn, "parent-child")
 	insertTypedDep(t, db, "xb-child-of-deferred", "deferred-epic", externalDependencyTargetColumn, "parent-child")
 	insertTypedDep(t, db, "child-of-past", "past-epic", issueDependencyTargetColumn, "parent-child")
+	insertTypedDep(t, db, "child-of-undated", "undated-epic", issueDependencyTargetColumn, "parent-child")
+	insertTypedDep(t, db, "grandchild-of-undated", "child-of-undated", issueDependencyTargetColumn, "parent-child")
 
 	executor := newDoltExecutor(t, db)
 
 	require.Equal(t, map[string]bool{
 		"plain": true, "decision": true, "triage": true, "past-epic": true, "child-of-past": true,
+		"grandchild-of-undated": true,
 	}, executeIDs(t, executor, "ready = true"))
 
 	notReady := executeIDs(t, executor, "ready = false")
-	require.Len(t, notReady, 11)
+	require.Len(t, notReady, 13)
 	require.True(t, notReady["xb-child-of-deferred"], "a deferred parent reached through depends_on_external defers the child")
+	require.True(t, notReady["child-of-undated"], "a parent deferred without a date (plain bd defer) defers the child")
 }
 
 // TestDoltDialect_PreIsBlocked_BlockedFallback covers the inlined

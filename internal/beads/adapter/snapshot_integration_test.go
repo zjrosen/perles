@@ -208,6 +208,14 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		bdReady := integrationIDs(integrationDecode[[]integrationRow](t, "bd ready",
 			w.bd(t, "--readonly", "ready", "--json", "--limit", "0")))
 		ready := integrationQuery(t, b, "ready = true")
+		if slices.Contains(bdReady, e.undatedDeferredChild) {
+			// bd ready hides the children of a parent deferred without a
+			// date from beads #8346 on (beads main after v1.4.0-rc.4);
+			// perles does with every bd.
+			t.Logf("bd %s predates beads #8346: its ready lists %s, the child of a parent deferred without a date",
+				w.bdVersion, e.undatedDeferredChild)
+			bdReady = integrationMinus(bdReady, []string{e.undatedDeferredChild})
+		}
 		require.Subset(t, ready, bdReady, "snapshot ready includes bd ready")
 		extra := integrationMinus(ready, bdReady)
 		for _, id := range extra {
@@ -229,6 +237,7 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		require.Subset(t, allowed, extra, "only the external-only issue differs")
 		require.Contains(t, ready, e.inReview, "a custom active status is ready")
 		require.NotContains(t, ready, e.deferredChild, "a deferred parent's child is not ready")
+		require.NotContains(t, ready, e.undatedDeferredChild, "the child of a parent deferred without a date is not ready")
 	})
 
 	t.Run("metadata", func(t *testing.T) {
@@ -750,7 +759,7 @@ func (w *integrationWorkspace) backend(t *testing.T, answer infrabeads.BDRunner)
 
 // integrationEdgeCases are the IDs of the parity workspace's issues that the
 // checks name. The issues that only set up a case (the other blockers, the
-// spawner and its child, the deferred parent) are integrationBuildEdgeCases'
+// spawner and its child, the deferred parents) are integrationBuildEdgeCases'
 // locals.
 type integrationEdgeCases struct {
 	blockedEpic, epicChild      string
@@ -761,6 +770,7 @@ type integrationEdgeCases struct {
 	blockedByClosed             string
 	pinned                      string
 	deferredChild               string
+	undatedDeferredChild        string
 	inReview                    string
 	wisp                        string
 	excludedOwner, withMetadata string
@@ -815,6 +825,11 @@ func integrationBuildEdgeCases(t *testing.T, w *integrationWorkspace) integratio
 	deferredParent := w.create(t, "deferred parent", "--type", "epic")
 	e.deferredChild = w.create(t, "child of the deferred parent", "--parent", deferredParent)
 	w.bd(t, "defer", deferredParent, "--until=2099-01-01")
+
+	// Plain `bd defer` sets status deferred and no date.
+	undatedParent := w.create(t, "parent deferred without a date", "--type", "epic")
+	e.undatedDeferredChild = w.create(t, "child of the undated deferred parent", "--parent", undatedParent)
+	w.bd(t, "defer", undatedParent)
 
 	e.inReview = w.create(t, "in review")
 	w.bd(t, "update", e.inReview, "--status", "in_review")

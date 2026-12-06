@@ -595,7 +595,7 @@ func (b *SQLBuilder) buildReadySQL(isReady bool) string {
 // readyExpression returns the AND-joined ready predicates for the issue alias:
 // open (or a custom status with category active), not pinned, not ephemeral,
 // not one of bd's excluded types, not deferred into the future, not blocked,
-// and no parent deferred into the future.
+// and no deferred parent.
 func (b *SQLBuilder) readyExpression(alias string) string {
 	status := alias + ".status = 'open'"
 	if b.schema.HasCustomStatuses {
@@ -619,7 +619,7 @@ func (b *SQLBuilder) readyExpression(alias string) string {
 		parts = append(parts, fmt.Sprintf("%s.id NOT IN (%s)", alias, b.blockedIDsSubquery()))
 	}
 
-	parts = append(parts, b.noFutureDeferredParentExpression(alias))
+	parts = append(parts, b.noDeferredParentExpression(alias))
 	return strings.Join(parts, " AND ")
 }
 
@@ -632,9 +632,10 @@ func (b *SQLBuilder) notFutureDeferredExpression(alias string) string {
 	return fmt.Sprintf("(%s.defer_until IS NULL OR datetime(%s.defer_until) <= datetime('now'))", alias, alias)
 }
 
-// noFutureDeferredParentExpression is true when no parent-child parent of the
-// issue is deferred into the future (beads issueops deferredChildrenQuery).
-func (b *SQLBuilder) noFutureDeferredParentExpression(alias string) string {
+// noDeferredParentExpression is true when no parent-child parent of the issue
+// is deferred: status deferred (plain `bd defer` sets no date), or a
+// defer_until in the future (beads sqlbuild.DeferredParentPredicate).
+func (b *SQLBuilder) noDeferredParentExpression(alias string) string {
 	future := "parent.defer_until > " + mysqlNow
 	if b.dialect != appbeads.DialectMySQL {
 		future = "datetime(parent.defer_until) > datetime('now')"
@@ -643,7 +644,7 @@ func (b *SQLBuilder) noFutureDeferredParentExpression(alias string) string {
   SELECT 1 FROM dependencies dp
   JOIN issues parent ON parent.id = %s
   WHERE dp.issue_id = %s.id AND dp.type = 'parent-child'
-  AND parent.defer_until IS NOT NULL AND %s
+  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND %s))
 )`, b.schema.DependencyTargetExpr("dp"), alias, future)
 }
 

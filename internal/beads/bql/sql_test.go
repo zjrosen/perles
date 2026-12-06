@@ -21,7 +21,7 @@ const sqliteReadyExpr = "i.status = 'open'" +
 	" AND i.id NOT IN (SELECT issue_id FROM blocked_issues_cache)" +
 	" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_id\n" +
 	"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-	"  AND parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')\n)"
+	"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')))\n)"
 
 func TestSQLBuilder_SimpleComparison(t *testing.T) {
 	tests := []struct {
@@ -711,7 +711,7 @@ const mysqlFallbackReadyExpr = "i.status = 'open'" +
 	" AND i.id NOT IN (" + mysqlFallbackBlockedSubquery + ")" +
 	" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_issue_id\n" +
 	"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-	"  AND parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()\n)"
+	"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()))\n)"
 
 // TestSQLBuilder_SchemaProbeStates checks blocked and ready SQL for each
 // combination of optional schema features the executor probes for.
@@ -735,7 +735,7 @@ AND EXISTS (
 	const externalDeferredParent = " AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n" +
 		"  JOIN issues parent ON parent.id = COALESCE(dp.depends_on_issue_id, dp.depends_on_external)\n" +
 		"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-		"  AND parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()\n)"
+		"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()))\n)"
 	const customOpenStatus = "(i.status = 'open' OR i.status IN (SELECT name FROM custom_statuses WHERE category = 'active'))"
 	const mysqlCommonReady = " AND (i.pinned = 0 OR i.pinned IS NULL)" +
 		" AND (i.ephemeral = 0 OR i.ephemeral IS NULL)" +
@@ -792,7 +792,7 @@ AND EXISTS (
 			wantReady: "(i.status = 'open'" + mysqlCommonReady + " AND i.is_blocked = 0" +
 				" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_issue_id\n" +
 				"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-				"  AND parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()\n))",
+				"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()))\n))",
 		},
 		{
 			name:        "sqlite unprobed uses blocked_issues_cache",
@@ -818,7 +818,7 @@ AND EXISTS (
 				" AND i.is_blocked = 0" +
 				" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_id\n" +
 				"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-				"  AND parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')\n))",
+				"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')))\n))",
 		},
 		{
 			name:    "sqlite without pinned and ephemeral columns skips those predicates",
@@ -834,7 +834,7 @@ AND EXISTS (
 				" AND i.id NOT IN (SELECT issue_id FROM blocked_issues_cache)" +
 				" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_id\n" +
 				"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
-				"  AND parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')\n))",
+				"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')))\n))",
 		},
 	}
 

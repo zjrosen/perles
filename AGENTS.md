@@ -675,8 +675,9 @@ tables) and re-probes after a missing-column error; a field whose column is abse
 on an old database) fails with `field "started" is not available in this beads database`.
 `blocked`/`ready` follow `bd blocked`/`bd ready`: `issues.is_blocked` when present, otherwise an
 inlined `blocks` check (Dolt) or `blocked_issues_cache` (SQLite); `ready` also requires status `open`
-or a custom `active` status, not pinned/ephemeral/future-deferred, no future-deferred parent, and
-not one of bd's internal types (`bql.ReadyExcludedTypes`). Dependency targets include
+or a custom `active` status, not pinned/ephemeral/future-deferred, no deferred parent (status
+`deferred`, which plain `bd defer` sets without a date, or a future `defer_until`), and not one of
+bd's internal types (`bql.ReadyExcludedTypes`). Dependency targets include
 `dependencies.depends_on_external` (cross-prefix edges) when that column exists. In an embedded
 workspace the snapshot's `is_blocked` comes from bd (the `bd blocked --json` listing, or the exact
 `bd blocked --flags --raw` on bd builds that have it), so it matches server mode except for stale
