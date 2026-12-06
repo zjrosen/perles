@@ -129,7 +129,7 @@ func TestParseBlockedListing_Fixtures(t *testing.T) {
 
 		ids, err := parseBlockedListing(out)
 		require.NoError(t, err)
-		require.Equal(t, listed, ids, "released bd lists no external-only row")
+		require.Equal(t, listed, ids, "bd older than 1.4.0 lists no external-only row")
 		require.Equal(t, blockedFixtureTruth, ids)
 	})
 }
@@ -483,7 +483,8 @@ func TestBlockedFlagSource_SupportLostAfterwards(t *testing.T) {
 }
 
 // TestBlockedFlagSource_ConcurrentFirstBuilds: builds racing on an untested
-// source (the scheduler and a lazy first build) send a released bd one probe.
+// source (the scheduler and a lazy first build) send a bd without --flags one
+// probe.
 func TestBlockedFlagSource_ConcurrentFirstBuilds(t *testing.T) {
 	listing := readFixture(t, blockedListingReleaseFixture)
 	var flagsCalls, listingCalls atomic.Int32

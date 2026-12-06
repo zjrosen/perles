@@ -22,8 +22,8 @@ package adapter
 // A `bd --version` it cannot parse fails the test, as does any other failure,
 // setup included. Parts of the parity test also skip, with a logged reason,
 // when the installed bd lacks what they check. The upgrade path needs
-// `blocked --flags --raw`, which the test asks bd for itself (no released bd
-// up to v1.3.2 has it). The export.exclude_owners and `bd schema` checks need
+// `blocked --flags --raw`, which the test asks bd for itself (bd has it from
+// v1.4.0-rc.1 on). The export.exclude_owners and `bd schema` checks need
 // bd >= 1.3.0, decided by the parsed version, as is the one ready difference
 // allowed on bd < 1.3.1: see integrationExcludeOwnersBD, integrationSchemaBD
 // and integrationActiveReadyBD. A release candidate of one of those versions
@@ -105,7 +105,7 @@ var integrationVersion = regexp.MustCompile(`\bversion v?(\d+\.\d+\.\d+(?:-[0-9A
 // TestSnapshotBackend_Integration_Parity builds every edge case of the
 // proposal's E16 in a real embedded workspace and checks the snapshot's
 // blocked and ready sets against bd's own answers, on the listing path
-// (forced, as on a released bd) and, when the installed bd has it, on the
+// (forced, as on bd older than 1.4.0) and, when the installed bd has it, on the
 // --flags --raw upgrade path. It also checks that the snapshot holds exactly
 // bd's issues (wisps excluded, export.exclude_owners neutralized without
 // touching config.yaml), that the real export, comments included, loads into
@@ -117,9 +117,9 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 	configBefore, err := os.ReadFile(configPath) //nolint:gosec // G304: the throwaway workspace's config
 	require.NoError(t, err)
 
-	// The listing path, forced: the --flags read is answered like a
-	// released bd, which rejects the flag.
-	b, rec := w.backend(t, integrationReleasedBD(w.run))
+	// The listing path, forced: the --flags read is answered like bd older
+	// than 1.4.0, which rejects the flag.
+	b, rec := w.backend(t, integrationBDWithoutFlags(w.run))
 	require.NoError(t, b.CheckCompatibility(), "the real export, blocked listing and statuses load into the snapshot")
 	require.Equal(t, 1, integrationBlockedReads(rec, true), "one --flags probe")
 	require.Equal(t, 1, integrationBlockedReads(rec, false), "then the bd blocked listing")
@@ -265,8 +265,8 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 			Stdin: strings.Join(all, "\n") + "\n",
 		})
 		if err != nil && (strings.Contains(err.Error(), "unknown flag: --flags") || strings.Contains(err.Error(), "unknown flag: --raw")) {
-			t.Skipf("bd %s rejects blocked --flags --raw as unknown flags (no released bd up to v1.3.2 has them): "+
-				"the upgrade path needs a bd built after beads 4450fe99b", w.bdVersion)
+			t.Skipf("bd %s rejects blocked --flags --raw as unknown flags (no 1.3.x release has them): "+
+				"the upgrade path needs bd v1.4.0-rc.1 or later, or a bd built after beads 4450fe99b", w.bdVersion)
 		}
 		require.NoError(t, err, "bd blocked --flags --raw")
 		var want []string
@@ -859,11 +859,11 @@ func integrationBuildEdgeCases(t *testing.T, w *integrationWorkspace) integratio
 	return e
 }
 
-// integrationReleasedBD makes run answer like a released bd, which has no
-// `blocked --flags`: the --flags read runs a bd command that has no --flags
+// integrationBDWithoutFlags makes run answer like bd older than 1.4.0, which
+// has no `blocked --flags`: the --flags read runs a bd command that has no --flags
 // either instead, so bd itself rejects it with "unknown flag: --flags" and
 // the backend's detection sees bd's real error.
-func integrationReleasedBD(run infrabeads.BDRunner) infrabeads.BDRunner {
+func integrationBDWithoutFlags(run infrabeads.BDRunner) infrabeads.BDRunner {
 	return func(ctx context.Context, req infrabeads.BDRequest) (string, error) {
 		if slices.Contains(req.Args, "--flags") {
 			req.Args = []string{"--readonly", "list", "--flags", "--raw", "--json"}

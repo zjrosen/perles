@@ -680,10 +680,10 @@ or a custom `active` status, not pinned/ephemeral/future-deferred, no deferred p
 bd's internal types (`bql.ReadyExcludedTypes`). Dependency targets include
 `dependencies.depends_on_external` (cross-prefix edges) when that column exists. In an embedded
 workspace the snapshot's `is_blocked` comes from bd (the `bd blocked --json` listing, or the exact
-`bd blocked --flags --raw` on bd builds that have it), so it matches server mode except for stale
-flags with no nameable blocker on the listing path. In both modes an issue blocked only by
-`external:` dependencies is not blocked and can be ready, which differs from `bd ready` on bd
-builds with bd's external-dependency policy (follow-up perles-v18).
+`bd blocked --flags --raw` on bd >= 1.4.0, from v1.4.0-rc.1), so it matches server mode except for
+stale flags with no nameable blocker on the listing path. In both modes an issue blocked only by
+`external:` dependencies is not blocked and can be ready, which differs from `bd ready` on
+bd >= 1.4.0, which applies bd's external-dependency policy (follow-up perles-v18).
 
 The `beads_rust` backend accepts `owner` but not `mol_type`, `acceptance_criteria`, `close_reason`,
 `started`, `closed` or `due`; `metadata.*` queries fail there because its issues table has no
@@ -954,8 +954,8 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
   `noms/LOCK`, so an idle perles holds no lock. Writes go through `bd`; a comment overlay gives
   `AddComment` read-after-write, and `ShowIssue` always runs `bd --readonly show`. Board queries lag
   a write by about one rebuild (1–2s, longer under sustained writes). The TUI builds the first
-  snapshot in `CheckCompatibility`; `perles daemon` builds nothing until a query. On released bd the
-  flags come from the `bd blocked --json` listing, whose one divergence from server mode is a stale
+  snapshot in `CheckCompatibility`; `perles daemon` builds nothing until a query. Before bd 1.4.0
+  the flags come from the `bd blocked --json` listing, whose one divergence from server mode is a stale
   flag with no nameable blocker; repair with `bd recompute-blocked` / `bd doctor --fix` where
   available. `export.exclude_owners` is neutralized for perles' export only (`BD_EXPORT_*` env);
   DB-stored values are not. The opt-in real-bd tests are in `CONTRIBUTING.md`

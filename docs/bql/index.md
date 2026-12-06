@@ -89,7 +89,7 @@ BQL follows bd's own definitions. `blocked = true` matches the issues `bd blocke
 
 `ready = true` matches `bd ready`: status `open` (or a custom status with category `active`, which `bd ready` counts from bd v1.3.1), not blocked, not pinned, not ephemeral, not deferred into the future, no deferred parent (one with status `deferred`, which plain `bd defer` sets without a date, or deferred into the future; bd ready hides the children of an undated deferred parent from beads after v1.4.0-rc.4, perles with every bd), and not one of bd's internal types (`gate`, `molecule`, `message`, `merge-request`, `rig`, `agent`, `role`). With `backend: beads_rust`, `ready` means open, unblocked and not deferred into the future, and `blocked` means having a `blocks` dependency on an open, in-progress, blocked or deferred issue.
 
-An issue whose only open blocker is an `external:` (cross-project) dependency is not blocked and can be ready, while bd builds that apply bd's external-dependency policy leave it out of `bd ready`. In an embedded Dolt workspace, perles takes the flags from `bd`, which matches server mode except for stale flags on released bd; see [Embedded Dolt workspaces](../configuration/index.md#embedded-dolt-workspaces) for the details.
+An issue whose only open blocker is an `external:` (cross-project) dependency is not blocked and can be ready, while bd 1.4.0 and later apply bd's external-dependency policy, which leaves it out of `bd ready`. In an embedded Dolt workspace, perles takes the flags from `bd`, which matches server mode except for stale flags on bd older than 1.4.0; see [Embedded Dolt workspaces](../configuration/index.md#embedded-dolt-workspaces) for the details.
 
 ### Metadata Fields
 

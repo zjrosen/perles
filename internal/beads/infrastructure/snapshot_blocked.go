@@ -20,15 +20,16 @@ import (
 // Two bd reads can answer, both --readonly and bounded by
 // snapshotSourceTimeout:
 //
-//   - The listing, `bd --readonly blocked --json`, on every released bd
-//     (>= 1.0.5). It lists the issues whose stored flag is set and for which
-//     bd can name a blocker. A set flag with no nameable blocker is a stale
-//     flag, the listing's only divergence from the column. Repair stale
-//     flags with bd recompute-blocked / bd doctor --fix where available.
+//   - The listing, `bd --readonly blocked --json`, on every bd (>= 1.0.5),
+//     and the only read before bd 1.4.0. It lists the issues whose stored
+//     flag is set and for which bd can name a blocker. A set flag with no
+//     nameable blocker is a stale flag, the listing's only divergence from
+//     the column. Repair stale flags with bd recompute-blocked / bd doctor
+//     --fix where available.
 //   - The upgrade, `bd --readonly blocked --flags --raw --json`, which answers
-//     the stored column itself for the IDs on stdin. It exists only on
-//     main-branch bd builds (no release up to v1.3.2 has it), so support is
-//     detected once per BlockedFlagSource.
+//     the stored column itself for the IDs on stdin. It exists from bd
+//     v1.4.0-rc.1 on (no 1.3.x release has it), so support is detected once
+//     per BlockedFlagSource.
 
 // blockedListingArgs is the listing: the blocked rows with their blockers.
 var blockedListingArgs = []string{"--readonly", "blocked", "--json"}
@@ -58,8 +59,8 @@ const (
 
 // BlockedFlagSource reads the issues whose stored is_blocked flag bd reports
 // set, for one snapshot backend. It remembers for its lifetime whether the
-// installed bd has `blocked --flags --raw`, so a released bd is sent the
-// failing probe at most once. It is safe for concurrent use. Create it with
+// installed bd has `blocked --flags --raw`, so a bd older than 1.4.0 is sent
+// the failing probe at most once. It is safe for concurrent use. Create it with
 // NewBlockedFlagSource; the zero value is not usable.
 type BlockedFlagSource struct {
 	run     BDRunner
@@ -187,8 +188,8 @@ func blockedFlagCandidates(issues []ExportIssue) []string {
 
 // parseBlockedListing parses `bd blocked --json`, an array of issues with
 // blocked_by, into the set of listed IDs minus the rows whose blocked_by
-// entries are all external: refs. Main-branch bd lists those through its
-// external-dependency policy although their stored flag is clear; released bd
+// entries are all external: refs. bd >= 1.4.0 lists those through its
+// external-dependency policy although their stored flag is clear; older bd
 // never lists them, so there the subtraction changes nothing. A row with an
 // empty blocked_by is kept: bd lists it for its stored flag.
 func parseBlockedListing(out string) (map[string]bool, error) {
