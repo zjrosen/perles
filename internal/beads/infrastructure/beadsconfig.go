@@ -143,7 +143,9 @@ func bdUserConfigDirFor(goos string, getenv func(string) string, osUserConfigDir
 		return osUserConfigDir()
 	}
 	if dir := getenv("XDG_CONFIG_HOME"); dir != "" {
-		if !filepath.IsAbs(dir) {
+		// darwin's filepath.IsAbs, independent of the host running this
+		// (tests exercise the darwin branch on Windows too).
+		if !strings.HasPrefix(dir, "/") {
 			return "", errors.New("path in $XDG_CONFIG_HOME is relative")
 		}
 		return dir, nil
