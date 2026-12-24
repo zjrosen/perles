@@ -6,7 +6,7 @@ hide:
 
 # Perles
 
-A terminal UI for [beads](https://github.com/steveyegge/beads) issue tracking powered by a custom **BQL (Beads Query Language)**. Search issues with boolean logic, filter by dates, traverse dependency trees, and build custom kanban views without leaving your terminal.
+A terminal UI for [beads](https://github.com/gastownhall/beads) issue tracking powered by a custom **BQL (Beads Query Language)**. Search issues with boolean logic, filter by dates, traverse dependency trees, and build custom kanban views without leaving your terminal.
 
 ![Search Mode](assets/search.png)
 

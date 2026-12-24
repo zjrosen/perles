@@ -210,8 +210,8 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		ready := integrationQuery(t, b, "ready = true")
 		if slices.Contains(bdReady, e.undatedDeferredChild) {
 			// bd ready hides the children of a parent deferred without a
-			// date from beads #8346 on (beads main after v1.4.0-rc.4);
-			// perles does with every bd.
+			// date from beads #8346 on (beads main; no release up to 1.4.2
+			// has it); perles does with every bd.
 			t.Logf("bd %s predates beads #8346: its ready lists %s, the child of a parent deferred without a date",
 				w.bdVersion, e.undatedDeferredChild)
 			bdReady = integrationMinus(bdReady, []string{e.undatedDeferredChild})

@@ -6,7 +6,7 @@ commands observed in this repository.
 
 ## Project Overview
 
-Perles is a terminal-based search and kanban board for [beads](https://github.com/steveyegge/beads)
+Perles is a terminal-based search and kanban board for [beads](https://github.com/gastownhall/beads)
 issue tracking, built in Go using the Bubble Tea TUI framework. It includes a
 **multi-agent AI orchestration system** for coordinating AI-powered development workflows.
 
@@ -1262,7 +1262,7 @@ broker.Close()
 ## Resources
 
 - [Bubble Tea Documentation](https://github.com/charmbracelet/bubbletea)
-- [Beads Issue Tracker](https://github.com/steveyegge/beads)
+- [Beads Issue Tracker](https://github.com/gastownhall/beads)
 - [Lipgloss Styling](https://github.com/charmbracelet/lipgloss)
 - [Orchestration V2 Docs](./internal/orchestration/v2/docs/README.md)
 - [Project README](./README.md)
