@@ -51,7 +51,7 @@ describe('Toast', () => {
       render(<Toast message="Test" onDismiss={onDismiss} />)
 
       // Advance timers by 5 seconds (auto-dismiss) + 200ms (animation)
-      await vi.advanceTimersByTimeAsync(5200)
+      await act(() => vi.advanceTimersByTimeAsync(5200))
 
       expect(onDismiss).toHaveBeenCalled()
     })
@@ -61,11 +61,11 @@ describe('Toast', () => {
       render(<Toast message="Test" duration={2000} onDismiss={onDismiss} />)
 
       // Should not be called yet
-      await vi.advanceTimersByTimeAsync(1500)
+      await act(() => vi.advanceTimersByTimeAsync(1500))
       expect(onDismiss).not.toHaveBeenCalled()
 
       // Advance past duration + animation
-      await vi.advanceTimersByTimeAsync(700)
+      await act(() => vi.advanceTimersByTimeAsync(700))
 
       expect(onDismiss).toHaveBeenCalled()
     })
@@ -74,7 +74,7 @@ describe('Toast', () => {
       const onDismiss = vi.fn()
       render(<Toast message="Test" duration={0} onDismiss={onDismiss} />)
 
-      await vi.advanceTimersByTimeAsync(10000)
+      await act(() => vi.advanceTimersByTimeAsync(10000))
 
       expect(onDismiss).not.toHaveBeenCalled()
     })

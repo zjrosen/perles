@@ -1,5 +1,6 @@
+import type { ReactElement } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, waitFor, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import FabricPanel from './FabricPanel'
 import type { FabricEvent, AgentsResponse } from '../types'
@@ -8,6 +9,12 @@ import type { FabricEvent, AgentsResponse } from '../types'
 const mockFetch = vi.fn()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ;(globalThis as any).fetch = mockFetch
+
+// Render, then let the agents fetch on mount settle inside act()
+async function renderSettled(ui: ReactElement) {
+  render(ui)
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
+}
 
 // Helper to create fabric events for testing
 function createChannelEvent(id: string, slug: string, title: string): FabricEvent {
@@ -136,20 +143,20 @@ describe('FabricPanel', () => {
   })
 
   describe('rendering', () => {
-    it('renders channel list from events', () => {
-      render(<FabricPanel events={sampleEvents} />)
+    it('renders channel list from events', async () => {
+      await renderSettled(<FabricPanel events={sampleEvents} />)
       // Use getAllByText since channel name appears in sidebar and header
       expect(screen.getAllByText('Tasks').length).toBeGreaterThan(0)
       expect(screen.getByText('General')).toBeInTheDocument()
     })
 
-    it('renders messages in selected channel', () => {
-      render(<FabricPanel events={sampleEvents} />)
+    it('renders messages in selected channel', async () => {
+      await renderSettled(<FabricPanel events={sampleEvents} />)
       expect(screen.getByText('Hello from coordinator')).toBeInTheDocument()
       expect(screen.getByText('Task assigned')).toBeInTheDocument()
     })
 
-    it('renders messages even when channel.created is missing', () => {
+    it('renders messages even when channel.created is missing', async () => {
       const partialEvents: FabricEvent[] = [
         {
           version: 1,
@@ -171,25 +178,25 @@ describe('FabricPanel', () => {
         },
       ]
 
-      render(<FabricPanel events={partialEvents} />)
+      await renderSettled(<FabricPanel events={partialEvents} />)
 
       expect(screen.getAllByText('Tasks').length).toBeGreaterThan(0)
       expect(screen.getByText('Recovered from partial log')).toBeInTheDocument()
     })
 
-    it('renders ChatInput at bottom of channel view', () => {
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+    it('renders ChatInput at bottom of channel view', async () => {
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
       // ChatInput should render with placeholder
       expect(screen.getByPlaceholderText('Message #Tasks...')).toBeInTheDocument()
     })
 
-    it('renders orphan replies instead of dropping them', () => {
+    it('renders orphan replies instead of dropping them', async () => {
       const orphanReplyEvents: FabricEvent[] = [
         createChannelEvent('ch-tasks', 'tasks', 'Tasks'),
         createReplyEvent('ch-tasks', 'missing-parent', 'reply-1', 'worker-1', 'Recovered orphan reply', 1),
       ]
 
-      render(<FabricPanel events={orphanReplyEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={orphanReplyEvents} workflowId="test-workflow" />)
 
       expect(screen.getByText('Recovered orphan reply')).toBeInTheDocument()
       expect(screen.getByText('Original message unavailable')).toBeInTheDocument()
@@ -199,7 +206,7 @@ describe('FabricPanel', () => {
 
   describe('agents fetching', () => {
     it('fetches agents when workflowId is provided', async () => {
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
@@ -209,7 +216,7 @@ describe('FabricPanel', () => {
     })
 
     it('does not fetch agents when workflowId is not provided', async () => {
-      render(<FabricPanel events={sampleEvents} />)
+      await renderSettled(<FabricPanel events={sampleEvents} />)
 
       // Wait a bit to ensure no fetch is made
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -217,7 +224,7 @@ describe('FabricPanel', () => {
     })
 
     it('updates isWorkflowActive from agents response', async () => {
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         // ChatInput should be enabled when isWorkflowActive is true
@@ -241,7 +248,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         const input = screen.getByPlaceholderText('Message #Tasks...')
@@ -264,7 +271,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(
+      await renderSettled(
         <FabricPanel
           events={sampleEvents}
           workflowId="archived-workflow"
@@ -283,7 +290,7 @@ describe('FabricPanel', () => {
     it('handleChannelSend calls /api/fabric/send-message with correct params', async () => {
       const user = userEvent.setup()
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       // Wait for agents to load
       await waitFor(() => {
@@ -338,7 +345,7 @@ describe('FabricPanel', () => {
     it('includes sessionPath when commenting on an archived session', async () => {
       const user = userEvent.setup()
 
-      render(
+      await renderSettled(
         <FabricPanel
           events={sampleEvents}
           workflowId="archived-workflow"
@@ -399,7 +406,7 @@ describe('FabricPanel', () => {
         },
       ]
 
-      render(<FabricPanel events={eventsWithThread} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={eventsWithThread} workflowId="test-workflow" />)
 
       // Wait for agents to load
       await waitFor(() => {
@@ -443,7 +450,7 @@ describe('FabricPanel', () => {
     it('passes workflowId to API calls correctly', async () => {
       const user = userEvent.setup()
 
-      render(<FabricPanel events={sampleEvents} workflowId="my-custom-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="my-custom-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
@@ -467,8 +474,8 @@ describe('FabricPanel', () => {
   })
 
   describe('ChatInput placement', () => {
-    it('ChatInput appears in channel view below message-list', () => {
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+    it('ChatInput appears in channel view below message-list', async () => {
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       // Find the channel input container
       const channelInputContainer = document.querySelector('.channel-input-container')
@@ -488,7 +495,7 @@ describe('FabricPanel', () => {
         createReplyEvent('ch-tasks', 'msg-1', 'reply-1', 'worker-1', 'This is a reply', 3),
       ]
 
-      render(<FabricPanel events={eventsWithThread} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={eventsWithThread} workflowId="test-workflow" />)
 
       // Click on the reply indicator to open thread panel
       const replyIndicator = screen.getByText('1 reply')
@@ -506,7 +513,7 @@ describe('FabricPanel', () => {
     it('allows opening a thread to add the first comment', async () => {
       const user = userEvent.setup()
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       const addCommentButton = screen.getByRole('button', {
         name: /comment on message from coordinator/i,
@@ -566,7 +573,7 @@ describe('FabricPanel', () => {
           createGenericEvent(type, 'ch-test'),
         ]
 
-        render(<FabricPanel events={events} />)
+        await renderSettled(<FabricPanel events={events} />)
 
         // Switch to events tab to see the event list
         const eventsTab = screen.getByText('Events')
@@ -587,7 +594,7 @@ describe('FabricPanel', () => {
         createGenericEvent('unknown.event.type', 'ch-test'),
       ]
 
-      render(<FabricPanel events={events} />)
+      await renderSettled(<FabricPanel events={events} />)
 
       // Switch to events tab
       const eventsTab = screen.getByText('Events')
@@ -609,7 +616,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         // Should disable input when fetch fails
@@ -637,7 +644,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
@@ -674,7 +681,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
@@ -709,7 +716,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
@@ -747,7 +754,7 @@ describe('FabricPanel', () => {
         return Promise.reject(new Error('Unknown endpoint'))
       })
 
-      render(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
+      await renderSettled(<FabricPanel events={sampleEvents} workflowId="test-workflow" />)
 
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith(
