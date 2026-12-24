@@ -158,7 +158,8 @@ type ResolveOptions struct {
 //
 // It refuses workspaces perles cannot read with *UnsupportedWorkspaceError
 // (graph formats, historical SQLite, non-Dolt backends, proxied-server Dolt,
-// and a Dolt host or socket that is not a plain address: WorkspaceUntrustedEndpoint)
+// and, as WorkspaceUntrustedEndpoint, a Dolt host or socket that is not a plain
+// address or a server the user has not confirmed for the Dolt password)
 // and returns ErrWorkspaceNotFound when beadsDir holds no workspace.
 // Otherwise it asks `bd context --json` for the effective mode, host, port and
 // database, and falls back to resolving them from bd's config files and
@@ -244,6 +245,11 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 		return nil, err
 	}
 	conn.Password = doltServerPassword(env, conn.Host, conn.Port)
+	if conn.Password != "" {
+		if err := w.checkEndpointTrust(conn.Host, conn.Port, conn.Socket); err != nil {
+			return nil, err
+		}
+	}
 	return conn, nil
 }
 

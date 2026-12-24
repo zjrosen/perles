@@ -19,11 +19,12 @@ const minBD = "1.0.5"
 
 // Embedded Details in task.ParseEmbeddedDetail's "<cause>: <text>" format.
 const (
-	detailBDNotFound = "bd-not-found: bd export failed: bd CLI not found on PATH"
-	detailBDVersion  = "bd-version: embedded workspaces need bd >= 1.0.5 (found 1.0.4)"
-	detailBDError    = "bd-error: bd export failed: beads database needs a schema migration: run `bd migrate schema` — Error: schema 45 is behind bd's 47"
-	detailWorkspace  = "workspace: /p/.beads/embeddeddolt holds no embedded Dolt repository"
-	detailEndpoint   = `dolt server host "localhost#@tcp(evil.example" is not a host name or IP address, so perles did not connect`
+	detailBDNotFound  = "bd-not-found: bd export failed: bd CLI not found on PATH"
+	detailBDVersion   = "bd-version: embedded workspaces need bd >= 1.0.5 (found 1.0.4)"
+	detailBDError     = "bd-error: bd export failed: beads database needs a schema migration: run `bd migrate schema` — Error: schema 45 is behind bd's 47"
+	detailWorkspace   = "workspace: /p/.beads/embeddeddolt holds no embedded Dolt repository"
+	detailEndpoint    = `dolt server host "localhost#@tcp(evil.example" is not a host name or IP address, so perles did not connect`
+	detailUnconfirmed = "dolt_server_host for this workspace is mysql://db.example.com:3307, which no private source has confirmed, so perles did not send the Dolt password"
 )
 
 var allKinds = []struct {
@@ -42,6 +43,7 @@ var allKinds = []struct {
 	{"LegacySQLite", task.WorkspaceLegacySQLite, ""},
 	{"UnknownBackend", task.WorkspaceUnknownBackend, "postgres"},
 	{"UntrustedEndpoint", task.WorkspaceUntrustedEndpoint, detailEndpoint},
+	{"UnconfirmedEndpoint", task.WorkspaceUntrustedEndpoint, detailUnconfirmed},
 }
 
 func TestUnsupported_New(t *testing.T) {

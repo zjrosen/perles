@@ -971,7 +971,11 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
   the `bd_errors.go` hint, `workspace`) before the server-mode steps. A server-mode Dolt host or
   socket that is not a plain address (`localhost#@tcp(evil.example`, which go-sql-driver's DSN
   grammar would read as another server) gets it too, as `task.WorkspaceUntrustedEndpoint`
-  (`endpoint.go`); perles connects through `mysql.NewConnector`, never a DSN string. An unreachable
+  (`endpoint.go`); perles connects through `mysql.NewConnector`, never a DSN string. So does a
+  non-loopback server that only the project's files name when there is a password to send (bd
+  1.4.0's endpoint trust, #7887): it needs the shell's `BEADS_DOLT_SERVER_HOST`, a `dolt.host` from
+  the shell or user config, or bd's pin in `~/.config/beads/trusted-endpoints.json`, which perles
+  only reads. An unreachable
   server and an older beads version each have their own screen
 - Auto-refresh watches `beads.db`/`beads.db-wal` (beads_rust) or `.beads/last-touched` (beads
   server mode; `bd dep add`/`bd label add` don't touch it, follow-up perles-chl). Embedded workspaces

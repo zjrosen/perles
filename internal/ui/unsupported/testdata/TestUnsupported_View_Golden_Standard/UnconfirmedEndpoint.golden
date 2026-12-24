@@ -1,0 +1,24 @@
+                                                                                
+                                   \│/                                          
+       ╔═══════╗   ╔═══════╗   ╔════╲   │   ╱════╗   ╔═══════╗   ╔═══════╗      
+       ║       ╠═══╣       ╠═══╣     ╲  │  ╱     ╠═══╣       ╠═══╣       ║      
+       ║       ╠═══╣       ╠═══╣     ╱  │  ╲     ╠═══╣       ╠═══╣       ║      
+       ╚═══════╝   ╚═══════╝   ╚════╱   │   ╲════╝   ╚═══════╝   ╚═══════╝      
+                                   /│\                                          
+                                                                                
+                                                                                
+                 Oh no! Looks like there's a break in the chain!                
+                                                                                
+              Perles did not connect to this project's Dolt server:             
+  dolt_server_host for this workspace is mysql://db.example.com:3307, which no  
+     private source has confirmed, so perles did not send the Dolt password     
+                                                                                
+    Check where the server is set (.beads/metadata.json, .beads/config.yaml).   
+    If it is the one you mean, name it in your shell and start perles again:    
+                      export BEADS_DOLT_SERVER_HOST=<host>                      
+                                                                                
+      A bd command run with it set also records the server as trusted here.     
+                                                                                
+                                                                                
+                                 Press q to quit                                
+                                                                                

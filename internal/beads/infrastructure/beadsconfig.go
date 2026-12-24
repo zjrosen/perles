@@ -80,8 +80,9 @@ func LoadMetadata(beadsDir string) (*BeadsMetadata, error) {
 // the workspace. Keys may be nested (dolt: {mode: server}) or flat
 // (dolt.mode: server); both spellings resolve.
 type beadsYAML struct {
-	layers []map[string]any // highest priority first
-	env    beadsEnv         // where BD_* overrides are read; zero = process environment
+	layers  []map[string]any // highest priority first
+	project []bool           // whether layers[i] is a workspace file, not a user-level one
+	env     beadsEnv         // where BD_* overrides are read; zero = process environment
 }
 
 // loadBeadsYAML loads the config.yaml layers bd reads for beadsDir. Files that
@@ -93,11 +94,12 @@ func loadBeadsYAML(beadsDir string) beadsYAML {
 		// bd merges config.local.yaml only when a config.yaml sits beside it.
 		paths = append(paths, filepath.Join(beadsDir, "config.local.yaml"), workspaceConfig)
 	}
+	projectFiles := len(paths)
 	paths = append(paths, userConfigYAMLPaths()...)
 
 	var y beadsYAML
 	seen := make(map[string]bool, len(paths))
-	for _, p := range paths {
+	for i, p := range paths {
 		p = filepath.Clean(p)
 		if seen[p] {
 			continue
@@ -105,6 +107,7 @@ func loadBeadsYAML(beadsDir string) beadsYAML {
 		seen[p] = true
 		if m := readYAMLFile(p); m != nil {
 			y.layers = append(y.layers, m)
+			y.project = append(y.project, i < projectFiles)
 		}
 	}
 	return y
@@ -201,6 +204,34 @@ func (y beadsYAML) get(key string) string {
 		}
 	}
 	return ""
+}
+
+// fromProject mirrors bd's config.IsFromProjectConfig: whether key's value is
+// the workspace's (a BD_* line in .beads/.env, or the project config.yaml or
+// config.local.yaml) rather than the user's (the shell, or a user-level
+// config.yaml that holds the value in effect). An unset key is not the
+// project's.
+func (y beadsYAML) fromProject(key string) bool {
+	key = strings.ToLower(key)
+	if v, fromDotenv := y.env.lookup(bdEnvKey(key)); v != "" {
+		return fromDotenv
+	}
+	inProject, userValue := false, ""
+	for i, layer := range y.layers {
+		v, ok := lookupYAMLKey(layer, key)
+		if !ok {
+			continue
+		}
+		if y.project[i] {
+			inProject = true
+		} else if userValue == "" {
+			userValue = strings.TrimSpace(yamlScalarString(v))
+		}
+	}
+	if !inProject {
+		return false
+	}
+	return userValue == "" || userValue != y.get(key)
 }
 
 // getBool parses key as a boolean (strconv.ParseBool), reporting false when it
