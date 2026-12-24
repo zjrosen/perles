@@ -716,7 +716,8 @@ const mysqlFallbackReadyExpr = "i.status = 'open'" +
 // TestSQLBuilder_SchemaProbeStates checks blocked and ready SQL for each
 // combination of optional schema features the executor probes for.
 func TestSQLBuilder_SchemaProbeStates(t *testing.T) {
-	const isBlockedExpr = "(i.is_blocked = 1 AND i.status NOT IN ('closed', 'pinned'))"
+	const trustedFlag = "(i.is_blocked = 1 AND EXISTS (SELECT 1 FROM dependencies fd WHERE fd.issue_id = i.id AND fd.type IN ('blocks', 'parent-child', 'conditional-blocks', 'waits-for')))"
+	const isBlockedExpr = "(" + trustedFlag + " AND i.status NOT IN ('closed', 'pinned'))"
 
 	// Dolt with custom_statuses and depends_on_external but no is_blocked
 	// (beads migrations 0041-0045): the blocked_issues view from 0045 with
@@ -779,7 +780,7 @@ AND EXISTS (
 				HasCustomTypes:       true,
 			},
 			wantBlocked: isBlockedExpr,
-			wantReady:   "(" + customOpenStatus + mysqlCommonReady + " AND i.is_blocked = 0" + externalDeferredParent + ")",
+			wantReady:   "(" + customOpenStatus + mysqlCommonReady + " AND NOT " + trustedFlag + externalDeferredParent + ")",
 		},
 		{
 			name:    "mysql is_blocked without custom statuses or external",
@@ -789,7 +790,7 @@ AND EXISTS (
 				HasIsBlocked:     true,
 			},
 			wantBlocked: isBlockedExpr,
-			wantReady: "(i.status = 'open'" + mysqlCommonReady + " AND i.is_blocked = 0" +
+			wantReady: "(i.status = 'open'" + mysqlCommonReady + " AND NOT " + trustedFlag +
 				" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_issue_id\n" +
 				"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
 				"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND parent.defer_until > UTC_TIMESTAMP()))\n))",
@@ -815,7 +816,7 @@ AND EXISTS (
 				" AND (i.ephemeral = 0 OR i.ephemeral IS NULL)" +
 				" AND i.issue_type NOT IN (" + readyExcludedTypesSQL + ")" +
 				" AND (i.defer_until IS NULL OR datetime(i.defer_until) <= datetime('now'))" +
-				" AND i.is_blocked = 0" +
+				" AND NOT " + trustedFlag +
 				" AND NOT EXISTS (\n  SELECT 1 FROM dependencies dp\n  JOIN issues parent ON parent.id = dp.depends_on_id\n" +
 				"  WHERE dp.issue_id = i.id AND dp.type = 'parent-child'\n" +
 				"  AND (parent.status = 'deferred' OR (parent.defer_until IS NOT NULL AND datetime(parent.defer_until) > datetime('now')))\n))",

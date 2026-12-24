@@ -523,9 +523,26 @@ func (b *SQLBuilder) blockingStatusExpr(alias string) string {
 }
 
 // isBlockedFlagExpr mirrors bd blocked (beads issueops GetBlockedIssuesInTx):
-// the maintained is_blocked flag, excluding closed and pinned issues.
+// the maintained is_blocked flag, trusted (trustedBlockedFlagExpr), excluding
+// closed and pinned issues.
 func isBlockedFlagExpr(alias string) string {
-	return fmt.Sprintf("(%s.is_blocked = 1 AND %s.status NOT IN ('closed', 'pinned'))", alias, alias)
+	return fmt.Sprintf("(%s AND %s.status NOT IN ('closed', 'pinned'))", trustedBlockedFlagExpr(alias), alias)
+}
+
+// readyAffectingDepTypes are the dependency types through which bd sets an
+// issue's own is_blocked flag (beads types.ReadyAffectingDependencyTypes).
+const readyAffectingDepTypes = "'blocks', 'parent-child', 'conditional-blocks', 'waits-for'"
+
+// trustedBlockedFlagExpr is true when the issue's is_blocked flag is set and
+// the issue is the source of a ready-affecting dependency, the only issues bd's
+// recompute can mark. A flag on any other issue is stale (an outside merge, a
+// failed recompute): bd >= 1.4.0 lists the issue in bd ready again (GH#3268,
+// sqlbuild OwnReadyAffectingEdgeSQL), and bd blocked names no blocker for it.
+// An embedded snapshot only carries flags for such issues to begin with
+// (infrastructure blockedFlagCandidates), so both modes agree.
+func trustedBlockedFlagExpr(alias string) string {
+	return fmt.Sprintf("(%s.is_blocked = 1 AND EXISTS (SELECT 1 FROM dependencies fd WHERE fd.issue_id = %s.id AND fd.type IN (%s)))",
+		alias, alias, readyAffectingDepTypes)
 }
 
 // doltBlockedSubquery returns the inlined SQL for finding blocked issues in
@@ -613,8 +630,8 @@ func (b *SQLBuilder) readyExpression(alias string) string {
 	parts = append(parts, b.notFutureDeferredExpression(alias))
 
 	if b.schema.HasIsBlocked {
-		// bd ready reads the maintained flag directly.
-		parts = append(parts, alias+".is_blocked = 0")
+		// bd ready reads the maintained flag, except where it is stale.
+		parts = append(parts, "NOT "+trustedBlockedFlagExpr(alias))
 	} else {
 		parts = append(parts, fmt.Sprintf("%s.id NOT IN (%s)", alias, b.blockedIDsSubquery()))
 	}

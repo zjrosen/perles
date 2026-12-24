@@ -274,18 +274,23 @@ func TestExecutor_ReadyMatchesBdReady(t *testing.T) {
 func TestExecutor_SQLiteIsBlockedAndCustomStatuses(t *testing.T) {
 	db := setupDB(t, func(b *testutil.Builder) *testutil.Builder {
 		return b.
+			WithIssue("blocker").
 			WithIssue("flagged").
 			WithIssue("flagged-closed", testutil.Status("closed")).
 			WithIssue("flagged-pinned", testutil.Status("pinned")).
+			WithIssue("stale-flag").
 			WithIssue("cache-only").
 			WithIssue("triage", testutil.Status("triage")).
 			WithIssue("review", testutil.Status("review")).
+			WithDependency("flagged", "blocker", "blocks").
+			WithDependency("flagged-closed", "blocker", "blocks").
+			WithDependency("flagged-pinned", "blocker", "blocks").
 			WithBlockedCache("cache-only")
 	})
 	defer func() { _ = db.Close() }()
 
 	execSQL(t, db, "ALTER TABLE issues ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0")
-	execSQL(t, db, "UPDATE issues SET is_blocked = 1 WHERE id IN ('flagged', 'flagged-closed', 'flagged-pinned')")
+	execSQL(t, db, "UPDATE issues SET is_blocked = 1 WHERE id IN ('flagged', 'flagged-closed', 'flagged-pinned', 'stale-flag')")
 	execSQL(t, db, "CREATE TABLE custom_statuses (name TEXT PRIMARY KEY, category TEXT NOT NULL DEFAULT 'unspecified')")
 	addCustomStatus(t, db, "triage", "active")
 	addCustomStatus(t, db, "review", "wip")
@@ -301,12 +306,14 @@ func TestExecutor_SQLiteIsBlockedAndCustomStatuses(t *testing.T) {
 	require.True(t, notBlocked["flagged-closed"])
 	require.True(t, notBlocked["flagged-pinned"])
 	require.True(t, notBlocked["cache-only"], "blocked_issues_cache is ignored once is_blocked exists")
+	require.True(t, notBlocked["stale-flag"], "a flag on an issue with no blocking dependency is stale")
 
 	ready := executeIDs(t, executor, "ready = true")
 	require.True(t, ready["triage"], "custom status with category active is ready")
 	require.False(t, ready["review"], "custom status with category wip is not ready")
 	require.True(t, ready["cache-only"])
 	require.False(t, ready["flagged"])
+	require.True(t, ready["stale-flag"], "bd >= 1.4.0 lists an issue with a stale flag in bd ready (GH#3268)")
 }
 
 func TestExecutor_NewFields(t *testing.T) {
@@ -433,15 +440,24 @@ func TestDoltDialect_CurrentSchema_BlockedUsesIsBlocked(t *testing.T) {
 	insertCurrentIssue(t, db, "flagged", "open", "task", map[string]any{"is_blocked": 1})
 	insertCurrentIssue(t, db, "flagged-closed", "closed", "task", map[string]any{"is_blocked": 1})
 	insertCurrentIssue(t, db, "flagged-pinned", "pinned", "task", map[string]any{"is_blocked": 1})
+	for _, id := range []string{"flagged", "flagged-closed", "flagged-pinned"} {
+		insertTypedDep(t, db, id, "blocker", issueDependencyTargetColumn, "blocks")
+	}
 	// A blocks edge without the flag: bd's flag is the source of truth.
 	insertCurrentIssue(t, db, "edge-only", "open", "task", nil)
 	insertTypedDep(t, db, "edge-only", "blocker", issueDependencyTargetColumn, "blocks")
+	// A flag with no blocking dependency is stale: bd's recompute never sets
+	// it there, and bd >= 1.4.0 ignores it (GH#3268).
+	insertCurrentIssue(t, db, "stale-flag", "open", "task", map[string]any{"is_blocked": 1})
+	insertCurrentIssue(t, db, "related-only", "open", "task", map[string]any{"is_blocked": 1})
+	insertTypedDep(t, db, "related-only", "blocker", issueDependencyTargetColumn, "related")
 
 	executor := newDoltExecutor(t, db)
 
 	require.Equal(t, map[string]bool{"flagged": true}, executeIDs(t, executor, "blocked = true"))
 	require.Equal(t, map[string]bool{
 		"blocker": true, "flagged-closed": true, "flagged-pinned": true, "edge-only": true,
+		"stale-flag": true, "related-only": true,
 	}, executeIDs(t, executor, "blocked = false"))
 }
 
@@ -460,6 +476,8 @@ func TestDoltDialect_CurrentSchema_Ready(t *testing.T) {
 	insertCurrentIssue(t, db, "review", "review", "task", nil)
 	insertCurrentIssue(t, db, "hooked", "hooked", "task", nil)
 	insertCurrentIssue(t, db, "flagged", "open", "task", map[string]any{"is_blocked": 1})
+	insertTypedDep(t, db, "flagged", "plain", issueDependencyTargetColumn, "blocks")
+	insertCurrentIssue(t, db, "stale-flag", "open", "task", map[string]any{"is_blocked": 1})
 	insertCurrentIssue(t, db, "pinned-flag", "open", "task", map[string]any{"pinned": 1})
 	insertCurrentIssue(t, db, "ephemeral", "open", "task", map[string]any{"ephemeral": 1})
 	insertCurrentIssue(t, db, "gate", "open", "gate", nil)
@@ -483,7 +501,7 @@ func TestDoltDialect_CurrentSchema_Ready(t *testing.T) {
 
 	require.Equal(t, map[string]bool{
 		"plain": true, "decision": true, "triage": true, "past-epic": true, "child-of-past": true,
-		"grandchild-of-undated": true,
+		"grandchild-of-undated": true, "stale-flag": true,
 	}, executeIDs(t, executor, "ready = true"))
 
 	notReady := executeIDs(t, executor, "ready = false")

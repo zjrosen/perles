@@ -673,7 +673,9 @@ and always in `perles daemon`, an in-memory registry is used.
 schema once per connection (`issues`/`dependencies` columns, `custom_statuses`/`custom_types`
 tables) and re-probes after a missing-column error; a field whose column is absent (e.g. `started`
 on an old database) fails with `field "started" is not available in this beads database`.
-`blocked`/`ready` follow `bd blocked`/`bd ready`: `issues.is_blocked` when present, otherwise an
+`blocked`/`ready` follow `bd blocked`/`bd ready`: `issues.is_blocked` when present (trusted only on
+an issue that has a `blocks`, `parent-child`, `conditional-blocks` or `waits-for` dependency; a flag
+anywhere else is stale and ignored, as bd >= 1.4.0 does, GH#3268), otherwise an
 inlined `blocks` check (Dolt) or `blocked_issues_cache` (SQLite); `ready` also requires status `open`
 or a custom `active` status, not pinned/ephemeral/future-deferred, no deferred parent (status
 `deferred`, which plain `bd defer` sets without a date, or a future `defer_until`), and not one of
