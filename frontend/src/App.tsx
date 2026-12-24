@@ -1,8 +1,24 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import type { Session } from './types'
 import SessionLoader from './components/SessionLoader'
 import SessionViewer from './components/SessionViewer'
 import './App.css'
+
+async function fetchSession(path: string): Promise<Session> {
+  const res = await fetch('/api/load-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path })
+  })
+
+  const data = await res.json()
+
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load session')
+  }
+
+  return data
+}
 
 function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -20,18 +36,39 @@ function App() {
   const intervalRef = useRef<number | null>(null)
   const isPollingRef = useRef<boolean>(false)
 
+  const loadSession = useCallback((path: string) =>
+    fetchSession(path).then(
+      data => {
+        setSession(data)
+        setError(null)
+        setLastRefreshed(new Date())
+
+        // Update URL with session path
+        const url = new URL(window.location.href)
+        url.searchParams.set('path', path)
+        window.history.replaceState({}, '', url.toString())
+      },
+      err => setError(err instanceof Error ? err.message : 'Unknown error')
+    ), [])
+
+  const handleLoad = (path: string) => {
+    setError(null)
+    return loadSession(path)
+  }
+
   // Load session from URL param on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const pathFromUrl = params.get('path')
     if (pathFromUrl) {
-      handleLoad(pathFromUrl).finally(() => setInitialLoading(false))
+      loadSession(pathFromUrl).finally(() => setInitialLoading(false))
     }
-  }, [])
+  }, [loadSession])
 
   // Polling interval for session data refresh
+  const sessionPath = session?.path
   useEffect(() => {
-    if (!session) {
+    if (!sessionPath) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current)
         intervalRef.current = null
@@ -43,7 +80,7 @@ function App() {
       if (isPollingRef.current) return
       isPollingRef.current = true
       try {
-        await handleLoad(session.path)
+        await loadSession(sessionPath)
       } finally {
         isPollingRef.current = false
       }
@@ -58,7 +95,7 @@ function App() {
           clearInterval(intervalRef.current)
           intervalRef.current = null
         }
-      } else if (session?.path) {
+      } else {
         // Restart polling and do immediate refresh
         poll()
         intervalRef.current = window.setInterval(poll, 5000)
@@ -74,7 +111,7 @@ function App() {
         intervalRef.current = null
       }
     }
-  }, [session?.path])
+  }, [sessionPath, loadSession])
 
   // Real-time timestamp updates every second
   useEffect(() => {
@@ -82,33 +119,6 @@ function App() {
     const timer = setInterval(() => forceUpdate(n => n + 1), 1000)
     return () => clearInterval(timer)
   }, [lastRefreshed])
-
-  const handleLoad = async (path: string) => {
-    setError(null)
-    try {
-      const res = await fetch('/api/load-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path })
-      })
-      
-      const data = await res.json()
-      
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to load session')
-      }
-      
-      setSession(data)
-      setLastRefreshed(new Date())
-
-      // Update URL with session path
-      const url = new URL(window.location.href)
-      url.searchParams.set('path', path)
-      window.history.replaceState({}, '', url.toString())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error')
-    }
-  }
 
   const handleClear = () => {
     setSession(null)

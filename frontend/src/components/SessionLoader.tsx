@@ -38,42 +38,41 @@ export default function SessionLoader({ onLoad, error }: Props) {
   const [expandedDates, setExpandedDates] = useState<Set<string>>(new Set())
 
   useEffect(() => {
+    const fetchSessions = async () => {
+      try {
+        const res = await fetch('/api/sessions')
+      
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({}))
+          throw new Error(errorData.error || `Server returned ${res.status}`)
+        }
+      
+        const data = await res.json()
+      
+        if (!data.apps) {
+          throw new Error('Invalid response: missing apps array')
+        }
+      
+        setSessions(data)
+      
+        // Auto-expand first app if there's only one
+        if (data.apps.length === 1) {
+          setExpandedApps(new Set([data.apps[0].name]))
+          // Auto-expand first date
+          if (data.apps[0].dates.length > 0) {
+            setExpandedDates(new Set([`${data.apps[0].name}/${data.apps[0].dates[0].date}`]))
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch sessions:', err)
+        setFetchError(err instanceof Error ? err.message : 'Failed to load sessions')
+      } finally {
+        setLoading(false)
+      }
+    }
+
     fetchSessions()
   }, [])
-
-  const fetchSessions = async () => {
-    try {
-      setFetchError(null)
-      const res = await fetch('/api/sessions')
-      
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}))
-        throw new Error(errorData.error || `Server returned ${res.status}`)
-      }
-      
-      const data = await res.json()
-      
-      if (!data.apps) {
-        throw new Error('Invalid response: missing apps array')
-      }
-      
-      setSessions(data)
-      
-      // Auto-expand first app if there's only one
-      if (data.apps.length === 1) {
-        setExpandedApps(new Set([data.apps[0].name]))
-        // Auto-expand first date
-        if (data.apps[0].dates.length > 0) {
-          setExpandedDates(new Set([`${data.apps[0].name}/${data.apps[0].dates[0].date}`]))
-        }
-      }
-    } catch (err) {
-      console.error('Failed to fetch sessions:', err)
-      setFetchError(err instanceof Error ? err.message : 'Failed to load sessions')
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const toggleApp = (appName: string) => {
     setExpandedApps(prev => {

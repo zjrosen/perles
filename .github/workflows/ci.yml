@@ -25,6 +25,14 @@ jobs:
       - name: Build
         run: make build
 
+      - name: Frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Frontend test
+        working-directory: frontend
+        run: npm run test:run
+
       - name: Test
         run: make test
 

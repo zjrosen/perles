@@ -11,6 +11,7 @@ interface MentionState {
   triggerPosition: number    // Cursor position where @ was typed
   query: string              // Text after @ for filtering
   cursorIndex: number        // Selected item in autocomplete list
+  anchorRect: DOMRect        // Textarea position, for placing the list
 }
 
 interface ChatInputProps {
@@ -81,7 +82,8 @@ export default function ChatInput({
           isActive: true,
           triggerPosition: cursorPos - 1,
           query: '',
-          cursorIndex: 0
+          cursorIndex: 0,
+          anchorRect: e.target.getBoundingClientRect()
         })
       }
     } else {
@@ -91,7 +93,8 @@ export default function ChatInput({
       if (/\s/.test(query) || cursorPos <= mentionState.triggerPosition || newValue[mentionState.triggerPosition] !== '@') {
         setMentionState(null)
       } else {
-        setMentionState(prev => prev ? { ...prev, query, cursorIndex: 0 } : null)
+        const anchorRect = e.target.getBoundingClientRect()
+        setMentionState(prev => prev ? { ...prev, query, cursorIndex: 0, anchorRect } : null)
       }
     }
   }, [mentionState])
@@ -187,11 +190,6 @@ export default function ChatInput({
     // Shift+Enter inserts newline (default behavior, no preventDefault needed)
   }, [handleSubmit, mentionState])
 
-  // Get anchor rect for positioning the autocomplete
-  const getAnchorRect = (): DOMRect | null => {
-    return textareaRef.current?.getBoundingClientRect() ?? null
-  }
-
   return (
     <div className={`chat-input ${disabled ? 'disabled' : ''}`}>
       {disabled && (
@@ -249,7 +247,7 @@ export default function ChatInput({
           onSelect={completeMention}
           onDismiss={() => setMentionState(null)}
           onNavigate={handleMentionNavigate}
-          anchorRect={getAnchorRect()}
+          anchorRect={mentionState.anchorRect}
         />
       )}
     </div>

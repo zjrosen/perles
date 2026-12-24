@@ -101,23 +101,25 @@ function channelTitleForSlug(slug: string): string {
 }
 
 export default function FabricPanel({ events, workflowId, sessionPath }: Props) {
-  const [selectedChannelId, setSelectedChannelIdState] = useState<string | null>(getInitialChannelId)
-  const [selectedThread, setSelectedThread] = useState<Thread | null>(null)
+  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(getInitialChannelId)
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null)
   const [sidebarTab, setSidebarTabState] = useState<'events' | 'messages'>(getInitialSidebarTab)
   const [expandedEvents, setExpandedEvents] = useState<Set<number>>(new Set())
   // agents is fetched here for use by MentionAutocomplete
   const [agents, setAgents] = useState<Agent[]>([])
   const [isWorkflowActive, setIsWorkflowActive] = useState(false)
   const [canCompose, setCanCompose] = useState(Boolean(sessionPath))
+  const hasSource = Boolean(workflowId || sessionPath)
   // Toast state for error/success notifications
   const [toast, setToast] = useState<{ message: string; type: 'error' | 'success' | 'info' } | null>(null)
   // Artifacts view state
   const [showArtifacts, setShowArtifacts] = useState(false)
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null)
-  const [artifactContent, setArtifactContent] = useState<string | null>(null)
+  const [loadedArtifact, setLoadedArtifact] = useState<{ id: string; content: string } | null>(null)
+  const artifactContent = loadedArtifact && loadedArtifact.id === selectedArtifact?.id ? loadedArtifact.content : null
 
   const openThread = useCallback((thread: Thread) => {
-    setSelectedThread(thread)
+    setSelectedThreadId(thread.parentMessage.id)
     setShowArtifacts(false)
     setSelectedArtifact(null)
   }, [])
@@ -126,17 +128,6 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
     setSidebarTabState(tab)
     const url = new URL(window.location.href)
     url.searchParams.set('subtab', tab)
-    window.history.replaceState({}, '', url.toString())
-  }
-
-  const setSelectedChannelId = (channelId: string | null) => {
-    setSelectedChannelIdState(channelId)
-    const url = new URL(window.location.href)
-    if (channelId) {
-      url.searchParams.set('channel', channelId)
-    } else {
-      url.searchParams.delete('channel')
-    }
     window.history.replaceState({}, '', url.toString())
   }
 
@@ -279,9 +270,9 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
     const emojiMap = new Map<string, string[]>()
     
     for (const reaction of messageReactions) {
-      const agents = emojiMap.get(reaction.emoji) || []
-      agents.push(reaction.agentId)
-      emojiMap.set(reaction.emoji, agents)
+      const reactors = emojiMap.get(reaction.emoji) || []
+      reactors.push(reaction.agentId)
+      emojiMap.set(reaction.emoji, reactors)
     }
     
     return Array.from(emojiMap.entries()).map(([emoji, agentIds]) => ({
@@ -378,6 +369,8 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
   }, [messages, selectedChannelId])
 
   const selectedChannel = channels.find(c => c.id === selectedChannelId)
+  // Looked up on every render so the open thread picks up new replies
+  const selectedThread = threads.find(t => t.parentMessage.id === selectedThreadId) ?? null
 
   // Get artifacts for selected channel
   const channelArtifacts = useMemo(() => {
@@ -387,39 +380,40 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
 
   // Fetch artifact content when selected
   useEffect(() => {
-    if (!selectedArtifact) {
-      setArtifactContent(null)
-      return
+    if (!selectedArtifact) return
+    let stale = false
+    const { id, storageUri } = selectedArtifact
+    const showContent = (content: string) => {
+      if (!stale) setLoadedArtifact({ id, content })
     }
     // Convert file:// URI to API path
-    const filePath = selectedArtifact.storageUri.replace('file://', '')
+    const filePath = storageUri.replace('file://', '')
     fetch(`/api/file?path=${encodeURIComponent(filePath)}`)
       .then(res => res.text())
-      .then(content => setArtifactContent(content))
-      .catch(() => setArtifactContent('Error loading artifact'))
+      .then(showContent)
+      .catch(() => showContent('Error loading artifact'))
+    return () => {
+      stale = true
+    }
   }, [selectedArtifact])
 
-  // Auto-select first channel with messages (only if no valid channel selected)
-  useEffect(() => {
-    if (channels.length > 0 && !selectedChannel) {
-      const firstWithMessages = channels.find(c => c.messageCount > 0) || channels[0]
-      setSelectedChannelId(firstWithMessages.id)
-    }
-  }, [channels, selectedChannel])
+  // Auto-select first channel with messages (only if no valid channel selected).
+  // Adjusted during render so the choice sticks when other channels get messages later.
+  if (channels.length > 0 && !selectedChannel) {
+    const firstWithMessages = channels.find(c => c.messageCount > 0) || channels[0]
+    setSelectedChannelId(firstWithMessages.id)
+  }
 
-  // Sync selectedThread with updated threads data when events change
+  // Keep the URL in step with the selected channel
   useEffect(() => {
-    if (selectedThread) {
-      const updatedThread = threads.find(t => t.parentMessage.id === selectedThread.parentMessage.id)
-      if (updatedThread) {
-        // Update with fresh data (new replies, etc.)
-        setSelectedThread(updatedThread)
-      } else {
-        // Thread no longer exists, deselect
-        setSelectedThread(null)
-      }
+    const url = new URL(window.location.href)
+    if (selectedChannelId) {
+      url.searchParams.set('channel', selectedChannelId)
+    } else {
+      url.searchParams.delete('channel')
     }
-  }, [threads])
+    window.history.replaceState({}, '', url.toString())
+  }, [selectedChannelId])
 
   // Fetch agents when the live workflow or archived session changes
   useEffect(() => {
@@ -447,10 +441,6 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
           setIsWorkflowActive(false)
           setCanCompose(false)
         })
-    } else {
-      setAgents([])
-      setIsWorkflowActive(false)
-      setCanCompose(false)
     }
   }, [workflowId, sessionPath])
 
@@ -632,7 +622,7 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
               onClick={() => {
                 setSidebarTab('messages')
                 setSelectedChannelId(channel.id)
-                setSelectedThread(null)
+                setSelectedThreadId(null)
                 setShowArtifacts(false)
                 setSelectedArtifact(null)
               }}
@@ -651,7 +641,7 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
             className={`channel-item events-item ${sidebarTab === 'events' ? 'active' : ''}`}
             onClick={() => {
               setSidebarTab('events')
-              setSelectedThread(null)
+              setSelectedThreadId(null)
             }}
           >
             <span className="channel-icon">📊</span>
@@ -859,7 +849,7 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
                       channelSlug={selectedChannel.slug}
                       placeholder={`Message #${selectedChannel.title}...`}
                       onSend={handleChannelSend}
-                      disabled={!canCompose}
+                      disabled={!hasSource || !canCompose}
                       disabledReason="Unable to add comments to this session"
                       agentIds={['here', ...agents.map(a => a.id)]}
                     />
@@ -933,7 +923,7 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
         <aside className="thread-panel">
           <header className="thread-header">
             <h3>Thread</h3>
-            <button className="close-thread" onClick={() => setSelectedThread(null)}>
+            <button className="close-thread" onClick={() => setSelectedThreadId(null)}>
               ✕
             </button>
           </header>
@@ -1073,7 +1063,7 @@ export default function FabricPanel({ events, workflowId, sessionPath }: Props) 
               threadId={selectedThread.parentMessage.id}
               placeholder="Reply to thread..."
               onSend={handleThreadReply}
-              disabled={!canCompose}
+              disabled={!hasSource || !canCompose}
               disabledReason="Unable to add comments to this session"
               agentIds={['here', ...agents.map(a => a.id)]}
             />

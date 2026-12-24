@@ -40,14 +40,19 @@ regenerate it. `make build-go`, `make run` and `make debug` reuse the
 committed `dist/` and will not pick up frontend changes. `dist/` is committed
 so the Go build (including `go install`) works without Node.js.
 
+## Linting
+
+`npm run lint` runs [oxlint](https://oxc.rs) (configured in `.oxlintrc.json`) and
+fails on warnings as well as errors.
+
 ## Testing
 
 - `npm run test:run` runs the Vitest unit tests (`npm test` for watch mode).
 - `npm run test:e2e` runs the Playwright tests (run `npx playwright install`
   once first; `npm run test:e2e:ui` opens the Playwright UI).
 
-CI only type-checks and builds the frontend (via `make build`); it does not
-run these tests. Use the Node version in the repo-root `.nvmrc`.
+CI type-checks and builds the frontend (via `make build`), then runs the linter
+and the Vitest tests on Ubuntu. It does not run the Playwright tests. Use the Node version in the repo-root `.nvmrc`.
 
 ## Features
 

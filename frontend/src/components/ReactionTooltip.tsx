@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, cloneElement, isValidElement } from 'react'
+import { useState, cloneElement, isValidElement } from 'react'
 import { createPortal } from 'react-dom'
 
 interface ReactionTooltipProps {
@@ -10,23 +10,13 @@ interface ReactionTooltipProps {
 export default function ReactionTooltip({ emoji, names, children }: ReactionTooltipProps) {
   const [isVisible, setIsVisible] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0 })
-  const triggerRef = useRef<HTMLElement>(null)
 
-  useEffect(() => {
-    if (isVisible && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect()
-      setPosition({
-        top: rect.top - 8,
-        left: rect.left + rect.width / 2,
-      })
-    }
-  }, [isVisible])
-
-  // Clone the child element to add event handlers and ref
+  // Clone the child element to add event handlers
   const trigger = isValidElement(children)
     ? cloneElement(children, {
-        ref: triggerRef,
         onMouseEnter: (e: React.MouseEvent) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          setPosition({ top: rect.top - 8, left: rect.left + rect.width / 2 })
           setIsVisible(true)
           // Call original handler if exists
           const original = (children.props as Record<string, unknown>).onMouseEnter

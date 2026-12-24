@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import Toast from './Toast'
 
@@ -113,7 +113,7 @@ describe('Toast', () => {
       render(<Toast message="Test" duration={1000} onDismiss={vi.fn()} />)
 
       // Advance past duration but not animation
-      await vi.advanceTimersByTimeAsync(1000)
+      await act(() => vi.advanceTimersByTimeAsync(1000))
 
       expect(screen.getByRole('alert')).toHaveClass('hidden')
     })

@@ -1043,7 +1043,7 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
 
 - **Triggers:** Push to main, pull requests to main (`.github/workflows/ci.yml`)
 - **Platforms:** Ubuntu (build, test, lint), macOS and Windows (`windows-2022`) (build, test)
-- **Steps:** Node.js + Go setup → Build (`make build`, includes the frontend) → Test (`make test`); Lint on Ubuntu only
+- **Steps:** Node.js + Go setup → Build (`make build`, includes the frontend) → Test (`make test`); frontend lint (`npm run lint`), frontend unit tests (`npm run test:run`) and golangci-lint on Ubuntu only
 - **Go version:** 1.27
 - **Linter:** golangci-lint (latest)
 - **Docs:** `.github/workflows/docs.yml` builds the zensical docs site and deploys it to GitHub Pages on push to main

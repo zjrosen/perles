@@ -577,7 +577,7 @@ describe('FabricPanel', () => {
         // Get the last one which is our test event
         const eventTypeSpan = eventTypeSpans[eventTypeSpans.length - 1]
         expect(eventTypeSpan).toHaveClass('event-type')
-        expect(eventTypeSpan).toHaveStyle({ color: expectedColor })
+        expect(eventTypeSpan.style.color).toBe(expectedColor)
       }
     )
 
@@ -596,7 +596,7 @@ describe('FabricPanel', () => {
       // Find the event-type span with unknown type
       const eventTypeSpan = screen.getByText('unknown.event.type')
       expect(eventTypeSpan).toHaveClass('event-type')
-      expect(eventTypeSpan).toHaveStyle({ color: 'var(--text-muted)' })
+      expect(eventTypeSpan.style.color).toBe('var(--text-muted)')
     })
   })
 
