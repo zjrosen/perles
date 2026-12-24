@@ -1,9 +1,11 @@
 package bql
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -570,4 +572,69 @@ func TestDoltDialect_PreIsBlocked_BlockedFallback(t *testing.T) {
 	require.True(t, ready["by-closed"])
 	require.True(t, ready["by-shipped"])
 	require.True(t, ready["by-remote"], "an edge to a non-local target never blocks")
+}
+
+// TestDoltDialect_ExternalDependencyPolicy: with bd's verdict, an issue whose
+// external: blocker is unsatisfied is blocked and not ready; its child is not
+// affected; a closed or pinned one is not blocked. The verdict is asked for
+// only by blocked and ready queries, and only while an external: blocker
+// exists.
+func TestDoltDialect_ExternalDependencyPolicy(t *testing.T) {
+	db := setupDoltDBWithSchema(t, currentDoltTestSchema)
+	defer func() { _ = db.Close() }()
+
+	insertCurrentIssue(t, db, "plain", "open", "task", nil)
+	insertCurrentIssue(t, db, "ext-blocked", "open", "epic", nil)
+	insertCurrentIssue(t, db, "ext-child", "open", "task", nil)
+	insertCurrentIssue(t, db, "ext-shipped", "open", "task", nil)
+	insertCurrentIssue(t, db, "ext-closed", "closed", "task", nil)
+	insertTypedDep(t, db, "ext-blocked", "external:other:cap", externalDependencyTargetColumn, "blocks")
+	insertTypedDep(t, db, "ext-child", "ext-blocked", issueDependencyTargetColumn, "parent-child")
+	insertTypedDep(t, db, "ext-shipped", "external:other:shipped", externalDependencyTargetColumn, "blocks")
+	insertTypedDep(t, db, "ext-closed", "external:other:cap", externalDependencyTargetColumn, "blocks")
+
+	executor := newDoltExecutor(t, db)
+	var asked atomic.Int32
+	executor.SetExternalBlockers(func(context.Context) (map[string]bool, error) {
+		asked.Add(1)
+		// bd lists the unsatisfied ones; ext-shipped's capability shipped.
+		return map[string]bool{"ext-blocked": true, "ext-closed": true, "it's-odd": true}, nil
+	})
+
+	has, err := executor.HasExternalBlockers(context.Background())
+	require.NoError(t, err)
+	require.True(t, has)
+
+	require.Equal(t, map[string]bool{"ext-blocked": true}, executeIDs(t, executor, "blocked = true"))
+	require.Equal(t, map[string]bool{"plain": true, "ext-child": true, "ext-shipped": true}, executeIDs(t, executor, "ready = true"),
+		"the policy does not reach the child")
+	require.False(t, executeIDs(t, executor, "ready = false")["plain"])
+	require.Equal(t, int32(3), asked.Load(), "one verdict per blocked/ready query")
+
+	executeIDs(t, executor, "type = task")
+	require.Equal(t, int32(3), asked.Load(), "a query without blocked or ready does not ask")
+
+	// A verdict that fails is logged and ignored.
+	executor.SetExternalBlockers(func(context.Context) (map[string]bool, error) {
+		return nil, errors.New("bd not found")
+	})
+	require.True(t, executeIDs(t, executor, "ready = true")["ext-blocked"])
+}
+
+func TestExecutor_HasExternalBlockers(t *testing.T) {
+	db := setupDoltDBWithSchema(t, currentDoltTestSchema)
+	defer func() { _ = db.Close() }()
+	insertCurrentIssue(t, db, "a", "open", "task", nil)
+	insertTypedDep(t, db, "a", "external:other:epic", externalDependencyTargetColumn, "parent-child")
+	insertTypedDep(t, db, "a", "other-b", externalDependencyTargetColumn, "blocks")
+	executor := newDoltExecutor(t, db)
+
+	has, err := executor.HasExternalBlockers(context.Background())
+	require.NoError(t, err)
+	require.False(t, has, "parent-child and a cross-prefix local target are not external blockers")
+
+	insertTypedDep(t, db, "a", "external:other:gate", externalDependencyTargetColumn, "waits-for")
+	has, err = executor.HasExternalBlockers(context.Background())
+	require.NoError(t, err)
+	require.True(t, has)
 }

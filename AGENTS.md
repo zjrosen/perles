@@ -683,9 +683,14 @@ bd's internal types (`bql.ReadyExcludedTypes`). Dependency targets include
 `dependencies.depends_on_external` (cross-prefix edges) when that column exists. In an embedded
 workspace the snapshot's `is_blocked` comes from bd (the `bd blocked --json` listing, or the exact
 `bd blocked --flags --raw` on bd >= 1.4.0, from v1.4.0-rc.1), so it matches server mode except for
-stale flags with no nameable blocker on the listing path. In both modes an issue blocked only by
-`external:` dependencies is not blocked and can be ready, which differs from `bd ready` on
-bd >= 1.4.0, which applies bd's external-dependency policy (follow-up perles-v18).
+stale flags with no nameable blocker on the listing path. Both modes apply bd's external-dependency
+policy (bd >= 1.4.0): an issue with a `blocks`/`conditional-blocks`/`waits-for` dependency on an
+unsatisfied `external:` ref is blocked and not ready (not its children). Satisfaction depends on
+other projects' databases, so perles takes bd's verdict from `bd --readonly blocked --json` (rows
+whose `blocked_by` names an `external:` ref, `ReadExternallyBlockedIDs`), only when the workspace
+has such a dependency: embedded snapshots merge it into `is_blocked`; server mode passes it to the
+SQL (`bql.Executor.SetExternalBlockers`, `adapter/external_blockers.go`) and keeps it until
+`FlushCaches`.
 
 The `beads_rust` backend accepts `owner` but not `mol_type`, `acceptance_criteria`, `close_reason`,
 `started`, `closed` or `due`; `metadata.*` queries fail there because its issues table has no
@@ -950,7 +955,8 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
   `backend: beads_rust` in the perles config. A `.beads/` without `metadata.json` is treated as
   Dolt, as bd does; beads' SQLite backend was removed in bd v0.58
 - Embedded Dolt workspaces are read by `SnapshotBackend` (`internal/beads/adapter/`): bounded
-  `bd --readonly` reads (`export --all`, `blocked --json`, `statuses --json` only for custom statuses;
+  `bd --readonly` reads (`export --all`, `blocked --flags --raw --json` or `blocked --json`, plus `blocked --json`
+  for an `external:` blocker, `statuses --json` only for custom statuses;
   30s each) load a fresh in-memory SQLite snapshot (`vfs/memdb`) that the unchanged BQL executor
   queries in its SQLite dialect, swapped in atomically. Only perles' bd commands take the Dolt
   `noms/LOCK`, so an idle perles holds no lock. Writes go through `bd`; a comment overlay gives

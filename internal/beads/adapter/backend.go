@@ -27,6 +27,7 @@ type BeadsBackend struct {
 	services      task.BackendServices
 	bqlCache      cachemanager.Flushable
 	depGraphCache cachemanager.Flushable
+	external      *externalBlockers
 }
 
 // NewBeadsBackend creates the beads backend for the workspace at dataDir.
@@ -92,12 +93,19 @@ func newBeadsBackend(dataDir, workDir string, deps backendDeps) (task.Backend, e
 
 	// Create query executor (SQL-based via BQL engine)
 	bqlExec := bql.NewExecutor(client.DB(), client.Dialect(), bqlCache, depGraphCache)
+	newRunner := deps.newBDRunner
+	if newRunner == nil {
+		newRunner = infrabeads.NewBDRunner
+	}
+	external := &externalBlockers{has: bqlExec.HasExternalBlockers, run: newRunner(workDir, dataDir)}
+	bqlExec.SetExternalBlockers(external.get)
 	queryExec := NewBeadsQueryExecutor(bqlExec)
 
 	return &BeadsBackend{
 		client:        client,
 		bqlCache:      bqlCache,
 		depGraphCache: depGraphCache,
+		external:      external,
 		services: task.BackendServices{
 			TaskExecutor:      taskExec,
 			QueryExecutor:     queryExec,
@@ -164,9 +172,13 @@ func (b *BeadsBackend) Services() task.BackendServices {
 	return b.services
 }
 
-// FlushCaches invalidates the BQL and dependency-graph caches so that
-// subsequent queries hit the database instead of returning stale results.
+// FlushCaches invalidates the BQL and dependency-graph caches, and bd's kept
+// external-dependency verdict, so that subsequent queries hit the database
+// instead of returning stale results.
 func (b *BeadsBackend) FlushCaches(ctx context.Context) error {
+	if b.external != nil {
+		b.external.invalidate()
+	}
 	if err := b.bqlCache.Flush(ctx); err != nil {
 		return fmt.Errorf("flushing BQL cache: %w", err)
 	}

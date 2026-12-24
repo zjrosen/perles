@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,65 @@ type Executor struct {
 	// reset when a query fails in a way that suggests the schema changed.
 	schemaMu sync.Mutex
 	schema   *Schema
+
+	// externalBlockers, when set, supplies bd's external-dependency policy
+	// verdict (SetExternalBlockers).
+	externalBlockers ExternalBlockers
+}
+
+// ExternalBlockers returns the issues bd's external-dependency policy
+// (bd >= 1.4.0) blocks: those with an unsatisfied external: blocker. Deciding
+// that takes other projects' databases, so a backend asks bd.
+type ExternalBlockers func(ctx context.Context) (map[string]bool, error)
+
+// SetExternalBlockers makes blocked and ready apply bd's external-dependency
+// policy, with fn as its verdict. fn is asked only by a query that uses
+// blocked or ready, and only while the database has an external: blocker.
+// Call it before the executor runs queries.
+func (e *Executor) SetExternalBlockers(fn ExternalBlockers) {
+	e.externalBlockers = fn
+}
+
+// HasExternalBlockers reports whether any blocks, conditional-blocks or
+// waits-for dependency targets an external: ref, the only edges bd's
+// external-dependency policy reads.
+func (e *Executor) HasExternalBlockers(ctx context.Context) (bool, error) {
+	schema, err := e.resolveSchema(e.db)
+	if err != nil {
+		return false, err
+	}
+	//nolint:gosec // G201: the target expression is built from probed column names
+	query := fmt.Sprintf(`SELECT 1 FROM dependencies d
+WHERE d.type IN ('blocks', 'conditional-blocks', 'waits-for') AND %s LIKE 'external:%%' LIMIT 1`,
+		schema.DependencyTargetExpr("d"))
+	var one int
+	switch err := e.db.QueryRowContext(ctx, query).Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
+}
+
+// externallyBlocked is the SQLBuilder's lazy external-policy verdict for one
+// query. A failure is logged and treated as no external blockers, as before
+// bd had the policy.
+func (e *Executor) externallyBlocked() []string {
+	if e.externalBlockers == nil {
+		return nil
+	}
+	ids, err := e.externalBlockers(context.Background())
+	if err != nil {
+		log.Warn(log.CatBQL, "Could not read bd's external-dependency verdict; external: blockers are ignored", "error", err)
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // depGraphCacheKey is the static key for caching the dependency graph.
@@ -434,7 +494,7 @@ func (e *Executor) executeBaseQuery(query *Query, q querier) ([]beads.Issue, err
 	if err := checkFieldsAvailable(query, schema); err != nil {
 		return nil, err
 	}
-	builder := NewSQLBuilder(query, e.dialect, WithSchema(schema))
+	builder := NewSQLBuilder(query, e.dialect, WithSchema(schema), WithExternallyBlocked(e.externallyBlocked))
 	whereClause, orderBy, params := builder.Build()
 
 	// Construct main query WITHOUT dependency subqueries

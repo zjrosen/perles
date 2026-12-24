@@ -161,25 +161,25 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 			"bd's own export honours export.exclude_owners; perles' export neutralizes it")
 	})
 
-	t.Run("blocked parity, listing path", func(t *testing.T) {
+	t.Run("blocked parity", func(t *testing.T) {
 		rows := integrationDecode[[]integrationRow](t, "bd blocked", w.bd(t, "--readonly", "blocked", "--json"))
-		var want []string
-		for _, row := range rows {
-			if !integrationOnlyExternal(row.BlockedBy) {
-				want = append(want, row.ID)
-			}
-		}
-		slices.Sort(want)
+		want := integrationIDs(rows)
 		blocked := integrationQuery(t, b, "blocked = true")
-		require.Equal(t, want, blocked, "bd blocked --json minus the external-only rows")
+		require.Equal(t, want, blocked, "bd blocked --json, external-dependency policy included")
 
-		// The mixed issue keeps its open blocker: only rows whose blockers
-		// are all external drop out.
 		for _, id := range []string{e.blockedEpic, e.epicChild, e.blockedByShipped, e.waiter, e.mixed} {
 			require.Contains(t, blocked, id)
 		}
-		for _, id := range []string{e.externalOnly, e.blockedByClosed, e.pinned} {
+		for _, id := range []string{e.blockedByClosed, e.pinned} {
 			require.NotContains(t, blocked, id)
+		}
+		// bd >= 1.4.0 lists the external-only issue through its
+		// external-dependency policy (otherproj is not configured, so the
+		// capability is unsatisfied); older bd has no policy.
+		if slices.Contains(want, e.externalOnly) {
+			t.Logf("bd %s applies the external-dependency policy: %s is blocked", w.bdVersion, e.externalOnly)
+		} else {
+			t.Logf("bd %s has no external-dependency policy: %s is not blocked", w.bdVersion, e.externalOnly)
 		}
 
 		// The mixed row tests the external-only rule only when bd lists
@@ -221,10 +221,7 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		for _, id := range extra {
 			t.Logf("ready = true beyond bd ready: %s %q", id, integrationIssue(t, b, id).TitleText)
 		}
-		// bd ready leaves out issues blocked only by an external dependency
-		// (bd's external-dependency policy); perles' stored-flag semantics
-		// count them as ready.
-		allowed := []string{e.externalOnly}
+		var allowed []string
 		if w.bdBefore(integrationActiveReadyBD) {
 			// Before bd 1.3.1, bd ready does not count custom active
 			// statuses as ready; perles does, in both modes.
@@ -234,7 +231,9 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		} else {
 			require.Contains(t, bdReady, e.inReview, "bd ready counts a custom active status as ready")
 		}
-		require.Subset(t, allowed, extra, "only the external-only issue differs")
+		require.Subset(t, allowed, extra, "perles' ready is bd ready")
+		require.Equal(t, slices.Contains(bdReady, e.externalOnly), slices.Contains(ready, e.externalOnly),
+			"the external-only issue is ready exactly when bd ready lists it")
 		require.Contains(t, ready, e.inReview, "a custom active status is ready")
 		require.NotContains(t, ready, e.deferredChild, "a deferred parent's child is not ready")
 		require.NotContains(t, ready, e.undatedDeferredChild, "the child of a parent deferred without a date is not ready")
@@ -277,11 +276,22 @@ func TestSnapshotBackend_Integration_Parity(t *testing.T) {
 		}
 		slices.Sort(want)
 
+		// The workspace has external: blockers, so the listing adds the
+		// issues bd's external-dependency policy blocks (bd >= 1.4.0).
+		for _, row := range integrationDecode[[]integrationRow](t, "bd blocked", w.bd(t, "--readonly", "blocked", "--json")) {
+			if slices.ContainsFunc(row.BlockedBy, func(b string) bool { return strings.HasPrefix(b, "external:") }) &&
+				!slices.Contains(want, row.ID) {
+				want = append(want, row.ID)
+			}
+		}
+		slices.Sort(want)
+
 		up, upRec := w.backend(t, nil)
 		require.NoError(t, up.CheckCompatibility())
 		require.Equal(t, 1, integrationBlockedReads(upRec, true), "detection finds --flags: one --flags --raw read on the candidates")
-		require.Zero(t, integrationBlockedReads(upRec, false), "and no listing")
-		require.Equal(t, want, integrationQuery(t, up, "blocked = true"), "bd blocked --flags --raw over every ID")
+		require.Equal(t, 1, integrationBlockedReads(upRec, false), "and one listing for the external: blockers")
+		require.Equal(t, want, integrationQuery(t, up, "blocked = true"),
+			"bd blocked --flags --raw over every ID, plus the issues the external-dependency policy blocks")
 	})
 
 	t.Run("bd JSON schema version", func(t *testing.T) {
@@ -976,16 +986,3 @@ func integrationMinus(a, b []string) []string {
 	return out
 }
 
-// integrationOnlyExternal reports whether blockedBy is non-empty and holds
-// only external: refs.
-func integrationOnlyExternal(blockedBy []string) bool {
-	if len(blockedBy) == 0 {
-		return false
-	}
-	for _, blocker := range blockedBy {
-		if !strings.HasPrefix(blocker, "external:") {
-			return false
-		}
-	}
-	return true
-}

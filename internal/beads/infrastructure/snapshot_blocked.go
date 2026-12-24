@@ -30,6 +30,13 @@ import (
 //     the stored column itself for the IDs on stdin. It exists from bd
 //     v1.4.0-rc.1 on (no 1.3.x release has it), so support is detected once
 //     per BlockedFlagSource.
+//
+// bd >= 1.4.0 also applies its external-dependency policy: an issue with an
+// unsatisfied external: blocker is blocked and not ready, although its stored
+// flag is clear. Whether a blocker is satisfied depends on other projects'
+// databases, so perles takes bd's verdict from the listing, which names each
+// unsatisfied external: blocker in blocked_by (ReadExternallyBlockedIDs), and
+// only for a snapshot with an external: blocker.
 
 // blockedListingArgs is the listing: the blocked rows with their blockers.
 var blockedListingArgs = []string{"--readonly", "blocked", "--json"}
@@ -47,6 +54,10 @@ var blockingDepTypes = []string{"blocks", "conditional-blocks", "waits-for", "pa
 
 // externalRefPrefix starts a cross-project dependency target.
 const externalRefPrefix = "external:"
+
+// externalPolicyDepTypes are the dependency types bd's external-dependency
+// policy reads (beads types.DependencyType.IsBlockingEdge).
+var externalPolicyDepTypes = []string{"blocks", "conditional-blocks", "waits-for"}
 
 // blockedFlagSupport is whether the installed bd has `blocked --flags --raw`.
 type blockedFlagSupport int32
@@ -84,11 +95,13 @@ func NewBlockedFlagSource(run BDRunner) *BlockedFlagSource {
 // and have at least one outgoing blocks, conditional-blocks, waits-for or
 // parent-child edge. Without candidates bd is not run and the set is empty.
 // Otherwise, while --flags is supported or untested, the candidate IDs go to
-// `bd --readonly blocked --flags --raw --json` on stdin. When bd rejects
-// exactly --flags or --raw as an unknown flag, that is remembered and this
-// and every later call use the listing, minus rows whose blockers are all
-// external: refs. Any other bd failure is run's error unchanged (for
-// NewBDRunner, the translated *bdError).
+// `bd --readonly blocked --flags --raw --json` on stdin, and when an issue
+// has an external: blocker, the issues bd's external-dependency policy blocks
+// are added (ReadExternallyBlockedIDs). When bd rejects exactly --flags or
+// --raw as an unknown flag, that is remembered and this and every later call
+// use the listing alone: such a bd has no external-dependency policy. Any
+// other bd failure is run's error unchanged (for NewBDRunner, the translated
+// *bdError).
 func (s *BlockedFlagSource) ReadBlockedIDs(ctx context.Context, issues []ExportIssue) (map[string]bool, error) {
 	candidates := blockedFlagCandidates(issues)
 	if len(candidates) == 0 {
@@ -97,11 +110,51 @@ func (s *BlockedFlagSource) ReadBlockedIDs(ctx context.Context, issues []ExportI
 	}
 	if s.supportState() != blockedFlagsUnsupported {
 		ids, supported, err := s.readFlags(ctx, candidates)
-		if err != nil || supported {
-			return ids, err
+		if err != nil {
+			return nil, err
+		}
+		if supported {
+			if !hasExternalBlocker(issues) {
+				return ids, nil
+			}
+			external, err := ReadExternallyBlockedIDs(ctx, s.run)
+			if err != nil {
+				return nil, err
+			}
+			for id := range external {
+				ids[id] = true
+			}
+			return ids, nil
 		}
 	}
-	return readBlockedListing(ctx, s.run)
+	ids, _, err := readBlockedListing(ctx, s.run)
+	return ids, err
+}
+
+// ReadExternallyBlockedIDs returns the issues bd's external-dependency policy
+// (bd >= 1.4.0) blocks: the rows of `bd --readonly blocked --json` whose
+// blocked_by names an external: ref. A bd without the policy lists none.
+func ReadExternallyBlockedIDs(ctx context.Context, run BDRunner) (map[string]bool, error) {
+	_, external, err := readBlockedListing(ctx, run)
+	return external, err
+}
+
+// hasExternalBlocker reports whether an issue that is not closed or pinned has
+// a dependency the external-dependency policy reads: a blocks,
+// conditional-blocks or waits-for edge to an external: ref.
+func hasExternalBlocker(issues []ExportIssue) bool {
+	for i := range issues {
+		issue := &issues[i]
+		if issue.Status == "closed" || issue.Status == "pinned" {
+			continue
+		}
+		if slices.ContainsFunc(issue.Dependencies, func(d ExportDependency) bool {
+			return strings.HasPrefix(d.DependsOnID, externalRefPrefix) && slices.Contains(externalPolicyDepTypes, d.Type)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *BlockedFlagSource) supportState() blockedFlagSupport {
@@ -152,18 +205,18 @@ func (s *BlockedFlagSource) readFlags(ctx context.Context, candidates []string) 
 	return ids, true, nil
 }
 
-// readBlockedListing runs the listing and returns its IDs minus the rows
-// whose blockers are all external: refs.
-func readBlockedListing(ctx context.Context, run BDRunner) (map[string]bool, error) {
+// readBlockedListing runs the listing and returns its IDs, and those of the
+// rows that name an external: blocker.
+func readBlockedListing(ctx context.Context, run BDRunner) (ids, external map[string]bool, err error) {
 	out, err := run(ctx, BDRequest{Args: slices.Clone(blockedListingArgs), Timeout: snapshotSourceTimeout})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids, err := parseBlockedListing(out)
+	ids, external, err = parseBlockedListing(out)
 	if err != nil {
-		return nil, fmt.Errorf("parsing bd blocked output: %w", err)
+		return nil, nil, fmt.Errorf("parsing bd blocked output: %w", err)
 	}
-	return ids, nil
+	return ids, external, nil
 }
 
 // blockedFlagCandidates returns, in export order, the IDs of the issues that
@@ -187,45 +240,34 @@ func blockedFlagCandidates(issues []ExportIssue) []string {
 }
 
 // parseBlockedListing parses `bd blocked --json`, an array of issues with
-// blocked_by, into the set of listed IDs minus the rows whose blocked_by
-// entries are all external: refs. bd >= 1.4.0 lists those through its
-// external-dependency policy although their stored flag is clear; older bd
-// never lists them, so there the subtraction changes nothing. A row with an
-// empty blocked_by is kept: bd lists it for its stored flag.
-func parseBlockedListing(out string) (map[string]bool, error) {
+// blocked_by, into the set of listed IDs and the set of those whose blocked_by
+// names an external: ref. bd >= 1.4.0 lists an issue its external-dependency
+// policy blocks, with each unsatisfied external: blocker in blocked_by, even
+// when its stored flag is clear; older bd never names one.
+func parseBlockedListing(out string) (ids, external map[string]bool, err error) {
 	payload, err := bdJSONPayload(out)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var rows []struct {
 		ID        string   `json:"id"`
 		BlockedBy []string `json:"blocked_by"`
 	}
 	if err := json.Unmarshal(payload, &rows); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids := make(map[string]bool, len(rows))
+	ids = make(map[string]bool, len(rows))
+	external = map[string]bool{}
 	for _, row := range rows {
-		if row.ID == "" || onlyExternalBlockers(row.BlockedBy) {
+		if row.ID == "" {
 			continue
 		}
 		ids[row.ID] = true
-	}
-	return ids, nil
-}
-
-// onlyExternalBlockers reports whether blockedBy is non-empty and every entry
-// is an external: ref.
-func onlyExternalBlockers(blockedBy []string) bool {
-	if len(blockedBy) == 0 {
-		return false
-	}
-	for _, blocker := range blockedBy {
-		if !strings.HasPrefix(blocker, externalRefPrefix) {
-			return false
+		if slices.ContainsFunc(row.BlockedBy, func(b string) bool { return strings.HasPrefix(b, externalRefPrefix) }) {
+			external[row.ID] = true
 		}
 	}
-	return true
+	return ids, external, nil
 }
 
 // parseBlockedFlags parses `bd blocked --flags --json`,

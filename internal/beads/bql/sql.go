@@ -128,6 +128,12 @@ type SQLBuilder struct {
 	readySQL   func(isReady bool) string   // optional override for ready field SQL
 	blockedSQL func(isBlocked bool) string // optional override for blocked field SQL
 	schema     Schema
+	// externallyBlocked, when set, returns the issues bd's external-dependency
+	// policy blocks (WithExternallyBlocked). Called at most once per build,
+	// and only when the query uses blocked or ready.
+	externallyBlocked func() []string
+	external          []string
+	externalLoaded    bool
 }
 
 // SQLBuilderOption configures a SQLBuilder.
@@ -143,6 +149,34 @@ func WithReadySQL(fn func(isReady bool) string) SQLBuilderOption {
 // WithBlockedSQL overrides the default blocked field SQL generation.
 func WithBlockedSQL(fn func(isBlocked bool) string) SQLBuilderOption {
 	return func(b *SQLBuilder) { b.blockedSQL = fn }
+}
+
+// WithExternallyBlocked makes blocked and ready apply bd's external-dependency
+// policy (bd >= 1.4.0): fn returns the issues with an unsatisfied external:
+// blocker. They are blocked unless closed or pinned, and never ready. The
+// policy does not reach their children.
+func WithExternallyBlocked(fn func() []string) SQLBuilderOption {
+	return func(b *SQLBuilder) { b.externallyBlocked = fn }
+}
+
+// externalIDs is the externally blocked set as a SQL list, or "" when empty.
+// Only IDs in bd's ID alphabet are kept, so no literal needs more than quoting
+// in either dialect.
+func (b *SQLBuilder) externalIDs() string {
+	if !b.externalLoaded {
+		b.externalLoaded = true
+		if b.externallyBlocked != nil {
+			for _, id := range b.externallyBlocked() {
+				if isPlainIssueID(id) {
+					b.external = append(b.external, id)
+				}
+			}
+		}
+	}
+	if len(b.external) == 0 {
+		return ""
+	}
+	return quotedSQLList(b.external)
 }
 
 // WithDependencyTargetColumn overrides the dependencies table target column.
@@ -581,6 +615,19 @@ func (b *SQLBuilder) buildBlockedSQL(isBlocked bool) string {
 	if b.blockedSQL != nil {
 		return b.blockedSQL(isBlocked)
 	}
+	if ids := b.externalIDs(); ids != "" {
+		expr := "(" + b.storedBlockedSQL(true) + " OR (i.id IN (" + ids + ") AND i.status NOT IN ('closed', 'pinned')))"
+		if isBlocked {
+			return expr
+		}
+		return "NOT " + expr
+	}
+	return b.storedBlockedSQL(isBlocked)
+}
+
+// storedBlockedSQL is the blocked field from bd's stored state alone: the
+// is_blocked flag, or the blocked fallback on databases without it.
+func (b *SQLBuilder) storedBlockedSQL(isBlocked bool) string {
 	if b.schema.HasIsBlocked {
 		if isBlocked {
 			return isBlockedFlagExpr("i")
@@ -637,6 +684,9 @@ func (b *SQLBuilder) readyExpression(alias string) string {
 	}
 
 	parts = append(parts, b.noDeferredParentExpression(alias))
+	if ids := b.externalIDs(); ids != "" {
+		parts = append(parts, alias+".id NOT IN ("+ids+")")
+	}
 	return strings.Join(parts, " AND ")
 }
 
@@ -666,6 +716,22 @@ func (b *SQLBuilder) noDeferredParentExpression(alias string) string {
 }
 
 // quotedSQLList renders hardcoded string constants as a SQL literal list.
+// isPlainIssueID reports whether id uses only letters, digits and . _ - :.
+func isPlainIssueID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '_', r == '-', r == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func quotedSQLList(values []string) string {
 	quoted := make([]string, len(values))
 	for i, v := range values {

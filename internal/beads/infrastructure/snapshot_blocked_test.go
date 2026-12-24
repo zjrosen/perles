@@ -31,7 +31,8 @@ import (
 //     fx-related (related) and fx-found (discovered-from): not blocked.
 //
 // bd --readonly blocked --flags --raw --json over every ID (the stored
-// column) sets exactly blockedFixtureTruth, on main.
+// column) sets exactly blockedFixtureTruth, on main, and main's listing names
+// external:other:cap for fx-ext and fx-mixed (the external-dependency policy).
 const (
 	// blockedExportFixture is `bd --readonly export --all` (main).
 	blockedExportFixture = "testdata/bd_blocked_export_v1.3.2-main.jsonl"
@@ -50,6 +51,13 @@ const (
 var blockedFixtureTruth = map[string]bool{
 	"fx-blocked": true, "fx-cond": true, "fx-dependent": true, "fx-epic": true,
 	"fx-epic.1": true, "fx-mixed": true, "fx-on-shipped": true, "fx-waits": true,
+}
+
+// blockedFixturePolicy is blockedFixtureTruth plus the issue only bd's
+// external-dependency policy blocks.
+var blockedFixturePolicy = map[string]bool{
+	"fx-blocked": true, "fx-cond": true, "fx-dependent": true, "fx-epic": true,
+	"fx-epic.1": true, "fx-mixed": true, "fx-on-shipped": true, "fx-waits": true, "fx-ext": true,
 }
 
 // blockedFixtureCandidates are the candidates of the export, in its order.
@@ -73,6 +81,20 @@ func decodeBlockedFixture(t *testing.T) []ExportIssue {
 	t.Helper()
 	issues, err := DecodeExport(strings.NewReader(readFixture(t, blockedExportFixture)))
 	require.NoError(t, err)
+	return issues
+}
+
+// localBlockedFixture is the fixture export without its external: edges, so
+// the flags read alone answers (no listing for the external-dependency
+// policy).
+func localBlockedFixture(t *testing.T) []ExportIssue {
+	t.Helper()
+	issues := decodeBlockedFixture(t)
+	for i := range issues {
+		issues[i].Dependencies = slices.DeleteFunc(slices.Clone(issues[i].Dependencies), func(d ExportDependency) bool {
+			return strings.HasPrefix(d.DependsOnID, externalRefPrefix)
+		})
+	}
 	return issues
 }
 
@@ -105,13 +127,14 @@ func countRequests(requests []BDRequest) (flags, listing int) {
 }
 
 func TestParseBlockedListing_Fixtures(t *testing.T) {
-	t.Run("main listing minus the external-only row", func(t *testing.T) {
+	t.Run("main listing names the external blockers", func(t *testing.T) {
 		out := readFixture(t, blockedListingMainFixture)
 		require.Contains(t, out, `"id": "fx-ext"`, "main lists the external-only issue")
 
-		ids, err := parseBlockedListing(out)
+		ids, external, err := parseBlockedListing(out)
 		require.NoError(t, err)
-		require.Equal(t, blockedFixtureTruth, ids, "fx-ext is removed, fx-mixed (external and local blockers) is kept")
+		require.Equal(t, blockedFixturePolicy, ids, "the stored column plus fx-ext, which only the policy blocks")
+		require.Equal(t, map[string]bool{"fx-ext": true, "fx-mixed": true}, external)
 	})
 
 	t.Run("released listing comes back unchanged", func(t *testing.T) {
@@ -127,26 +150,29 @@ func TestParseBlockedListing_Fixtures(t *testing.T) {
 			listed[row.ID] = true
 		}
 
-		ids, err := parseBlockedListing(out)
+		ids, external, err := parseBlockedListing(out)
 		require.NoError(t, err)
 		require.Equal(t, listed, ids, "bd older than 1.4.0 lists no external-only row")
 		require.Equal(t, blockedFixtureTruth, ids)
+		require.Empty(t, external, "bd older than 1.4.0 names no external blocker")
 	})
 }
 
 func TestParseBlockedListing(t *testing.T) {
 	tests := []struct {
-		name string
-		out  string
-		want map[string]bool
+		name         string
+		out          string
+		want         map[string]bool
+		wantExternal map[string]bool
 	}{
 		{
-			name: "only external blockers are removed",
+			name: "rows naming an external blocker",
 			out: `[{"id":"a-1","blocked_by":["external:p:cap"]},
 				{"id":"a-2","blocked_by":["external:p:cap","external:q:other"]},
 				{"id":"a-3","blocked_by":["external:p:cap","a-9"]},
 				{"id":"a-4","blocked_by":["a-9"]}]`,
-			want: map[string]bool{"a-3": true, "a-4": true},
+			want:         map[string]bool{"a-1": true, "a-2": true, "a-3": true, "a-4": true},
+			wantExternal: map[string]bool{"a-1": true, "a-2": true, "a-3": true},
 		},
 		{
 			name: "a row without named blockers is kept",
@@ -169,9 +195,13 @@ func TestParseBlockedListing(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ids, err := parseBlockedListing(tt.out)
+			ids, external, err := parseBlockedListing(tt.out)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, ids)
+			if tt.wantExternal == nil {
+				tt.wantExternal = map[string]bool{}
+			}
+			require.Equal(t, tt.wantExternal, external)
 		})
 	}
 
@@ -181,7 +211,7 @@ func TestParseBlockedListing(t *testing.T) {
 		"an object":    `{"id":"a-1"}`,
 	} {
 		t.Run("error: "+name, func(t *testing.T) {
-			_, err := parseBlockedListing(out)
+			_, _, err := parseBlockedListing(out)
 			require.Error(t, err)
 		})
 	}
@@ -296,25 +326,50 @@ func TestBlockedFlagSource_FirstBuildWithCandidatesProbes(t *testing.T) {
 	require.False(t, isFlagsRequest((*requests)[1]))
 }
 
+// TestBlockedFlagSource_FlagsSupported: with --flags, the stored column comes
+// from --flags --raw, and since the workspace has external: blockers, the
+// listing adds the issues bd's external-dependency policy blocks.
 func TestBlockedFlagSource_FlagsSupported(t *testing.T) {
-	run, requests := sourceRunner(t, bdBlocked(bdPrinted(readFixture(t, blockedFlagsFixture)), bdOutput{}))
+	run, requests := sourceRunner(t, bdBlocked(bdPrinted(readFixture(t, blockedFlagsFixture)), bdPrinted(readFixture(t, blockedListingMainFixture))))
 	source := NewBlockedFlagSource(run)
 	issues := decodeBlockedFixture(t)
 
 	for range 3 {
 		ids, err := source.ReadBlockedIDs(context.Background(), issues)
 		require.NoError(t, err)
-		require.Equal(t, blockedFixtureTruth, ids)
+		require.Equal(t, blockedFixturePolicy, ids)
 	}
 
 	flags, listing := countRequests(*requests)
 	require.Equal(t, 3, flags, "a supported --flags is used for every build")
-	require.Zero(t, listing, "the listing is never needed")
+	require.Equal(t, 3, listing, "the listing answers for the external: blockers")
 	for _, req := range *requests {
 		requireBlockedRequest(t, req)
-		require.Equal(t, strings.Join(blockedFixtureCandidates, "\n")+"\n", req.Stdin, "only the candidate IDs, one per line")
+		if isFlagsRequest(req) {
+			require.Equal(t, strings.Join(blockedFixtureCandidates, "\n")+"\n", req.Stdin, "only the candidate IDs, one per line")
+		}
 	}
 	require.Equal(t, blockedFlagsSupported, source.supportState())
+}
+
+// TestBlockedFlagSource_NoExternalBlockerNoListing: without an external:
+// blocker in the snapshot, --flags alone answers.
+func TestBlockedFlagSource_NoExternalBlockerNoListing(t *testing.T) {
+	run, requests := sourceRunner(t, bdBlocked(bdPrinted(`[{"id":"a-1","is_blocked":true}]`), bdOutput{}))
+	issues := []ExportIssue{
+		{ID: "a-1", Status: "open", Dependencies: []ExportDependency{{DependsOnID: "a-2", Type: "blocks"}}},
+		{ID: "a-2", Status: "open"},
+		// An external parent-child edge, or one on a closed issue, is not
+		// read by the policy.
+		{ID: "a-3", Status: "open", Dependencies: []ExportDependency{{DependsOnID: "external:p:epic", Type: "parent-child"}}},
+		{ID: "a-4", Status: "closed", Dependencies: []ExportDependency{{DependsOnID: "external:p:cap", Type: "blocks"}}},
+	}
+	ids, err := NewBlockedFlagSource(run).ReadBlockedIDs(context.Background(), issues)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"a-1": true}, ids)
+	flags, listing := countRequests(*requests)
+	require.Equal(t, 1, flags)
+	require.Zero(t, listing)
 }
 
 // TestBlockedFlagSource_UnsupportedIsCached: a bd without --flags (or
@@ -347,16 +402,18 @@ func TestBlockedFlagSource_UnsupportedIsCached(t *testing.T) {
 }
 
 // TestBlockedFlagSource_ListingParity: on the listing path the blocked IDs
-// are the listing's IDs minus external-only rows, which on this workspace is
-// exactly the stored column, for main's listing and the released one.
+// are the listing's IDs. The released listing (no external-dependency
+// policy) is exactly the stored column; main's adds what the policy blocks.
 func TestBlockedFlagSource_ListingParity(t *testing.T) {
-	for _, fixture := range []string{blockedListingMainFixture, blockedListingReleaseFixture} {
+	for fixture, want := range map[string]map[string]bool{
+		blockedListingReleaseFixture: blockedFixtureTruth,
+		blockedListingMainFixture:    blockedFixturePolicy,
+	} {
 		t.Run(fixture, func(t *testing.T) {
 			run, _ := sourceRunner(t, bdBlocked(releasedFlagsRefusal, bdPrinted(readFixture(t, fixture))))
 			ids, err := NewBlockedFlagSource(run).ReadBlockedIDs(context.Background(), decodeBlockedFixture(t))
 			require.NoError(t, err)
-			require.Equal(t, blockedFixtureTruth, ids)
-			require.NotContains(t, ids, "fx-ext")
+			require.Equal(t, want, ids)
 		})
 	}
 }
@@ -399,7 +456,7 @@ func TestBlockedFlagSource_OtherFailuresFailTheBuild(t *testing.T) {
 				return flagsOut
 			})
 			source := NewBlockedFlagSource(run)
-			issues := decodeBlockedFixture(t)
+			issues := localBlockedFixture(t)
 
 			ids, err := source.ReadBlockedIDs(context.Background(), issues)
 			require.Nil(t, ids)
@@ -464,7 +521,7 @@ func TestBlockedFlagSource_SupportLostAfterwards(t *testing.T) {
 		return bdPrinted(readFixture(t, blockedListingReleaseFixture))
 	})
 	source := NewBlockedFlagSource(run)
-	issues := decodeBlockedFixture(t)
+	issues := localBlockedFixture(t)
 
 	_, err := source.ReadBlockedIDs(context.Background(), issues)
 	require.NoError(t, err)
@@ -530,7 +587,7 @@ func TestBlockedFlagSource_ProbeWaitEndsWithContext(t *testing.T) {
 		return readFixture(t, blockedFlagsFixture), nil
 	}
 	source := NewBlockedFlagSource(run)
-	issues := decodeBlockedFixture(t)
+	issues := localBlockedFixture(t)
 
 	first := make(chan error, 1)
 	go func() {
