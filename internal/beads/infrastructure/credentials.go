@@ -13,9 +13,10 @@ import (
 // doltServerPassword returns the password for the Dolt server at host:port the
 // way bd does (configfile.ServerPasswordFor): BEADS_DOLT_PASSWORD when set,
 // else the credentials-file entry for exactly [host:port], else "". A server
-// with no port has no credentials-file entry.
-func doltServerPassword(host string, port int) string {
-	if p := os.Getenv("BEADS_DOLT_PASSWORD"); p != "" {
+// with no port has no credentials-file entry. BEADS_DOLT_PASSWORD may come from
+// .beads/.env (env); BEADS_CREDENTIALS_FILE only from the shell.
+func doltServerPassword(env beadsEnv, host string, port int) string {
+	if p := env.get("BEADS_DOLT_PASSWORD"); p != "" {
 		return p
 	}
 	if port <= 0 {

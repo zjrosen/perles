@@ -55,7 +55,7 @@ func TestDoltServerPassword(t *testing.T) {
 			t.Setenv("BEADS_CREDENTIALS_FILE", writeFile(t, t.TempDir(), "credentials", credentialsFixture))
 			t.Setenv("BEADS_DOLT_PASSWORD", tt.env)
 
-			require.Equal(t, tt.want, doltServerPassword(tt.host, tt.port))
+			require.Equal(t, tt.want, doltServerPassword(beadsEnv{}, tt.host, tt.port))
 		})
 	}
 }
@@ -69,7 +69,7 @@ func TestDoltServerPassword_DefaultCredentialsPath(t *testing.T) {
 	}
 	writeFile(t, dir, "credentials", "[127.0.0.1:3307]\npassword=fromHome\n")
 
-	require.Equal(t, "fromHome", doltServerPassword("127.0.0.1", 3307))
+	require.Equal(t, "fromHome", doltServerPassword(beadsEnv{}, "127.0.0.1", 3307))
 }
 
 func TestDoltServerPassword_DefaultCredentialsPath_NoAppData(t *testing.T) {
@@ -78,12 +78,12 @@ func TestDoltServerPassword_DefaultCredentialsPath_NoAppData(t *testing.T) {
 	t.Setenv("APPDATA", "")
 	writeFile(t, home, filepath.Join(".config", "beads", "credentials"), "[127.0.0.1:3307]\npassword=fromHome\n")
 
-	require.Equal(t, "fromHome", doltServerPassword("127.0.0.1", 3307))
+	require.Equal(t, "fromHome", doltServerPassword(beadsEnv{}, "127.0.0.1", 3307))
 }
 
 func TestDoltServerPassword_MissingFile(t *testing.T) {
 	isolateBeadsEnv(t)
 	t.Setenv("BEADS_CREDENTIALS_FILE", "/nonexistent/credentials")
 
-	require.Empty(t, doltServerPassword("127.0.0.1", 3307))
+	require.Empty(t, doltServerPassword(beadsEnv{}, "127.0.0.1", 3307))
 }

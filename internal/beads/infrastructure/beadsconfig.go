@@ -81,6 +81,7 @@ func LoadMetadata(beadsDir string) (*BeadsMetadata, error) {
 // (dolt.mode: server); both spellings resolve.
 type beadsYAML struct {
 	layers []map[string]any // highest priority first
+	env    beadsEnv         // where BD_* overrides are read; zero = process environment
 }
 
 // loadBeadsYAML loads the config.yaml layers bd reads for beadsDir. Files that
@@ -184,11 +185,12 @@ func lowerKeys(m map[string]any) map[string]any {
 }
 
 // get returns the value of key (such as "dolt.mode") from the highest-priority
-// source that sets it: the BD_* environment variable (BD_DOLT_MODE), then each
+// source that sets it: the BD_* environment variable (BD_DOLT_MODE, from the
+// shell or .beads/.env), then each
 // config file in turn. Empty values count as unset, as they do for viper.
 func (y beadsYAML) get(key string) string {
 	key = strings.ToLower(key)
-	if v := os.Getenv(bdEnvKey(key)); v != "" {
+	if v := y.env.get(bdEnvKey(key)); v != "" {
 		return v
 	}
 	for _, layer := range y.layers {

@@ -134,6 +134,8 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 - **Mode:** `BEADS_DOLT_SERVER_MODE`, the shared-server setting, a non-local host, `dolt_mode` in `.beads/metadata.json`, then `dolt.mode` in `.beads/config.yaml`; otherwise embedded, which perles reads through `bd` instead of a server (see [Embedded Dolt workspaces](#embedded-dolt-workspaces)).
 - **Port:** `BEADS_DOLT_SERVER_PORT`, then the `.beads/dolt-server.port` file `bd` writes (only for a local host), then `listener.port` in the Dolt data directory's `config.yaml`, then `dolt.port` in `.beads/config.yaml`, then `dolt_server_port` in `.beads/metadata.json` (deprecated). With no port for a local, bd-run server, perles shows the server-down screen instead of guessing.
 
+**`.beads/.env`.** Like `bd`, perles also reads these variables from the workspace's `.beads/.env` when they are not set in your shell. It reads the file the way bd 1.4 does: values are taken literally (a value that uses `$VAR` is ignored), and keys bd refuses from that file are ignored, among them `BEADS_DOLT_SERVER_HOST`, `BEADS_CREDENTIALS_FILE`, `BEADS_SHARED_SERVER_DIR`, `BEADS_DOLT_DATA_DIR` and anything ending in `_COMMAND` or `_BIN`. Set those in your shell. Perles uses the file only to find the Dolt server and never passes its values on: `bd` reads the file itself, and AI agents don't see it.
+
 The `BEADS_DOLT_*` variables only matter for the Dolt backend. See [Debug Mode](../getting-started.md#debug-mode) for `PERLES_DEBUG` and `PERLES_LOG`.
 
 ---

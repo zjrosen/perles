@@ -169,7 +169,7 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 	if !dirExists(beadsDir) {
 		return nil, fmt.Errorf("%w: %s does not exist", ErrWorkspaceNotFound, beadsDir)
 	}
-	loadBeadsEnvFile(beadsDir)
+	env := loadBeadsEnv(beadsDir)
 
 	meta, err := LoadMetadata(beadsDir)
 	if err != nil {
@@ -182,7 +182,7 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 		return nil, err
 	}
 
-	w := newWorkspaceConfig(beadsDir, meta)
+	w := newWorkspaceConfig(beadsDir, meta, env)
 	mode := w.mode()
 	if !hasWorkspaceState(beadsDir, meta) && mode != doltModeServer {
 		return nil, fmt.Errorf("%w: %s holds no beads metadata or Dolt data", ErrWorkspaceNotFound, beadsDir)
@@ -236,7 +236,7 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 	if conn.Port == 0 {
 		conn.Port, conn.PortSource = w.port(conn.Host)
 	}
-	conn.Password = doltServerPassword(conn.Host, conn.Port)
+	conn.Password = doltServerPassword(env, conn.Host, conn.Port)
 	return conn, nil
 }
 
@@ -256,18 +256,21 @@ func bdContextMode(bdCtx *BDContext, shared bool) string {
 }
 
 // workspaceConfig is bd's configuration for one workspace: its metadata (nil
-// when absent), merged config.yaml, and the environment.
+// when absent), merged config.yaml, and the environment (with .beads/.env).
 type workspaceConfig struct {
 	beadsDir string
 	meta     *BeadsMetadata
 	yaml     beadsYAML
+	env      beadsEnv
 }
 
-func newWorkspaceConfig(beadsDir string, meta *BeadsMetadata) workspaceConfig {
+func newWorkspaceConfig(beadsDir string, meta *BeadsMetadata, env beadsEnv) workspaceConfig {
 	if meta == nil {
 		meta = &BeadsMetadata{}
 	}
-	return workspaceConfig{beadsDir: beadsDir, meta: meta, yaml: loadBeadsYAML(beadsDir)}
+	y := loadBeadsYAML(beadsDir)
+	y.env = env
+	return workspaceConfig{beadsDir: beadsDir, meta: meta, yaml: y, env: env}
 }
 
 // mode resolves the Dolt mode the way bd's store selection does
@@ -287,10 +290,10 @@ func (w workspaceConfig) mode() string {
 // BEADS_DOLT_SERVER_MODE=1, BEADS_DOLT_SHARED_SERVER, a non-local host,
 // metadata.json dolt_mode, then config.yaml dolt.mode.
 func (w workspaceConfig) isDoltServerMode() bool {
-	if os.Getenv("BEADS_DOLT_SERVER_MODE") == "1" {
+	if w.env.get("BEADS_DOLT_SERVER_MODE") == "1" {
 		return true
 	}
-	if envSharedServer() {
+	if w.envSharedServer() {
 		return true
 	}
 	if w.hostImpliesServerMode() {
@@ -310,7 +313,7 @@ func (w workspaceConfig) hostImpliesServerMode() bool {
 	if strings.EqualFold(w.meta.DoltMode, doltModeProxiedServer) {
 		return false
 	}
-	if h := os.Getenv("BEADS_DOLT_SERVER_HOST"); h != "" {
+	if h := w.env.get("BEADS_DOLT_SERVER_HOST"); h != "" {
 		return !isLocalHost(h)
 	}
 	if w.meta.DoltMode != "" {
@@ -331,22 +334,22 @@ func (w workspaceConfig) hostImpliesServerMode() bool {
 // sharedServer mirrors doltserver.IsSharedServerMode: BEADS_DOLT_SHARED_SERVER
 // ("1" or "true"), then dolt.shared-server in config.yaml.
 func (w workspaceConfig) sharedServer() bool {
-	return envSharedServer() || w.yaml.getBool("dolt.shared-server")
+	return w.envSharedServer() || w.yaml.getBool("dolt.shared-server")
 }
 
-func envSharedServer() bool {
-	v := os.Getenv("BEADS_DOLT_SHARED_SERVER")
+func (w workspaceConfig) envSharedServer() bool {
+	v := w.env.get("BEADS_DOLT_SHARED_SERVER")
 	return v == "1" || strings.EqualFold(v, "true")
 }
 
 // serverExternal mirrors doltserver's ServerModeExternal: a server bd does not
 // start (resolveServerMode).
 func (w workspaceConfig) serverExternal() bool {
-	if os.Getenv("BEADS_DOLT_SERVER_MODE") == "1" || w.sharedServer() || w.hostImpliesServerMode() {
+	if w.env.get("BEADS_DOLT_SERVER_MODE") == "1" || w.sharedServer() || w.hostImpliesServerMode() {
 		return true
 	}
 	if !strings.EqualFold(w.meta.DoltMode, doltModeProxiedServer) &&
-		(envPortValue("BEADS_DOLT_SERVER_PORT") > 0 || envPortValue("BEADS_DOLT_PORT") > 0) {
+		(w.envPort("BEADS_DOLT_SERVER_PORT") > 0 || w.envPort("BEADS_DOLT_PORT") > 0) {
 		return true
 	}
 	if strings.EqualFold(w.meta.DoltMode, doltModeEmbedded) {
@@ -358,7 +361,7 @@ func (w workspaceConfig) serverExternal() bool {
 // host is BEADS_DOLT_SERVER_HOST, metadata.json dolt_server_host,
 // config.yaml dolt.host, then 127.0.0.1.
 func (w workspaceConfig) host() string {
-	if h := os.Getenv("BEADS_DOLT_SERVER_HOST"); h != "" {
+	if h := w.env.get("BEADS_DOLT_SERVER_HOST"); h != "" {
 		return h
 	}
 	if w.meta.DoltServerHost != "" {
@@ -373,7 +376,7 @@ func (w workspaceConfig) host() string {
 // database is BEADS_DOLT_SERVER_DATABASE, metadata.json dolt_database, then
 // "beads".
 func (w workspaceConfig) database() string {
-	if d := os.Getenv("BEADS_DOLT_SERVER_DATABASE"); d != "" {
+	if d := w.env.get("BEADS_DOLT_SERVER_DATABASE"); d != "" {
 		return d
 	}
 	if w.meta.DoltDatabase != "" {
@@ -384,7 +387,7 @@ func (w workspaceConfig) database() string {
 
 // user is BEADS_DOLT_SERVER_USER, metadata.json dolt_server_user, then root.
 func (w workspaceConfig) user() string {
-	if u := os.Getenv("BEADS_DOLT_SERVER_USER"); u != "" {
+	if u := w.env.get("BEADS_DOLT_SERVER_USER"); u != "" {
 		return u
 	}
 	if w.meta.DoltServerUser != "" {
@@ -395,7 +398,7 @@ func (w workspaceConfig) user() string {
 
 // socket is BEADS_DOLT_SERVER_SOCKET, then metadata.json dolt_server_socket.
 func (w workspaceConfig) socket() string {
-	if s := os.Getenv("BEADS_DOLT_SERVER_SOCKET"); s != "" {
+	if s := w.env.get("BEADS_DOLT_SERVER_SOCKET"); s != "" {
 		return s
 	}
 	return w.meta.DoltServerSocket
@@ -404,7 +407,7 @@ func (w workspaceConfig) socket() string {
 // tls is BEADS_DOLT_SERVER_TLS ("1" or "true"), then metadata.json
 // dolt_server_tls.
 func (w workspaceConfig) tls() bool {
-	if t := os.Getenv("BEADS_DOLT_SERVER_TLS"); t != "" {
+	if t := w.env.get("BEADS_DOLT_SERVER_TLS"); t != "" {
 		return t == "1" || strings.EqualFold(t, "true")
 	}
 	return w.meta.DoltServerTLS
@@ -446,18 +449,18 @@ func (w workspaceConfig) port(host string) (int, PortSource) {
 			port, src = w.portChain(serverDir, false, true)
 		}
 		if external && !bdServer {
-			port, src = applyLegacyPortEnv(port, src)
+			port, src = w.applyLegacyPortEnv(port, src)
 			if port == 0 {
 				port, src = defaultDoltServerPort, PortSourceExternalDefault
 			}
 		}
 	}
-	return applyLegacyPortEnv(port, src)
+	return w.applyLegacyPortEnv(port, src)
 }
 
 // portChain walks bd's port sources (doltserver portSources) for serverDir.
 func (w workspaceConfig) portChain(serverDir string, shared, skipPortFile bool) (int, PortSource) {
-	if p := envPortValue("BEADS_DOLT_SERVER_PORT"); p > 0 {
+	if p := w.envPort("BEADS_DOLT_SERVER_PORT"); p > 0 {
 		return p, PortSourceEnv
 	}
 	if !skipPortFile {
@@ -493,17 +496,18 @@ func (w workspaceConfig) portChain(serverDir string, shared, skipPortFile bool) 
 
 // applyLegacyPortEnv applies BEADS_DOLT_PORT when BEADS_DOLT_SERVER_PORT is
 // unset and the port is not one the user named (doltserver.applyLegacyPortEnv).
-func applyLegacyPortEnv(port int, src PortSource) (int, PortSource) {
-	if os.Getenv("BEADS_DOLT_SERVER_PORT") != "" || src.authoritative() {
+func (w workspaceConfig) applyLegacyPortEnv(port int, src PortSource) (int, PortSource) {
+	if w.env.get("BEADS_DOLT_SERVER_PORT") != "" || src.authoritative() {
 		return port, src
 	}
-	if p, err := strconv.Atoi(os.Getenv("BEADS_DOLT_PORT")); err == nil && p > 0 {
+	if p, err := strconv.Atoi(w.env.get("BEADS_DOLT_PORT")); err == nil && p > 0 {
 		return p, PortSourceLegacyEnv
 	}
 	return port, src
 }
 
-// doltDataDir is the Dolt server data directory for beadsDir: BEADS_DOLT_DATA_DIR,
+// doltDataDir is the Dolt server data directory for beadsDir: BEADS_DOLT_DATA_DIR
+// (from the shell only: bd 1.4.1 ignores it in .beads/.env),
 // metadata.json dolt_data_dir, an absolute metadata.json database, then
 // beadsDir/dolt (configfile.Config.DatabasePath).
 func doltDataDir(beadsDir string, meta *BeadsMetadata) string {
@@ -555,18 +559,20 @@ func readPortFile(path string) int {
 	return p
 }
 
-func envPortValue(name string) int {
-	p, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
+// envPort is the port in environment setting name, or 0.
+func (w workspaceConfig) envPort(name string) int {
+	p, err := strconv.Atoi(strings.TrimSpace(w.env.get(name)))
 	if err != nil || p <= 0 {
 		return 0
 	}
 	return p
 }
 
-// sharedServerPath is bd's shared-server state directory: BEADS_SHARED_SERVER_DIR,
-// else ~/.beads/shared-server.
+// sharedServerPath is bd's shared-server state directory: an absolute
+// BEADS_SHARED_SERVER_DIR (from the shell only: bd 1.4.1 ignores it in
+// .beads/.env, and a relative one anywhere), else ~/.beads/shared-server.
 func sharedServerPath() (string, error) {
-	if d := os.Getenv("BEADS_SHARED_SERVER_DIR"); d != "" {
+	if d := os.Getenv("BEADS_SHARED_SERVER_DIR"); d != "" && filepath.IsAbs(d) {
 		return d, nil
 	}
 	home, err := os.UserHomeDir()
