@@ -26,9 +26,6 @@ type BeadsMetadata struct {
 	// workspace attached with `bd connect`, or a removed backend such as
 	// "sqlite".
 	Backend string `json:"backend,omitempty"`
-	// GraphMode is the workspace data model; only "" and "dependency" are
-	// issue databases.
-	GraphMode string `json:"graph_mode,omitempty"`
 
 	// DoltMode is "embedded", "server" or "proxied-server" ("" when unset).
 	DoltMode         string `json:"dolt_mode,omitempty"`

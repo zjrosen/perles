@@ -14,7 +14,8 @@ import (
 // It returns *EmbeddedWorkspaceError for an embedded Dolt workspace, which has
 // no server to connect to and must be read another way,
 // *UnsupportedWorkspaceError for workspaces perles cannot read
-// (proxied-server Dolt, the http backend, graph formats, historical SQLite),
+// (proxied-server Dolt, the http backend, historical SQLite, a refused Dolt
+// server),
 // an error wrapping ErrWorkspaceNotFound when beadsDir holds no workspace, and
 // *ServerUnreachableError when the workspace is in server mode but its server
 // cannot be reached.

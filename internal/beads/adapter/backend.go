@@ -304,8 +304,6 @@ func workspaceKind(kind infrabeads.WorkspaceKind) task.UnsupportedWorkspaceKind 
 		return task.WorkspaceProxiedServer
 	case infrabeads.WorkspaceHTTPBackend:
 		return task.WorkspaceHTTPBackend
-	case infrabeads.WorkspaceGraph:
-		return task.WorkspaceGraph
 	case infrabeads.WorkspaceLegacySQLite:
 		return task.WorkspaceLegacySQLite
 	case infrabeads.WorkspaceUntrustedEndpoint:

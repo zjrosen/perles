@@ -59,9 +59,6 @@ const (
 	// WorkspaceHTTPBackend is a beads workspace attached to a remote `bd serve`
 	// with `bd connect` (backend "http").
 	WorkspaceHTTPBackend UnsupportedWorkspaceKind = "http"
-	// WorkspaceGraph is a graph-model beads workspace (graph_mode other than
-	// "dependency", or a graph-preview-format marker).
-	WorkspaceGraph UnsupportedWorkspaceKind = "graph"
 	// WorkspaceLegacySQLite is a pre-Dolt SQLite beads workspace that needs an
 	// explicit migration.
 	WorkspaceLegacySQLite UnsupportedWorkspaceKind = "legacy-sqlite"
@@ -81,7 +78,7 @@ type UnsupportedWorkspaceError struct {
 	Kind     UnsupportedWorkspaceKind
 	BeadsDir string
 	// Detail qualifies Kind: the backend name for WorkspaceUnknownBackend, or
-	// what declared the format for WorkspaceGraph.
+	// why perles refused the server for WorkspaceUntrustedEndpoint.
 	//
 	// For WorkspaceEmbeddedDolt it is "<cause>: <text>": cause is an
 	// EmbeddedCause constant and text says what failed (EmbeddedDetail builds

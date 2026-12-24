@@ -39,7 +39,6 @@ var allKinds = []struct {
 	{"EmbeddedWorkspace", task.WorkspaceEmbeddedDolt, detailWorkspace},
 	{"ProxiedServer", task.WorkspaceProxiedServer, ""},
 	{"HTTP", task.WorkspaceHTTPBackend, ""},
-	{"Graph", task.WorkspaceGraph, `graph_mode "link"`},
 	{"LegacySQLite", task.WorkspaceLegacySQLite, ""},
 	{"UnknownBackend", task.WorkspaceUnknownBackend, "postgres"},
 	{"UntrustedEndpoint", task.WorkspaceUntrustedEndpoint, detailEndpoint},
@@ -47,11 +46,11 @@ var allKinds = []struct {
 }
 
 func TestUnsupported_New(t *testing.T) {
-	m := New(task.WorkspaceGraph, "x", minBD)
+	m := New(task.WorkspaceLegacySQLite, "x", minBD)
 
 	require.Equal(t, 0, m.width)
 	require.Equal(t, 0, m.height)
-	require.Equal(t, task.WorkspaceGraph, m.kind)
+	require.Equal(t, task.WorkspaceLegacySQLite, m.kind)
 	require.Equal(t, "x", m.detail)
 	require.Nil(t, m.Init())
 }
@@ -160,8 +159,6 @@ func TestUnsupported_View_Content(t *testing.T) {
 			"proxied-server", "bd dolt stop", "bd migrate from-proxied-server-to-server",
 		}, nil},
 		{task.WorkspaceHTTPBackend, "", []string{"bd connect", "http backend", "bd connect --clear"}, nil},
-		{task.WorkspaceGraph, `graph_mode "link"`, []string{`graph_mode "link"`, "graph data model"}, nil},
-		{task.WorkspaceGraph, "", []string{"graph data model (graph_mode)"}, nil},
 		{task.WorkspaceLegacySQLite, "", []string{"SQLite", "docs/getting-started/upgrading.md#cross-era-upgrades"}, nil},
 		{task.WorkspaceUnknownBackend, "postgres", []string{`"postgres" storage backend`}, nil},
 		{task.WorkspaceUnknownBackend, "", []string{`"unknown" storage backend`}, nil},

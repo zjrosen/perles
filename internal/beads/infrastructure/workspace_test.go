@@ -45,34 +45,20 @@ func TestClassifyWorkspace(t *testing.T) {
 				writeMetadata(t, d, `{"backend":"dolt","dolt_mode":"server","graph_mode":"dependency"}`)
 			},
 		},
+		// bd 1.4.0 dropped its graph-workspace fence (#8230; no release had
+		// graph mode) and opens these as issue workspaces.
 		{
-			name: "graph_mode link",
+			name: "graph_mode link is ignored, as bd ignores it",
 			setup: func(t *testing.T, d string) {
 				writeMetadata(t, d, `{"backend":"dolt","dolt_mode":"server","graph_mode":"link"}`)
 			},
-			wantKind: WorkspaceGraph, wantDetail: `graph_mode "link"`,
 		},
 		{
-			name: "unknown graph_mode",
-			setup: func(t *testing.T, d string) {
-				writeMetadata(t, d, `{"graph_mode":"hypergraph"}`)
-			},
-			wantKind: WorkspaceGraph, wantDetail: `graph_mode "hypergraph"`,
-		},
-		{
-			name: "graph-preview-format marker",
+			name: "graph-preview-format marker is ignored",
 			setup: func(t *testing.T, d string) {
 				writeMetadata(t, d, `{"backend":"dolt","dolt_mode":"server"}`)
 				writeFile(t, d, "graph-preview-format", "")
 			},
-			wantKind: WorkspaceGraph, wantDetail: ".beads/graph-preview-format marker",
-		},
-		{
-			name: "graph marker without metadata",
-			setup: func(t *testing.T, d string) {
-				writeFile(t, d, "graph-preview-format", "1")
-			},
-			wantKind: WorkspaceGraph, wantDetail: ".beads/graph-preview-format marker",
 		},
 		{
 			name: "SQLite-era metadata with beads.db",
@@ -217,7 +203,7 @@ func TestUnsupportedWorkspaceError_EmbeddedMessage(t *testing.T) {
 func TestUnsupportedWorkspaceError_Messages(t *testing.T) {
 	for _, kind := range []WorkspaceKind{
 		WorkspaceEmbeddedDolt, WorkspaceProxiedServer, WorkspaceHTTPBackend,
-		WorkspaceGraph, WorkspaceLegacySQLite, WorkspaceUnknownBackend,
+		WorkspaceLegacySQLite, WorkspaceUnknownBackend, WorkspaceUntrustedEndpoint,
 	} {
 		err := &UnsupportedWorkspaceError{Kind: kind, BeadsDir: "/p/.beads", Detail: "d"}
 		require.Contains(t, err.Error(), "/p/.beads", "kind %s", kind)

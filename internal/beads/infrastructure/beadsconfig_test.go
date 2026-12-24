@@ -30,7 +30,7 @@ func TestLoadMetadata_Fields(t *testing.T) {
 	meta, err := LoadMetadata(beadsDir)
 	require.NoError(t, err)
 	require.Equal(t, &BeadsMetadata{
-		Database: "dolt", Backend: "dolt", GraphMode: "dependency", DoltMode: "server",
+		Database: "dolt", Backend: "dolt", DoltMode: "server",
 		DoltDatabase: "perles", DoltServerHost: "db.example.com", DoltServerPort: 3310,
 		DoltServerSocket: "/tmp/dolt.sock", DoltServerUser: "alice", DoltServerTLS: true,
 		DoltDataDir: "/data/dolt",

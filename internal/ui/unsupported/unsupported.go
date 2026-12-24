@@ -1,9 +1,8 @@
 // Package unsupported provides the view shown when the beads workspace is in a
 // mode or format perles cannot read: embedded Dolt the snapshot reader cannot
-// start on, proxied-server Dolt, the http backend, a graph workspace, a
-// historical SQLite workspace, an unknown storage backend, or a Dolt server
-// perles refused to connect to. Each kind explains why and what to run
-// instead.
+// start on, proxied-server Dolt, the http backend, a historical SQLite
+// workspace, an unknown storage backend, or a Dolt server perles refused to
+// connect to. Each kind explains why and what to run instead.
 package unsupported
 
 import (
@@ -154,19 +153,6 @@ func (m Model) body(st screenStyles) []string {
 			msg("Run perles in the workspace that bd serve is serving, or detach this"),
 			msg("one and restore its previous backend:"),
 			cmd("bd connect --clear"),
-		}
-
-	case task.WorkspaceGraph:
-		detail := m.detail
-		if detail == "" {
-			detail = "graph_mode"
-		}
-		return []string{
-			msg(fmt.Sprintf("This workspace uses a graph data model (%s),", detail)),
-			msg("which perles can't read as an issue database."),
-			"",
-			msg("Open it with the bd build that created it, and leave graph_mode,"),
-			msg("the graph_* fields and the .beads directory unchanged."),
 		}
 
 	case task.WorkspaceLegacySQLite:

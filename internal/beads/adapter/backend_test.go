@@ -25,7 +25,6 @@ func TestTranslateClientError_UnsupportedWorkspace(t *testing.T) {
 	kinds := map[infrabeads.WorkspaceKind]task.UnsupportedWorkspaceKind{
 		infrabeads.WorkspaceProxiedServer:  task.WorkspaceProxiedServer,
 		infrabeads.WorkspaceHTTPBackend:    task.WorkspaceHTTPBackend,
-		infrabeads.WorkspaceGraph:          task.WorkspaceGraph,
 		infrabeads.WorkspaceLegacySQLite:   task.WorkspaceLegacySQLite,
 		infrabeads.WorkspaceUnknownBackend: task.WorkspaceUnknownBackend,
 	}

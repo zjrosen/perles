@@ -23,9 +23,6 @@ const (
 	// WorkspaceHTTPBackend is a workspace attached to a remote `bd serve` with
 	// `bd connect` (backend "http").
 	WorkspaceHTTPBackend WorkspaceKind = "http"
-	// WorkspaceGraph is a graph-model workspace (graph_mode other than
-	// "dependency", or a .beads/graph-preview-format marker).
-	WorkspaceGraph WorkspaceKind = "graph"
 	// WorkspaceLegacySQLite is a pre-Dolt SQLite workspace, which current bd
 	// refuses until it is migrated explicitly.
 	WorkspaceLegacySQLite WorkspaceKind = "legacy-sqlite"
@@ -42,7 +39,7 @@ type UnsupportedWorkspaceError struct {
 	Kind     WorkspaceKind
 	BeadsDir string
 	// Detail qualifies the kind: the backend name for WorkspaceUnknownBackend,
-	// what declared the graph format for WorkspaceGraph.
+	// why perles refused the server for WorkspaceUntrustedEndpoint.
 	//
 	// For WorkspaceEmbeddedDolt it is why the snapshot reader cannot start,
 	// such as CheckEmbeddedBDVersion's "embedded workspaces need bd >= 1.0.5
@@ -63,8 +60,6 @@ func (e *UnsupportedWorkspaceError) Error() string {
 		return fmt.Sprintf("beads workspace %s uses Dolt proxied-server mode, which perles does not support", e.BeadsDir)
 	case WorkspaceHTTPBackend:
 		return fmt.Sprintf("beads workspace %s uses the http backend (bd connect), which perles does not support", e.BeadsDir)
-	case WorkspaceGraph:
-		return fmt.Sprintf("beads workspace %s uses a graph workspace format (%s), which perles does not support", e.BeadsDir, e.Detail)
 	case WorkspaceLegacySQLite:
 		return fmt.Sprintf("beads workspace %s is a historical SQLite workspace; explicit migration is required", e.BeadsDir)
 	case WorkspaceUntrustedEndpoint:
@@ -78,22 +73,12 @@ func (e *UnsupportedWorkspaceError) Error() string {
 // holds no beads workspace.
 var ErrWorkspaceNotFound = errors.New("no beads workspace found")
 
-// graphFormatMarkerFile is the sentinel graph-preview bd builds write in .beads
-// (configfile.GraphFormatMarkerFile).
-const graphFormatMarkerFile = "graph-preview-format"
-
 // classifyWorkspace refuses workspaces whose format or backend perles cannot
-// read, in bd's admission order: graph format, historical SQLite, backend.
-// meta is the workspace metadata (nil when there is none).
+// read, in bd's admission order: historical SQLite, then backend. meta is the
+// workspace metadata (nil when there is none). A graph_mode in metadata.json,
+// or a .beads/graph-preview-format marker, is ignored, as bd 1.4.0 ignores it
+// (#8230: no bd release had graph mode).
 func classifyWorkspace(beadsDir string, meta *BeadsMetadata) error {
-	if meta != nil {
-		if mode := strings.TrimSpace(meta.GraphMode); mode != "" && mode != "dependency" {
-			return &UnsupportedWorkspaceError{Kind: WorkspaceGraph, BeadsDir: beadsDir, Detail: fmt.Sprintf("graph_mode %q", mode)}
-		}
-	}
-	if hasGraphFormatMarker(beadsDir) {
-		return graphMarkerError(beadsDir)
-	}
 	if isHistoricalSQLiteWorkspace(beadsDir, meta) {
 		return &UnsupportedWorkspaceError{Kind: WorkspaceLegacySQLite, BeadsDir: beadsDir}
 	}
@@ -116,15 +101,6 @@ func checkBackend(beadsDir, backend string) error {
 	default:
 		return &UnsupportedWorkspaceError{Kind: WorkspaceUnknownBackend, BeadsDir: beadsDir, Detail: backend}
 	}
-}
-
-func graphMarkerError(beadsDir string) error {
-	return &UnsupportedWorkspaceError{Kind: WorkspaceGraph, BeadsDir: beadsDir, Detail: ".beads/" + graphFormatMarkerFile + " marker"}
-}
-
-func hasGraphFormatMarker(beadsDir string) bool {
-	_, err := os.Lstat(filepath.Join(beadsDir, graphFormatMarkerFile))
-	return err == nil
 }
 
 // isHistoricalSQLiteWorkspace reports whether beadsDir is a pre-Dolt SQLite

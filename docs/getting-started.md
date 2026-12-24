@@ -11,7 +11,7 @@
 - Proxied-server and HTTP (`bd connect`) workspaces aren't supported yet; `bd migrate from-proxied-server-to-server` switches a proxied-server workspace to server mode.
 - Go 1.27+ (only for `go install` or building from source; `make install` also needs Node.js/npm)
 
-If there's no `.beads/` directory, the database is too old, the workspace uses a mode perles can't read (proxied-server, HTTP, graph mode or historical SQLite), perles can't read an embedded workspace through `bd` (`bd` missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded), or the Dolt server isn't running, perles shows a screen explaining the problem and the fix instead of the board.
+If there's no `.beads/` directory, the database is too old, the workspace uses a mode perles can't read (proxied-server, HTTP or historical SQLite), perles refuses its Dolt server (see [Confirming a remote server](configuration/index.md#environment-variables)), perles can't read an embedded workspace through `bd` (`bd` missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded), or the Dolt server isn't running, perles shows a screen explaining the problem and the fix instead of the board.
 
 ---
 

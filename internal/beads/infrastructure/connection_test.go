@@ -172,12 +172,6 @@ func TestResolveConnection_InvalidMetadata(t *testing.T) {
 
 	_, err := ResolveConnection(beadsDir, fallbackOpts)
 	require.ErrorContains(t, err, "parsing metadata.json")
-
-	writeFile(t, beadsDir, "graph-preview-format", "")
-	_, err = ResolveConnection(beadsDir, fallbackOpts)
-	var uw *UnsupportedWorkspaceError
-	require.ErrorAs(t, err, &uw)
-	require.Equal(t, WorkspaceGraph, uw.Kind)
 }
 
 func TestResolveConnection_Port(t *testing.T) {

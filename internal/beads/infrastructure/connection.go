@@ -157,7 +157,7 @@ type ResolveOptions struct {
 // ResolveConnection finds the Dolt SQL server for the workspace at beadsDir.
 //
 // It refuses workspaces perles cannot read with *UnsupportedWorkspaceError
-// (graph formats, historical SQLite, non-Dolt backends, proxied-server Dolt,
+// (historical SQLite, non-Dolt backends, proxied-server Dolt,
 // and, as WorkspaceUntrustedEndpoint, a Dolt host or socket that is not a plain
 // address or a server the user has not confirmed for the Dolt password)
 // and returns ErrWorkspaceNotFound when beadsDir holds no workspace.
@@ -178,9 +178,6 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 
 	meta, err := LoadMetadata(beadsDir)
 	if err != nil {
-		if hasGraphFormatMarker(beadsDir) {
-			return nil, graphMarkerError(beadsDir)
-		}
 		return nil, err
 	}
 	if err := classifyWorkspace(beadsDir, meta); err != nil {

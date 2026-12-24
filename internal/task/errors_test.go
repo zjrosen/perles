@@ -85,7 +85,7 @@ func TestUnsupportedWorkspaceError_Unwrap(t *testing.T) {
 	require.ErrorIs(t, err, cause)
 	require.Equal(t, "unsupported beads workspace in /p/.beads: embedded (bd-not-found: bd export failed: bd CLI not found on PATH)",
 		err.Error(), "Error does not repeat Err")
-	require.NoError(t, (&UnsupportedWorkspaceError{Kind: WorkspaceGraph}).Unwrap())
+	require.NoError(t, (&UnsupportedWorkspaceError{Kind: WorkspaceLegacySQLite}).Unwrap())
 }
 
 func TestEmbeddedDetail(t *testing.T) {

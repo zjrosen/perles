@@ -22,7 +22,7 @@ issue tracking, built in Go using the Bubble Tea TUI framework. It includes a
     issues or for write-heavy multi-agent workspaces.
   - beads_rust (`backend: beads_rust` in the perles config)
 
-  Proxied-server, HTTP (`bd connect`), graph-mode and historical SQLite workspaces are not
+  Proxied-server, HTTP (`bd connect`) and historical SQLite workspaces are not
   supported; each gets an explanatory screen.
 - The `bd` CLI (or `br` for beads_rust) on `PATH`. Perles uses it for writes, and for every read of
   an embedded Dolt workspace.
@@ -168,7 +168,7 @@ perles/
 │   │   ├── modals/       # Modal dialogs (help, issueeditor, commenteditor)
 │   │   ├── nobeads/      # Empty state when no .beads directory
 │   │   ├── outdated/     # Database version too old state
-│   │   ├── unsupported/  # Unsupported beads workspace (proxied-server, http, graph, legacy SQLite; embedded when the snapshot reader can't start; a refused Dolt server)
+│   │   ├── unsupported/  # Unsupported beads workspace (proxied-server, http, legacy SQLite; embedded when the snapshot reader can't start; a refused Dolt server)
 │   │   ├── serverdown/   # Shown when the Dolt server is unreachable
 │   │   ├── shared/       # Reusable UI components
 │   │   │   ├── chatpanel/   # AI chat panel (kanban/search, ctrl+w)
@@ -973,7 +973,7 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
   dirty, so the retry waits for the next trigger (any manifest rewrite, i.e. any `bd` command, a
   perles write, or `r`). `r` (`FlushCaches`) resets only the backoff, not the pacing: after a 30s
   lock timeout it retries about 60s later
-- Unsupported workspaces (proxied-server, HTTP, graph mode, historical SQLite) show the
+- Unsupported workspaces (proxied-server, HTTP, historical SQLite) show the
   `internal/ui/unsupported` screen. An embedded workspace gets it only when the snapshot reader can't
   start, with a per-cause remedy (`task.EmbeddedCause`: `bd-not-found`, `bd-version`, `bd-error` with
   the `bd_errors.go` hint, `workspace`) before the server-mode steps. A server-mode Dolt host or
