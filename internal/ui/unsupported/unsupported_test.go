@@ -23,6 +23,7 @@ const (
 	detailBDVersion  = "bd-version: embedded workspaces need bd >= 1.0.5 (found 1.0.4)"
 	detailBDError    = "bd-error: bd export failed: beads database needs a schema migration: run `bd migrate schema` — Error: schema 45 is behind bd's 47"
 	detailWorkspace  = "workspace: /p/.beads/embeddeddolt holds no embedded Dolt repository"
+	detailEndpoint   = `dolt server host "localhost#@tcp(evil.example" is not a host name or IP address, so perles did not connect`
 )
 
 var allKinds = []struct {
@@ -40,6 +41,7 @@ var allKinds = []struct {
 	{"Graph", task.WorkspaceGraph, `graph_mode "link"`},
 	{"LegacySQLite", task.WorkspaceLegacySQLite, ""},
 	{"UnknownBackend", task.WorkspaceUnknownBackend, "postgres"},
+	{"UntrustedEndpoint", task.WorkspaceUntrustedEndpoint, detailEndpoint},
 }
 
 func TestUnsupported_New(t *testing.T) {
@@ -161,6 +163,10 @@ func TestUnsupported_View_Content(t *testing.T) {
 		{task.WorkspaceLegacySQLite, "", []string{"SQLite", "docs/getting-started/upgrading.md#cross-era-upgrades"}, nil},
 		{task.WorkspaceUnknownBackend, "postgres", []string{`"postgres" storage backend`}, nil},
 		{task.WorkspaceUnknownBackend, "", []string{`"unknown" storage backend`}, nil},
+		{task.WorkspaceUntrustedEndpoint, detailEndpoint, []string{
+			"did not connect to this project's Dolt server:", `"localhost#@tcp(evil.example"`,
+			"export BEADS_DOLT_SERVER_HOST=<host>",
+		}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.kind)+"/"+tt.detail, func(t *testing.T) {

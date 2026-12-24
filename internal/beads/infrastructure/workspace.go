@@ -32,6 +32,9 @@ const (
 	// WorkspaceUnknownBackend is any other backend (such as the removed
 	// postgres and mysql backends).
 	WorkspaceUnknownBackend WorkspaceKind = "backend"
+	// WorkspaceUntrustedEndpoint is a server-mode workspace whose Dolt server
+	// perles refuses to connect to (endpoint.go). Detail says why.
+	WorkspaceUntrustedEndpoint WorkspaceKind = "endpoint"
 )
 
 // UnsupportedWorkspaceError reports a beads workspace perles cannot read.
@@ -64,6 +67,8 @@ func (e *UnsupportedWorkspaceError) Error() string {
 		return fmt.Sprintf("beads workspace %s uses a graph workspace format (%s), which perles does not support", e.BeadsDir, e.Detail)
 	case WorkspaceLegacySQLite:
 		return fmt.Sprintf("beads workspace %s is a historical SQLite workspace; explicit migration is required", e.BeadsDir)
+	case WorkspaceUntrustedEndpoint:
+		return fmt.Sprintf("beads workspace %s: %s", e.BeadsDir, e.Detail)
 	default:
 		return fmt.Sprintf("beads workspace %s uses unsupported backend %q", e.BeadsDir, e.Detail)
 	}

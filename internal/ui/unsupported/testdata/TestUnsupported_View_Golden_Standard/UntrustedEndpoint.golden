@@ -1,0 +1,24 @@
+                                                                                
+                                  \│/                                           
+      ╔═══════╗   ╔═══════╗   ╔════╲   │   ╱════╗   ╔═══════╗   ╔═══════╗       
+      ║       ╠═══╣       ╠═══╣     ╲  │  ╱     ╠═══╣       ╠═══╣       ║       
+      ║       ╠═══╣       ╠═══╣     ╱  │  ╲     ╠═══╣       ╠═══╣       ║       
+      ╚═══════╝   ╚═══════╝   ╚════╱   │   ╲════╝   ╚═══════╝   ╚═══════╝       
+                                  /│\                                           
+                                                                                
+                                                                                
+                Oh no! Looks like there's a break in the chain!                 
+                                                                                
+             Perles did not connect to this project's Dolt server:              
+    dolt server host "localhost#@tcp(evil.example" is not a host name or IP     
+                       address, so perles did not connect                       
+                                                                                
+   Check where the server is set (.beads/metadata.json, .beads/config.yaml).    
+    If it is the one you mean, name it in your shell and start perles again:    
+                      export BEADS_DOLT_SERVER_HOST=<host>                      
+                                                                                
+     A bd command run with it set also records the server as trusted here.      
+                                                                                
+                                                                                
+                                Press q to quit                                 
+                                                                                

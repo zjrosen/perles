@@ -68,6 +68,11 @@ const (
 	// WorkspaceUnknownBackend is a workspace whose storage backend perles
 	// cannot read (Detail names it).
 	WorkspaceUnknownBackend UnsupportedWorkspaceKind = "backend"
+	// WorkspaceUntrustedEndpoint is a server-mode workspace whose Dolt server
+	// perles refused to connect to: a host or socket that is not a plain
+	// address, or one the user has not confirmed for the Dolt password.
+	// Detail says why.
+	WorkspaceUntrustedEndpoint UnsupportedWorkspaceKind = "endpoint"
 )
 
 // UnsupportedWorkspaceError indicates the backend found a workspace in a mode

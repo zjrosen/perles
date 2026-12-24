@@ -296,6 +296,8 @@ func workspaceKind(kind infrabeads.WorkspaceKind) task.UnsupportedWorkspaceKind 
 		return task.WorkspaceGraph
 	case infrabeads.WorkspaceLegacySQLite:
 		return task.WorkspaceLegacySQLite
+	case infrabeads.WorkspaceUntrustedEndpoint:
+		return task.WorkspaceUntrustedEndpoint
 	default:
 		return task.WorkspaceUnknownBackend
 	}

@@ -1,8 +1,9 @@
 // Package unsupported provides the view shown when the beads workspace is in a
 // mode or format perles cannot read: embedded Dolt the snapshot reader cannot
 // start on, proxied-server Dolt, the http backend, a graph workspace, a
-// historical SQLite workspace, or an unknown storage backend. Each kind
-// explains why and what to run instead.
+// historical SQLite workspace, an unknown storage backend, or a Dolt server
+// perles refused to connect to. Each kind explains why and what to run
+// instead.
 package unsupported
 
 import (
@@ -180,6 +181,9 @@ func (m Model) body(st screenStyles) []string {
 			note("Perles can read the project once it is migrated to Dolt."),
 		}
 
+	case task.WorkspaceUntrustedEndpoint:
+		return m.endpointBody(st)
+
 	default:
 		backend := m.detail
 		if backend == "" {
@@ -250,6 +254,25 @@ func (m Model) embeddedBody(st screenStyles, cause task.EmbeddedCause, text stri
 	lines := append(head, reasons...)
 	lines = append(lines, tail...)
 	return append(lines, alternative...)
+}
+
+// endpointBody explains a Dolt server perles refused to connect to: bd's
+// reason, then how to confirm the server. The reason is cut to the lines a
+// short terminal leaves over.
+func (m Model) endpointBody(st screenStyles) []string {
+	msg := func(s string) string { return st.message.Render(s) }
+	head := []string{msg("Perles did not connect to this project's Dolt server:")}
+	tail := []string{
+		"",
+		msg("Check where the server is set (.beads/metadata.json, .beads/config.yaml)."),
+		msg("If it is the one you mean, name it in your shell and start perles again:"),
+		st.command.Render("export BEADS_DOLT_SERVER_HOST=<host>"),
+		"",
+		st.note.Render("A bd command run with it set also records the server as trusted here."),
+	}
+	room := m.height - viewChromeLines - lineCount(head) - lineCount(tail)
+	lines := append(head, m.reasonLines(st, m.detail, max(room, 1))...)
+	return append(lines, tail...)
 }
 
 // lineCount is how many lines parts take up when joined vertically.

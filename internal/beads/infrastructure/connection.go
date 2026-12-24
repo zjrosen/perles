@@ -118,10 +118,13 @@ func (c Connection) ManagedByBD() bool {
 	return c.SharedServer || bdRunsServerAt(c.Host)
 }
 
-// dsn builds the MySQL DSN, over the unix socket when socket is non-empty and
-// over TCP otherwise. TLS is disabled explicitly unless configured, because
-// go-sql-driver's "preferred" default fails against Dolt servers without TLS.
-func (c Connection) dsn(socket string) string {
+// mysqlConfig is the driver configuration, over the unix socket when socket is
+// non-empty and over TCP otherwise. TLS is disabled explicitly unless
+// configured, because go-sql-driver's "preferred" default fails against Dolt
+// servers without TLS. It is handed to mysql.NewConnector, never formatted as a
+// DSN string: FormatDSN does not escape the address, so a host such as
+// "localhost#@tcp(evil.example" would parse back as another server.
+func (c Connection) mysqlConfig(socket string) *mysql.Config {
 	cfg := mysql.NewConfig()
 	cfg.User = c.User
 	cfg.Passwd = c.Password
@@ -140,7 +143,7 @@ func (c Connection) dsn(socket string) string {
 	} else {
 		cfg.TLSConfig = "false"
 	}
-	return cfg.FormatDSN()
+	return cfg
 }
 
 // ResolveOptions configures ResolveConnection.
@@ -154,7 +157,8 @@ type ResolveOptions struct {
 // ResolveConnection finds the Dolt SQL server for the workspace at beadsDir.
 //
 // It refuses workspaces perles cannot read with *UnsupportedWorkspaceError
-// (graph formats, historical SQLite, non-Dolt backends, proxied-server Dolt)
+// (graph formats, historical SQLite, non-Dolt backends, proxied-server Dolt,
+// and a Dolt host or socket that is not a plain address: WorkspaceUntrustedEndpoint)
 // and returns ErrWorkspaceNotFound when beadsDir holds no workspace.
 // Otherwise it asks `bd context --json` for the effective mode, host, port and
 // database, and falls back to resolving them from bd's config files and
@@ -235,6 +239,9 @@ func ResolveConnection(beadsDir string, opts ResolveOptions) (*Connection, error
 	}
 	if conn.Port == 0 {
 		conn.Port, conn.PortSource = w.port(conn.Host)
+	}
+	if err := validateDialTarget(beadsDir, conn.Host, conn.Socket); err != nil {
+		return nil, err
 	}
 	conn.Password = doltServerPassword(env, conn.Host, conn.Port)
 	return conn, nil

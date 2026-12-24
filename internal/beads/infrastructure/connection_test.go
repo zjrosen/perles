@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -617,8 +616,7 @@ func TestConnection_DSN(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := mysql.ParseDSN(tt.conn.dsn(tt.socket))
-			require.NoError(t, err)
+			cfg := tt.conn.mysqlConfig(tt.socket)
 			require.Equal(t, tt.wantNet, cfg.Net)
 			require.Equal(t, tt.wantAddr, cfg.Addr)
 			require.Equal(t, tt.conn.User, cfg.User)

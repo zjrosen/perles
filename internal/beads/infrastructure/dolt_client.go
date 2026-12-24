@@ -82,10 +82,11 @@ func NewDoltServerClient(conn Connection) (*DoltClient, error) {
 		}
 	}
 
-	db, err := sql.Open("mysql", conn.dsn(socket))
+	connector, err := mysql.NewConnector(conn.mysqlConfig(socket))
 	if err != nil {
 		return nil, fmt.Errorf("opening dolt server connection: %w", err)
 	}
+	db := sql.OpenDB(connector)
 
 	// Server mode: allow concurrent connections
 	db.SetMaxOpenConns(10)
