@@ -705,7 +705,7 @@ metadata column.
 
 ### Value Types
 
-- **Strings:** `"quoted"` or `unquoted`
+- **Strings:** `"quoted"` or `unquoted` (an unquoted value may hold non-ASCII letters: `title ~ größe`)
 - **Priorities:** `P0`–`P4` (or `0`–`4`)
 - **Booleans:** `true`, `false`
 - **Dates:** `now`, `today`, `yesterday`, `-Nd` (e.g. `-7d`), `-Nh` (e.g. `-24h`), `-Nm` (months, e.g. `-3m`), all in UTC (bd stores UTC; Dolt SQL uses `UTC_TIMESTAMP()`)

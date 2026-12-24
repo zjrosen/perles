@@ -182,6 +182,8 @@ Dots do not reach into nested JSON objects, so `{"jira": {"sprint": "Q1-2026"}}`
 | `in` | In list | `status in (open, in_progress)` |
 | `not in` | Not in list | `label not in (backlog)` |
 
+Unquoted values can use any letters, not just ASCII ones (`title ~ größe`, `label = fête`). Quote a value that holds spaces or other punctuation.
+
 `~` and `!~` match a substring anywhere in the value. `%` and `_` in the search text act as SQL `LIKE` wildcards (any run of characters, and any single character). With `backend: beads_rust` (SQLite), `~` and `!~` ignore case only for ASCII letters.
 
 Operators are checked against the field type, so a query such as `status ~ open` fails validation. The supported combinations are:

@@ -471,3 +471,57 @@ func TestLexer_ExpandWithFilter(t *testing.T) {
 	tok = l.NextToken()
 	require.Equal(t, TokenEOF, tok.Type)
 }
+
+// TestLexer_NonASCII: unquoted non-ASCII values lex as one identifier, kept
+// exactly as typed, and quoted ones are unchanged (bd query does the same
+// from bd 1.4.0, #7539).
+func TestLexer_NonASCII(t *testing.T) {
+	tokens := func(input string) []Token {
+		l := NewLexer(input)
+		var out []Token
+		for {
+			tok := l.NextToken()
+			out = append(out, tok)
+			if tok.Type == TokenEOF {
+				return out
+			}
+		}
+	}
+	for _, tt := range []struct {
+		input string
+		want  string
+	}{
+		{"title = größe", "größe"},
+		{"label = fête", "fête"},
+		{"assignee = josé", "josé"},
+		{"label = 日本語", "日本語"},
+		{"label = café2", "café2"},
+		{"label = été", "été"}, // a combining accent stays in the word
+		{`title = "größe test"`, "größe test"},
+	} {
+		got := tokens(tt.input)
+		require.Len(t, got, 4, tt.input)
+		require.Equal(t, TokenIdent, got[0].Type)
+		require.Equal(t, TokenEq, got[1].Type)
+		require.Equal(t, tt.want, got[2].Literal, tt.input)
+		require.Contains(t, []TokenType{TokenIdent, TokenString}, got[2].Type, tt.input)
+	}
+
+	// A non-letter character is one illegal token, not its bytes.
+	got := tokens("label = →x")
+	require.Equal(t, TokenIllegal, got[2].Type)
+	require.Equal(t, "→", got[2].Literal)
+	require.Equal(t, "x", got[3].Literal)
+
+	// Positions stay byte offsets: the token after a multi-byte value starts
+	// where its bytes do.
+	got = tokens("title = größe and x = 1")
+	require.Equal(t, TokenAnd, got[3].Type)
+	require.Equal(t, len("title = größe ")+1, got[3].Pos)
+}
+
+func TestParser_NonASCIIValue(t *testing.T) {
+	query, err := NewParser("title ~ größe and label in (fête, café)").Parse()
+	require.NoError(t, err)
+	require.NoError(t, Validate(query))
+}

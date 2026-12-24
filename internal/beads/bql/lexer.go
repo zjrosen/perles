@@ -1,6 +1,14 @@
 package bql
 
-// Lexer tokenizes BQL input.
+import (
+	"unicode"
+	"unicode/utf8"
+)
+
+// Lexer tokenizes BQL input. It walks bytes, so token positions are byte
+// offsets, but reads a non-ASCII character as one unit: a letter, digit or
+// combining mark belongs to an identifier, so unquoted values such as größe or
+// fête keep the text as typed (as bd query does from bd 1.4.0, #7539).
 type Lexer struct {
 	input string
 	pos   int  // current position in input
@@ -79,7 +87,7 @@ func (l *Lexer) NextToken() Token {
 		tok.Literal = ""
 		return tok
 	default:
-		if isIdentStartChar(l.ch) {
+		if isIdentStartChar(l.ch) || l.atUnicodeLetter() {
 			tok.Literal = l.readIdentifier()
 			tok.Type = LookupKeyword(tok.Literal)
 			return tok
@@ -87,6 +95,12 @@ func (l *Lexer) NextToken() Token {
 			tok.Literal = l.readNumber()
 			tok.Type = TokenNumber
 			return tok
+		} else if l.ch >= utf8.RuneSelf {
+			// Report the whole character, not its first byte.
+			r, width := l.currentRune()
+			tok.Type = TokenIllegal
+			tok.Literal = string(r)
+			l.skipBytes(width - 1)
 		} else {
 			tok.Type = TokenIllegal
 			tok.Literal = string(l.ch)
@@ -125,10 +139,50 @@ func (l *Lexer) skipWhitespace() {
 // readIdentifier reads an identifier.
 func (l *Lexer) readIdentifier() string {
 	start := l.pos - 1
-	for isIdentChar(l.ch) {
+	for {
+		if isIdentChar(l.ch) {
+			l.readChar()
+			continue
+		}
+		if l.ch >= utf8.RuneSelf {
+			if r, width := l.currentRune(); isUnicodeIdentRune(r) {
+				l.skipBytes(width)
+				continue
+			}
+		}
+		return l.input[start : l.pos-1]
+	}
+}
+
+// currentRune decodes the character starting at the current byte. Invalid
+// UTF-8 decodes as utf8.RuneError with width 1.
+func (l *Lexer) currentRune() (rune, int) {
+	if l.ch < utf8.RuneSelf {
+		return rune(l.ch), 1
+	}
+	return utf8.DecodeRuneInString(l.input[l.pos-1:])
+}
+
+// skipBytes advances past n bytes.
+func (l *Lexer) skipBytes(n int) {
+	for range n {
 		l.readChar()
 	}
-	return l.input[start : l.pos-1]
+}
+
+// atUnicodeLetter reports whether the current byte starts a non-ASCII letter.
+func (l *Lexer) atUnicodeLetter() bool {
+	if l.ch < utf8.RuneSelf {
+		return false
+	}
+	r, _ := l.currentRune()
+	return r != utf8.RuneError && unicode.IsLetter(r)
+}
+
+// isUnicodeIdentRune reports whether a non-ASCII r can continue an
+// identifier: a letter, digit or combining mark.
+func isUnicodeIdentRune(r rune) bool {
+	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
 }
 
 // isIdentStartChar returns true if c can start an identifier.

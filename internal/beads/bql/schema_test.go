@@ -638,3 +638,17 @@ func TestExecutor_HasExternalBlockers(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, has)
 }
+
+func TestExecutor_NonASCIIValues(t *testing.T) {
+	db := setupDB(t, func(b *testutil.Builder) *testutil.Builder {
+		return b.
+			WithIssue("u-1", testutil.Title("größe test"), testutil.Labels("fête")).
+			WithIssue("u-2", testutil.Title("plain"))
+	})
+	defer func() { _ = db.Close() }()
+	executor := newTestExecutor(t, db)
+
+	require.Equal(t, map[string]bool{"u-1": true}, executeIDs(t, executor, "title ~ größe"))
+	require.Equal(t, map[string]bool{"u-1": true}, executeIDs(t, executor, "label = fête"))
+	require.Equal(t, map[string]bool{"u-1": true}, executeIDs(t, executor, `title ~ "größe test"`))
+}
