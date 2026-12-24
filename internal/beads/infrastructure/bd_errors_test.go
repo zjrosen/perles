@@ -288,6 +288,14 @@ func TestBDError_Classification(t *testing.T) {
 			contains: "ask the server administrator",
 		},
 		{
+			name: "server data without a server selection (beads #7861)",
+			out: bdFailed(1, "", "Error: Dolt data root .beads/dolt without a server selection detected; explicit migration is required "+
+				"before this bd version can open or modify the workspace. Preserve .beads unchanged and follow "+
+				"docs/getting-started/upgrading.md#cross-era-upgrades\n"),
+			hint:     hintNoServerSelection,
+			contains: "Dolt data root .beads/dolt without a server selection detected",
+		},
+		{
 			name: "unclassified refusal",
 			out:  bdFailed(1, "", "Error updating X-1: cannot close X-1: 1 open child issue(s); close children first or use --force to override\n"),
 			hint: "",

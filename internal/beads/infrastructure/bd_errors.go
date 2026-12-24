@@ -25,6 +25,8 @@ const (
 	hintFrozen            = "workspace is frozen for a migration: retry once it finishes"
 	hintDolt              = "Dolt ≥ 2.6.0 required: upgrade dolt (and restart the Dolt server)"
 	hintTimeout           = "bd may be waiting on a workspace lock or migrating the database; retry shortly"
+	hintNoServerSelection = "nothing selects server mode for this workspace's .beads/dolt server data: " +
+		"set dolt.mode: server in .beads/config.yaml (or BEADS_DOLT_SERVER_MODE=1)"
 )
 
 // bdError is a failed bd invocation. Its message keeps bd's own explanation
@@ -278,10 +280,17 @@ func textCovers(have, msg string) bool {
 
 // classifyBDFailure returns an actionable hint for failure classes perles can
 // name: a migration freeze, a bd older than the database, a database that
-// needs a schema migration, or a Dolt server that is too old.
+// needs a schema migration, a Dolt server that is too old, or a server data
+// directory nothing selects server mode for.
 func classifyBDFailure(f bdFailure, exitCode int) string {
 	lower := strings.ToLower(f.text())
 	switch {
+	case strings.Contains(lower, ".beads/dolt without a server selection"):
+		// beads #7861 (main after 1.4.2): a non-empty .beads/dolt with no
+		// embedded repository, which bd would otherwise open as a new empty
+		// embedded database. bd's text names the cross-era guide, but the
+		// fix is selecting the server the data belongs to.
+		return hintNoServerSelection
 	case exitCode == bdExitMigrationFrozen,
 		strings.Contains(lower, "frozen for migration"),
 		strings.Contains(lower, "migration-freeze"):

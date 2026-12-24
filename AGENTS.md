@@ -995,7 +995,9 @@ Orchestration runs from the dashboard; there is no separate orchestration mode.
   writes go on) and the board keeps refreshing at the pacing rate
 - Writes go through `bd`, which may refuse them (pending `bd migrate schema`, bd older than the
   schema, migration freeze, close policy with open children or blockers, notes overwrite without
-  `--force`); `internal/beads/infrastructure/bd_errors.go` turns those into one-line messages with a hint
+  `--force`); `internal/beads/infrastructure/bd_errors.go` turns those into one-line messages with a hint (also
+  bd's read refusals: a migration it needs, which is one-way from bd 1.4, and beads main's refusal of a
+  `.beads/dolt` server data directory that nothing selects server mode for)
 
 ### Terminal Compatibility
 
