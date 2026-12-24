@@ -1,4 +1,3 @@
-                                                                                
                                    \│/                                          
        ╔═══════╗   ╔═══════╗   ╔════╲   │   ╱════╗   ╔═══════╗   ╔═══════╗      
        ║       ╠═══╣       ╠═══╣     ╲  │  ╱     ╠═══╣       ╠═══╣       ║      
@@ -16,6 +15,7 @@
                                 bd migrate schema                               
                                    bd migrate                                   
                                                                                 
+      bd 1.4's migration is one-way: back up .beads first (bd backup sync).     
          If bd says explicit migration is required, follow the cross-era        
        upgrade guide: docs/getting-started/upgrading.md in the beads docs.      
                                                                                 

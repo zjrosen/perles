@@ -99,6 +99,7 @@ func (m Model) View() string {
 		cmdStyle.Render("bd migrate schema"),
 		cmdStyle.Render("bd migrate"),
 		"",
+		noteStyle.Render("bd 1.4's migration is one-way: back up .beads first (bd backup sync)."),
 		noteStyle.Render("If bd says explicit migration is required, follow the cross-era"),
 		noteStyle.Render("upgrade guide: docs/getting-started/upgrading.md in the beads docs."),
 		"\n",

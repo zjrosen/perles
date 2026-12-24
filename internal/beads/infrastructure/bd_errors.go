@@ -19,7 +19,7 @@ const maxBDMessageRunes = 500
 
 // Hints prefixed to bd's own text for failure classes perles can name.
 const (
-	hintMigrate           = "beads database needs a schema migration: run `bd migrate schema`"
+	hintMigrate           = "beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema`"
 	hintMigrateCoordinate = "beads database needs a schema migration coordinated with its remote: follow bd's guidance"
 	hintUpgradeBD         = "bd is older than the beads database: upgrade bd"
 	hintFrozen            = "workspace is frozen for a migration: retry once it finishes"

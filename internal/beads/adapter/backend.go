@@ -264,8 +264,8 @@ func translateClientError(err error) error {
 //     with bd's error ("bd export failed: bd CLI not found on PATH");
 //   - any other failed bd invocation: bd-error, with bd's error, which leads
 //     with perles' hint for a known failure class (e.g. "bd export failed:
-//     beads database needs a schema migration: run `bd migrate schema` —
-//     ...");
+//     beads database needs a one-way schema migration: back up .beads, then
+//     run `bd migrate schema` — ...");
 //   - anything else, such as a manifest that cannot be resolved: workspace,
 //     with the error's text.
 func embeddedStartupError(beadsDir string, err error) *task.UnsupportedWorkspaceError {

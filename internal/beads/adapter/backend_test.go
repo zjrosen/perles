@@ -138,7 +138,7 @@ func TestEmbeddedStartupError(t *testing.T) {
 		{
 			name: "bd refused",
 			err:  refused,
-			wantDetail: "bd-error: bd export failed: beads database needs a schema migration: run `bd migrate schema` — " +
+			wantDetail: "bd-error: bd export failed: beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema` — " +
 				"database schema v45 has pending migrations; run 'bd migrate schema' to apply them",
 		},
 		{
@@ -356,7 +356,7 @@ func TestNewBeadsBackend_EmbeddedBDRefusal(t *testing.T) {
 	err = backend.CheckCompatibility()
 
 	uw := requireEmbeddedUnsupported(t, err, ws.beadsDir)
-	require.Equal(t, "bd-error: bd export failed: beads database needs a schema migration: run `bd migrate schema` — "+
+	require.Equal(t, "bd-error: bd export failed: beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema` — "+
 		"database schema v45 has pending migrations; run 'bd migrate schema' to apply them", uw.Detail)
 	require.True(t, infrabeads.IsBDError(err))
 	require.NotErrorIs(t, err, exec.ErrNotFound)

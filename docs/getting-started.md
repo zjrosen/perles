@@ -3,7 +3,7 @@
 ## Requirements
 
 - A [beads](https://github.com/steveyegge/beads) project (a `.beads/` directory). beads_rust projects also work if you set `backend: beads_rust` in your [config](configuration/index.md); perles doesn't detect beads_rust on its own.
-- Beads v1.0.0 or newer. To upgrade an older database, upgrade `bd`, then run `bd migrate schema` and `bd migrate`. This minimum doesn't apply to beads_rust. For multi-agent orchestration, bd v1.3.2 or newer is recommended.
+- Beads v1.0.0 or newer. To upgrade an older database, upgrade `bd`, back up `.beads` (from bd 1.4 the migration is one-way), then run `bd migrate schema` and `bd migrate`. This minimum doesn't apply to beads_rust. For multi-agent orchestration, bd v1.3.2 or newer is recommended.
 - The `bd` CLI on your `PATH`, which perles uses to create and update issues and to read embedded Dolt workspaces (`br` when using `backend: beads_rust`)
 - Beads in one of these Dolt modes:
     - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Embedded Dolt workspaces](configuration/index.md#embedded-dolt-workspaces) for how it works and its limits.
