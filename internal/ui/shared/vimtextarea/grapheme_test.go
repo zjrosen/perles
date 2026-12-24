@@ -63,8 +63,8 @@ var unicodeTestCases = []struct {
 
 	// Category 7: Variation selectors
 	// ☀️ = Sun + variation selector-16 (emoji presentation)
-	// Note: runewidth reports this as width=1 (terminal-dependent)
-	{"variation selector emoji", "☀\ufe0f", 1, 6, 1},
+	// Emoji presentation is two cells wide (runewidth >= 0.0.33, matching lipgloss.Width)
+	{"variation selector emoji", "☀\ufe0f", 1, 6, 2},
 	// ☀︎ = Sun + variation selector-15 (text presentation) - may render differently
 	{"variation selector text", "☀\ufe0e", 1, 6, 1},
 
