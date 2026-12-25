@@ -231,6 +231,58 @@ func TestWorkflowCreator_CreateWithArgs_ConfigCustom(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestWorkflowCreator_CreateWithArgs_SlugifiesName(t *testing.T) {
+	tests := []struct {
+		name, feature, wantSlug, wantTitle string
+	}{
+		{"spaces and punctuation", `Say "hi", My World`, "say-hi-my-world", `Config Workflow: Say "hi", My World`},
+		{"no usable characters falls back to workflow key", "!!!", "config-workflow", "Config Workflow: !!!"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registryService, err := NewRegistryService(createWorkflowCreatorConfigFS("Slug: {{.Slug}} Name: {{.Name}}"), nil, "")
+			require.NoError(t, err)
+
+			mockExecutor := mocks.NewMockTaskExecutor(t)
+			mockExecutor.EXPECT().CreateEpic(
+				tt.wantTitle,
+				mock.AnythingOfType("string"),
+				[]string{"feature:" + tt.wantSlug, "workflow:config-workflow"},
+			).Return(taskpkg.CreateResult{ID: "test-epic"}, nil)
+			mockExecutor.EXPECT().CreateTask(
+				mock.AnythingOfType("string"),
+				"Slug: "+tt.wantSlug+" Name: "+tt.feature,
+				"test-epic",
+				mock.AnythingOfType("string"),
+				[]string{"spec:plan"},
+			).Return(taskpkg.CreateResult{ID: "task-1"}, nil)
+
+			creator := NewWorkflowCreator(registryService, mockExecutor, config.TemplatesConfig{})
+			_, err = creator.CreateWithArgs(tt.feature, "config-workflow", nil)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestSlugify(t *testing.T) {
+	tests := []struct{ input, want string }{
+		{"my-feature", "my-feature"},
+		{"My Feature", "my-feature"},
+		{"  a,  b / c_d  ", "a-b-c-d"},
+		{"Größe ändern", "größe-ändern"},
+		{"v1.2 release", "v1-2-release"},
+		{"!!!", ""},
+		{"", ""},
+		{strings.Repeat("a", 300), strings.Repeat("a", maxSlugLen)},
+		{strings.Repeat("a", maxSlugLen-1) + " b", strings.Repeat("a", maxSlugLen-1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			require.Equal(t, tt.want, slugify(tt.input))
+		})
+	}
+}
+
 func TestToTitleCase(t *testing.T) {
 	tests := []struct {
 		input    string

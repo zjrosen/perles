@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/zjrosen/perles/internal/config"
 	"github.com/zjrosen/perles/internal/registry/domain"
@@ -71,9 +72,14 @@ func (c *WorkflowCreator) CreateWithArgs(feature, workflowKey string, args map[s
 		return nil, fmt.Errorf("workflow not found: %s: %w", workflowKey, err)
 	}
 
-	// 2. Build template context with arguments
+	// 2. Build template context with arguments. The feature is a free-text
+	// workflow name, so labels and artifact filenames use a slug of it.
+	slug := slugify(feature)
+	if slug == "" {
+		slug = workflowKey
+	}
 	baseCtx := TemplateContext{
-		Slug:   feature,
+		Slug:   slug,
 		Name:   feature,
 		Date:   time.Now().Format("2006-01-02"),
 		Args:   args, // User-provided argument values
@@ -82,7 +88,7 @@ func (c *WorkflowCreator) CreateWithArgs(feature, workflowKey string, args map[s
 
 	// 3. Render epic description from template (or use default)
 	epicLabels := []string{
-		fmt.Sprintf("feature:%s", feature),
+		fmt.Sprintf("feature:%s", slug),
 		fmt.Sprintf("workflow:%s", workflowKey),
 	}
 	epicTitle := fmt.Sprintf("%s: %s", reg.Name(), toTitleCase(feature))
@@ -177,6 +183,25 @@ func (c *WorkflowCreator) CreateWithArgs(feature, workflowKey string, args map[s
 		},
 		Tasks: tasks,
 	}, nil
+}
+
+// maxSlugLen caps slugs (in runes) so that labels fit bd's 255-character limit
+// and artifact filenames stay reasonable.
+const maxSlugLen = 80
+
+// slugify converts free text to a lowercase, hyphen-separated slug. Letters and
+// digits of any script are kept; every other run of characters becomes a single
+// hyphen. Returns "" when the text has no letters or digits.
+// e.g., `Say "hi", world` → "say-hi-world"
+func slugify(text string) string {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	})
+	slug := []rune(strings.Join(words, "-"))
+	if len(slug) > maxSlugLen {
+		slug = slug[:maxSlugLen]
+	}
+	return strings.Trim(string(slug), "-")
 }
 
 // toTitleCase converts dash-case to Title Case.
