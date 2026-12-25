@@ -154,6 +154,9 @@ func (p *Process) Resume(proc client.HeadlessProcess) {
 
 	p.mu.Lock()
 	p.proc = proc
+	// Errors belong to a single turn: without this, an error from the previous turn
+	// would mark every later turn as failed.
+	p.lastError = nil
 	// Create fresh context and done channel for the new event loop
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	p.eventDone = make(chan struct{})

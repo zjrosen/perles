@@ -2150,3 +2150,29 @@ func TestPublishTokenUsageEvent_SendsTurnCost(t *testing.T) {
 	proc.Complete()
 	<-p.eventDone
 }
+
+func TestResume_DoesNotCarryErrorIntoNextTurn(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	proc1 := newMockHeadlessProcess()
+	proc1.status = client.StatusCompleted
+	proc1.events <- client.OutputEvent{Type: client.EventError}
+	proc1.Complete()
+	p := New("worker-1", repository.RoleWorker, proc1, submitter, nil)
+	p.Start()
+	<-p.eventDone
+
+	proc2 := newMockHeadlessProcess()
+	proc2.status = client.StatusCompleted
+	proc2.Complete()
+	p.Resume(proc2)
+	<-p.eventDone
+
+	cmds := submitter.getSubmitted()
+	require.Len(t, cmds, 2)
+	first := cmds[0].(*command.ProcessTurnCompleteCommand)
+	assert.False(t, first.Succeeded)
+	require.Error(t, first.Error)
+	second := cmds[1].(*command.ProcessTurnCompleteCommand)
+	assert.True(t, second.Succeeded, "a clean turn should succeed after a failed one")
+	assert.NoError(t, second.Error)
+}
