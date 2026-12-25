@@ -317,8 +317,23 @@ func (i *Infrastructure) Start(ctx context.Context) error {
 	// The coordinator will be the creator of the channel structure.
 	// Use lowercase CoordinatorID to match process IDs for subscription matching.
 	if i.Core.FabricService != nil {
+		_, observerEnabled := i.config.AgentProviders[client.RoleObserver]
+		if !observerEnabled {
+			// A restored session may still hold observer subscriptions. Drop them, since
+			// nudges to an observer that is not running would only fail.
+			if err := i.Core.FabricService.UnsubscribeAll(repository.ObserverID); err != nil {
+				return fmt.Errorf("removing observer subscriptions: %w", err)
+			}
+		}
+
 		if err := i.Core.FabricService.InitSession(repository.CoordinatorID); err != nil {
 			return fmt.Errorf("initializing fabric session: %w", err)
+		}
+
+		if observerEnabled {
+			if err := i.Core.FabricService.SubscribeObserver(); err != nil {
+				return fmt.Errorf("subscribing observer: %w", err)
+			}
 		}
 	}
 
@@ -440,12 +455,14 @@ func registerHandlers(
 	// Process Management handlers (7)
 	// ============================================================
 
-	// Create process spawner with separate coordinator/worker clients
+	// Create process spawner with separate coordinator/worker/observer clients
 	processSpawner := handler.NewUnifiedProcessSpawner(handler.UnifiedSpawnerConfig{
 		CoordinatorClient:     coordinatorClient,
 		WorkerClient:          workerClient,
+		ObserverClient:        observerClient,
 		CoordinatorExtensions: coordinatorExtensions,
 		WorkerExtensions:      workerExtensions,
+		ObserverExtensions:    observerExtensions,
 		WorkDir:               workDir,
 		Port:                  port,
 		Submitter:             cmdSubmitter,

@@ -126,15 +126,6 @@ func (s *Service) InitSession(createdBy string) error {
 		return fmt.Errorf("subscribe coordinator to system: %w", err)
 	}
 
-	// Auto-subscribe observer to all channels with mode=all
-	// This ensures observer receives all fabric activity without relying on the AI to subscribe
-	observerChannels := []string{s.observerID, s.systemID, s.tasksID, s.planningID, s.generalID}
-	for _, chID := range observerChannels {
-		if _, err := s.subscriptions.Subscribe(chID, "observer", domain.ModeAll); err != nil {
-			return fmt.Errorf("subscribe observer to channel: %w", err)
-		}
-	}
-
 	// Auto-register coordinator as a participant
 	// This ensures coordinator is in the participant registry for @here mentions
 	// Use s.Join() to emit the ParticipantJoinedEvent for persistence/restoration
@@ -144,6 +135,19 @@ func (s *Service) InitSession(createdBy string) error {
 		}
 	}
 
+	return nil
+}
+
+// SubscribeObserver subscribes the observer to all channels with mode=all, so it receives
+// all fabric activity without relying on the AI to subscribe. Call it after InitSession,
+// and only when the workflow runs an observer: the broker nudges every subscriber.
+// Subscribe is idempotent (updates mode if exists).
+func (s *Service) SubscribeObserver() error {
+	for _, chID := range []string{s.observerID, s.systemID, s.tasksID, s.planningID, s.generalID} {
+		if _, err := s.subscriptions.Subscribe(chID, "observer", domain.ModeAll); err != nil {
+			return fmt.Errorf("subscribe observer to channel: %w", err)
+		}
+	}
 	return nil
 }
 

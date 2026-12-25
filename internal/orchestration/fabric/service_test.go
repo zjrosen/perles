@@ -335,15 +335,25 @@ func TestService_UnsubscribeAll_NoSubscriptions(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestService_InitSession_SubscribesObserverToAllChannels(t *testing.T) {
+func TestService_InitSession_DoesNotSubscribeObserver(t *testing.T) {
+	svc := newTestService()
+	require.NoError(t, svc.InitSession("coordinator"))
+
+	subs, err := svc.GetSubscriptions("observer")
+	require.NoError(t, err)
+	require.Empty(t, subs, "InitSession should leave the observer unsubscribed")
+}
+
+func TestService_SubscribeObserver_SubscribesToAllChannels(t *testing.T) {
 	svc := newTestService()
 	err := svc.InitSession("coordinator")
 	require.NoError(t, err)
+	require.NoError(t, svc.SubscribeObserver())
 
-	// Verify observer is automatically subscribed to all 5 channels
+	// Verify observer is subscribed to all 5 channels
 	subs, err := svc.GetSubscriptions("observer")
 	require.NoError(t, err)
-	require.Len(t, subs, 5, "Observer should be subscribed to 5 channels after InitSession")
+	require.Len(t, subs, 5, "Observer should be subscribed to 5 channels")
 
 	// Verify all subscriptions are mode=all
 	for _, sub := range subs {
@@ -369,20 +379,18 @@ func TestService_InitSession_SubscribesObserverToAllChannels(t *testing.T) {
 	}
 }
 
-func TestService_InitSession_ObserverSubscriptionsIdempotent(t *testing.T) {
+func TestService_SubscribeObserver_Idempotent(t *testing.T) {
 	svc := newTestService()
+	require.NoError(t, svc.InitSession("coordinator"))
 
-	// Call InitSession twice (should be idempotent)
-	err := svc.InitSession("coordinator")
-	require.NoError(t, err)
-
-	err = svc.InitSession("coordinator")
-	require.NoError(t, err)
+	// Call SubscribeObserver twice (should be idempotent)
+	require.NoError(t, svc.SubscribeObserver())
+	require.NoError(t, svc.SubscribeObserver())
 
 	// Verify still 5 subscriptions (not 10)
 	subs, err := svc.GetSubscriptions("observer")
 	require.NoError(t, err)
-	require.Len(t, subs, 5, "Calling InitSession twice should not create duplicate observer subscriptions")
+	require.Len(t, subs, 5, "Calling SubscribeObserver twice should not create duplicate observer subscriptions")
 }
 
 func TestParseMentions(t *testing.T) {

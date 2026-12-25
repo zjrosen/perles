@@ -2,6 +2,7 @@ package v2
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -522,4 +523,65 @@ type mockWorkflowStateProvider struct{}
 
 func (m *mockWorkflowStateProvider) GetActiveWorkflowState() (*workflow.WorkflowState, error) {
 	return nil, nil
+}
+
+func TestInfrastructure_Observer(t *testing.T) {
+	start := func(t *testing.T, providers client.AgentProviders, beforeStart func(*Infrastructure)) (*Infrastructure, context.Context) {
+		infra, err := NewInfrastructure(InfrastructureConfig{
+			Port:           8080,
+			AgentProviders: providers,
+			WorkDir:        "/tmp/test",
+			TaskExecutor:   createTestTaskExecutor(t),
+		})
+		require.NoError(t, err)
+		if beforeStart != nil {
+			beforeStart(infra)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		require.NoError(t, infra.Start(ctx))
+		t.Cleanup(infra.Shutdown)
+		return infra, ctx
+	}
+
+	t.Run("spawns with the observer client and is subscribed", func(t *testing.T) {
+		// Only the observer's client expects Spawn, so using another role's client fails the test.
+		spawnErr := errors.New("observer client used")
+		extensions := map[string]any{"role": "observer"}
+		observerClient := mocks.NewMockHeadlessClient(t)
+		observerClient.EXPECT().Type().Return(client.ClientClaude).Maybe()
+		observerClient.EXPECT().Spawn(mock.Anything, mock.MatchedBy(func(cfg client.Config) bool {
+			return assert.ObjectsAreEqual(extensions, cfg.Extensions)
+		})).Return(nil, spawnErr).Once()
+		observer := mocks.NewMockAgentProvider(t)
+		observer.EXPECT().Client().Return(observerClient, nil)
+		observer.EXPECT().Extensions().Return(extensions)
+
+		infra, ctx := start(t, client.AgentProviders{
+			client.RoleCoordinator: createTestAgentProvider(t),
+			client.RoleWorker:      createTestAgentProvider(t),
+			client.RoleObserver:    observer,
+		}, nil)
+
+		subs, err := infra.Core.FabricService.GetSubscriptions(repository.ObserverID)
+		require.NoError(t, err)
+		require.Len(t, subs, 5)
+
+		result, err := infra.Core.Processor.SubmitAndWait(ctx, command.NewSpawnProcessCommand(command.SourceInternal, repository.RoleObserver))
+		require.NoError(t, err)
+		require.ErrorIs(t, result.Error, spawnErr)
+	})
+
+	t.Run("disabled observer has no subscriptions, even restored ones", func(t *testing.T) {
+		infra, _ := start(t, client.AgentProviders{
+			client.RoleCoordinator: createTestAgentProvider(t),
+		}, func(infra *Infrastructure) {
+			require.NoError(t, infra.Core.FabricService.InitSession(repository.CoordinatorID))
+			require.NoError(t, infra.Core.FabricService.SubscribeObserver())
+		})
+
+		subs, err := infra.Core.FabricService.GetSubscriptions(repository.ObserverID)
+		require.NoError(t, err)
+		require.Empty(t, subs)
+	})
 }
