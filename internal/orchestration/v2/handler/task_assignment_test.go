@@ -1336,3 +1336,38 @@ func TestAssignReviewFeedbackHandler_PanicsIfQueueRepoNil(t *testing.T) {
 		NewAssignReviewFeedbackHandler(processRepo, taskRepo, nil)
 	}, "expected panic when queueRepo is nil")
 }
+
+// A DENIED verdict moves the implementer to AddressingFeedback itself, so the feedback
+// command that follows must accept that phase.
+func TestAssignReviewFeedbackHandler_AfterDeniedVerdict(t *testing.T) {
+	processRepo := repository.NewMemoryProcessRepository()
+	taskRepo := repository.NewMemoryTaskRepository()
+	queueRepo := repository.NewMemoryQueueRepository(0)
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-1", Role: repository.RoleWorker, Status: repository.StatusReady,
+		Phase: phasePtr(events.ProcessPhaseAwaitingReview), TaskID: "perles-abc1.2",
+	})
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
+		Phase: phasePtr(events.ProcessPhaseReviewing), TaskID: "perles-abc1.2",
+	})
+	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+		TaskID: "perles-abc1.2", Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
+	}))
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	bdExecutor.EXPECT().AddComment(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+	_, err := NewReportVerdictHandler(processRepo, taskRepo, queueRepo, WithReportVerdictBDExecutor(bdExecutor)).
+		Handle(context.Background(), command.NewReportVerdictCommand(command.SourceMCPTool, "worker-2", command.VerdictDenied, "needs work"))
+	require.NoError(t, err)
+
+	result, err := NewAssignReviewFeedbackHandler(processRepo, taskRepo, queueRepo).
+		Handle(context.Background(), command.NewAssignReviewFeedbackCommand(command.SourceMCPTool, "worker-1", "perles-abc1.2", "fix it"))
+	require.NoError(t, err)
+	require.Len(t, result.FollowUp, 1)
+	require.Equal(t, 1, queueRepo.GetOrCreate("worker-1").Size())
+
+	implementer, err := processRepo.Get("worker-1")
+	require.NoError(t, err)
+	require.Equal(t, events.ProcessPhaseAddressingFeedback, *implementer.Phase)
+}

@@ -546,7 +546,9 @@ func NewAssignReviewFeedbackHandler(
 
 // Handle processes an AssignReviewFeedbackCommand.
 // It validates the task was denied and transitions the implementer to addressing feedback.
-// Phase transition for implementer: AwaitingReview -> AddressingFeedback
+// Phase transition for implementer: AwaitingReview -> AddressingFeedback. A DENIED verdict
+// normally makes that transition already (see ReportVerdictHandler), so an implementer that
+// is already in AddressingFeedback is accepted too.
 func (h *AssignReviewFeedbackHandler) Handle(ctx context.Context, cmd command.Command) (*command.CommandResult, error) {
 	feedbackCmd := cmd.(*command.AssignReviewFeedbackCommand)
 
@@ -568,7 +570,7 @@ func (h *AssignReviewFeedbackHandler) Handle(ctx context.Context, cmd command.Co
 		return nil, types.ErrProcessNotImplementer
 	}
 
-	// 2. Get implementer and validate in AwaitingReview phase
+	// 2. Get implementer and validate in AwaitingReview or AddressingFeedback phase
 	implementer, err := h.processRepo.Get(feedbackCmd.ImplementerID)
 	if err != nil {
 		if errors.Is(err, repository.ErrProcessNotFound) {
@@ -577,7 +579,8 @@ func (h *AssignReviewFeedbackHandler) Handle(ctx context.Context, cmd command.Co
 		return nil, fmt.Errorf("failed to get implementer: %w", err)
 	}
 
-	if implementer.Phase == nil || *implementer.Phase != events.ProcessPhaseAwaitingReview {
+	if implementer.Phase == nil ||
+		(*implementer.Phase != events.ProcessPhaseAwaitingReview && *implementer.Phase != events.ProcessPhaseAddressingFeedback) {
 		return nil, types.ErrProcessNotAwaitingReview
 	}
 
