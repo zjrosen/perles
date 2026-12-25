@@ -84,11 +84,11 @@ func (h *MarkTaskCompleteHandler) Handle(ctx context.Context, cmd command.Comman
 		if err == nil {
 			// Reset implementer to idle
 			if task.Implementer != "" {
-				resultEvents = append(resultEvents, h.resetProcessToIdle(task.Implementer)...)
+				resultEvents = append(resultEvents, h.resetProcessToIdle(task.Implementer, markCmd.TaskID)...)
 			}
 			// Reset reviewer to idle (if one was assigned)
 			if task.Reviewer != "" {
-				resultEvents = append(resultEvents, h.resetProcessToIdle(task.Reviewer)...)
+				resultEvents = append(resultEvents, h.resetProcessToIdle(task.Reviewer, markCmd.TaskID)...)
 			}
 		}
 		// If task not found, nothing to reset - proceed gracefully
@@ -113,8 +113,8 @@ func (h *MarkTaskCompleteHandler) Handle(ctx context.Context, cmd command.Comman
 
 // resetProcessToIdle resets a worker process to idle phase, ready status, and clears its TaskID.
 // Returns a ProcessStatusChange event so TUI/observers see the transition, or nil if the
-// process was not reset (not found, terminal state, or save failure).
-func (h *MarkTaskCompleteHandler) resetProcessToIdle(processID string) []any {
+// process was not reset (not found, terminal state, working on another task, or save failure).
+func (h *MarkTaskCompleteHandler) resetProcessToIdle(processID, completedTaskID string) []any {
 	proc, err := h.processRepo.Get(processID)
 	if err != nil {
 		// Process not found (may have been retired/stopped) - gracefully skip
@@ -126,8 +126,15 @@ func (h *MarkTaskCompleteHandler) resetProcessToIdle(processID string) []any {
 		return nil
 	}
 
-	// Skip if process is already idle and ready - no state change needed
-	if proc.Status == repository.StatusReady && proc.Phase != nil && *proc.Phase == events.ProcessPhaseIdle && proc.TaskID == "" {
+	// Skip if process has moved on to another task. A reviewer stays on the task assignment
+	// after approving, but is free to take new work before the task is marked complete.
+	if proc.TaskID != "" && proc.TaskID != completedTaskID {
+		return nil
+	}
+
+	// Skip if process is already idle with no task. Its status is left alone: it may be
+	// Working on a message unrelated to this task.
+	if proc.Phase != nil && *proc.Phase == events.ProcessPhaseIdle && proc.TaskID == "" {
 		return nil
 	}
 

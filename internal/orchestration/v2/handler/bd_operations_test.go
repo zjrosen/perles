@@ -546,3 +546,51 @@ func TestMarkTaskFailedHandler_DoesNotUpdateStatus(t *testing.T) {
 	require.NoError(t, err)
 	// mockery will fail if UpdateStatus is unexpectedly called
 }
+
+func TestMarkTaskCompleteHandler_LeavesReviewerOnOtherWorkAlone(t *testing.T) {
+	implementing := events.ProcessPhaseImplementing
+	idle := events.ProcessPhaseIdle
+
+	tests := []struct {
+		name   string
+		phase  *events.ProcessPhase
+		taskID string
+	}{
+		{"assigned another task", &implementing, "perles-new1"},
+		{"no task but mid-turn", &idle, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bdExecutor := mocks.NewMockTaskExecutor(t)
+			bdExecutor.EXPECT().UpdateStatus("perles-abc1.2", taskpkg.StatusClosed).Return(nil)
+			bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Task completed").Return(nil)
+
+			// The reviewer stays on the assignment after approving
+			taskRepo := repository.NewMemoryTaskRepository()
+			require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+				TaskID:   "perles-abc1.2",
+				Reviewer: "worker-2",
+				Status:   repository.TaskCommitting,
+			}))
+			processRepo := repository.NewMemoryProcessRepository()
+			require.NoError(t, processRepo.Save(&repository.Process{
+				ID:     "worker-2",
+				Role:   repository.RoleWorker,
+				Status: repository.StatusWorking,
+				Phase:  tt.phase,
+				TaskID: tt.taskID,
+			}))
+
+			handler := NewMarkTaskCompleteHandler(bdExecutor, taskRepo, WithMarkTaskCompleteProcessRepo(processRepo))
+			result, err := handler.Handle(context.Background(), command.NewMarkTaskCompleteCommand(command.SourceMCPTool, "perles-abc1.2"))
+			require.NoError(t, err)
+			require.Empty(t, result.Events)
+
+			reviewer, err := processRepo.Get("worker-2")
+			require.NoError(t, err)
+			require.Equal(t, repository.StatusWorking, reviewer.Status)
+			require.Equal(t, *tt.phase, *reviewer.Phase)
+			require.Equal(t, tt.taskID, reviewer.TaskID)
+		})
+	}
+}
