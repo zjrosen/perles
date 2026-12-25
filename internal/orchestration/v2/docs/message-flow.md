@@ -45,7 +45,7 @@ flowchart TB
     Callback --> CP
     
     V2A -->|SubmitAndWait 30s| CP
-    V2A -.->|Read-only| PR
+    V2A -.->|query_worker_state, read-only| State
     
     CP --> MW
     MW --> HR
@@ -91,7 +91,7 @@ flowchart LR
     Validate --> Route
     Route --> Execute
     Execute --> Emit
-    Execute --> FollowUp
+    Emit --> FollowUp
     FollowUp -.->|back to queue| Queue
 ```
 
@@ -106,34 +106,36 @@ sequenceDiagram
     participant Handler
     participant Repo as Repositories
     participant EB as EventBus
-    
+
     Client->>Queue: Submit(cmd) / SubmitAndWait(ctx, cmd)
     Note over Queue: FIFO ordering preserved
-    
+
     Queue->>Proc: Dequeue cmd
-    Proc->>Proc: cmd.Validate()
+    Proc->>Proc: cmd.Validate(), look up handler
     alt Validation fails or no handler registered
-        Proc->>EB: Emit CommandErrorEvent
-        Proc->>Client: Return CommandResult{Success: false}
+        Proc->>EB: Publish CommandErrorEvent
+        Proc-->>Client: CommandResult{Success: false}
+    else Valid
+        Proc->>MW: Handle(ctx, cmd)
+        MW->>Handler: Handle(ctx, cmd)
+        Handler->>Repo: Read/Write state
+        Handler-->>MW: result, err
+        MW->>EB: Publish CommandLogEvent
+        MW-->>Proc: result, err
+        alt Handler returned an error
+            Proc->>EB: Publish CommandErrorEvent
+            Proc-->>Client: CommandResult{Success: false}
+        else No error
+            Proc->>EB: Publish each result.Events entry
+            loop For each FollowUp
+                Proc->>Queue: Non-blocking push (dropped if queue full)
+            end
+            Proc-->>Client: CommandResult
+        end
     end
-    
-    Proc->>MW: Handle(ctx, cmd) (pre-wrapped at RegisterHandler)
-    MW->>MW: Tracing span start
-    MW->>Handler: Handle(ctx, cmd)
-    
-    Handler->>Repo: Read/Write state
-    Handler-->>MW: CommandResult
-    MW->>MW: Logging / CommandLog / Persistence / Timeout after
-    MW-->>Proc: CommandResult
-    
-    Proc->>EB: Publish(result.Events)
-    
-    loop For each FollowUp
-        Proc->>Queue: Non-blocking push (dropped if queue full)
-    end
-    
-    Proc->>Client: Return result (SubmitAndWait only)
 ```
+
+Results go back to the client for `SubmitAndWait` only; `Submit` discards them.
 
 `RegisterHandler` wraps each handler with the middleware chain once, at registration time. All middleware after-logic finishes before `result.Events` are published and follow-ups are queued.
 
@@ -142,39 +144,26 @@ sequenceDiagram
 The v2 system separates read and write operations for performance:
 
 ```mermaid
-flowchart TB
-    subgraph Reads["Read Path (Fast)"]
-        R1["HandleQueryWorkerState"]
+flowchart LR
+    subgraph Tools["MCP tool calls"]
+        R1["Reads<br/>query_worker_state"]
+        W1["Writes<br/>spawn_worker, assign_task, ..."]
+        F1["Fabric reads and writes<br/>fabric_inbox, fabric_send, ..."]
     end
-    
-    subgraph Writes["Write Path (Ordered)"]
-        W1["HandleSpawnProcess"]
-        W2["HandleAssignTask"]
-    end
-    
-    subgraph FabricTools["Fabric Tools (reads and writes)"]
-        F1["fabric_inbox / fabric_history"]
-        F2["fabric_send / fabric_reply / fabric_ack"]
-    end
-    
-    subgraph Repos["Repositories"]
-        PR["ProcessRepo"]
-        TR["TaskRepo"]
-        QR["QueueRepo"]
-    end
-    
+
     subgraph CP["CommandProcessor"]
         Queue["FIFO Queue"]
         Handler["Handlers"]
     end
-    
+
+    Repos["Repositories<br/>Process, Task, Queue"]
     FS["FabricService"]
-    
-    Reads -->|Direct| Repos
-    Writes -->|SubmitAndWait| CP
-    CP --> Handler
+
+    R1 -->|direct| Repos
+    W1 -->|SubmitAndWait| Queue
+    Queue --> Handler
     Handler --> Repos
-    FabricTools -->|Direct| FS
+    F1 -->|direct| FS
 ```
 
 **Rationale:**
@@ -238,11 +227,12 @@ sequenceDiagram
         CP->>Queue: Check queue
         
         alt Queue not empty
-            CP->>CP: Return DeliverProcessQueued
+            CP->>CP: Enqueue DeliverProcessQueued follow-up
+            Note over CP: Runs later as its own command
             CP->>Queue: Dequeue message
             Queue-->>CP: Message content
-            CP->>AI: Deliver message
             CP->>CP: Ready → Working
+            CP->>AI: Resume session with message
         end
     end
 ```
@@ -254,50 +244,32 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     subgraph Sources["Event Sources"]
-        H["Handlers"]
-        P["Process Event Loop"]
-        E["Processor errors"]
+        H["Handlers<br/>(result events)"]
+        P["Process event loops"]
+        E["CommandProcessor<br/>(failed commands)"]
         M["CommandLogMiddleware"]
-        F["Fabric forwarder"]
+        F["Fabric forwarder<br/>(control-plane supervisor)"]
     end
-    
-    subgraph Events["ProcessEvent Types"]
-        PS["ProcessSpawned"]
-        PO["ProcessOutput"]
-        PSC["ProcessStatusChange"]
-        PTU["ProcessTokenUsage"]
-        PI["ProcessIncoming"]
-        PE["ProcessError"]
-        PQC["ProcessQueueChanged"]
-        PR["ProcessReady"]
-        PW["ProcessWorking"]
-        PWC["ProcessWorkflowComplete"]
-        PAR["ProcessAutoRefreshRequired"]
-        PUN["ProcessUserNotification"]
-    end
-    
-    subgraph Other["Other Payloads"]
-        CLE["processor.CommandLogEvent"]
-        CEE["processor.CommandErrorEvent"]
-        FE["fabric.Event"]
-    end
-    
-    subgraph Bus["EventBus"]
-        EB["pubsub.Broker[any]"]
-    end
-    
+
+    EB["EventBus<br/>pubsub.Broker[any]"]
+
     subgraph Subs["Subscribers"]
         TUI["Chat panel TUI<br/>(SimpleInfrastructure)"]
-        LOG["Session logger"]
+        LOG["Session logger<br/>(ProcessEvent only)"]
         CPF["ControlPlane forwarder<br/>(dashboard, HealthMonitor, SSE)"]
     end
-    
-    Sources --> Events
-    Sources --> Other
-    Events --> EB
-    Other --> EB
-    EB --> Subs
+
+    H -->|events.ProcessEvent| EB
+    P -->|events.ProcessEvent| EB
+    E -->|processor.CommandErrorEvent| EB
+    M -->|processor.CommandLogEvent| EB
+    F -->|fabric.Event| EB
+    EB --> TUI
+    EB --> LOG
+    EB --> CPF
 ```
+
+The 12 `ProcessEvent` types and what publishes each are listed in [Process Lifecycle](./process-lifecycle.md#event-types).
 
 ### Pub/Sub Pattern
 
@@ -538,12 +510,12 @@ flowchart TB
 
 The control-plane supervisor fans every `fabric.Event` out to three handlers: fabric.jsonl persistence, the Broker, and the workflow's v2 EventBus (which is how the dashboard sees Fabric activity). The Broker reacts only to posted messages and replies. It nudges:
 
-- subscribers in `all` mode
+- subscribers in `all` mode (the coordinator on `#system`, and the observer on every channel when `observer_enabled` is true)
 - @mentioned agents, whether or not they are subscribed
 - every joined participant for `@here`
 - participants of the parent thread, for replies
 
-The sender and `user` are never nudged, and activity in `#observer` only nudges the observer. Pending nudges are batched per agent behind a single 3s debounce timer that restarts on each new notification. On flush, each agent gets one `SendToProcessCommand` (source internal, so the sender is `system`) reading `[<sender> sent a message in #<channel>] Use fabric_inbox to check messages.` (or `[<a>, <b> sent messages in #<channel>] ...` for several senders), which follows the [queue-or-deliver pattern](#message-queue-pattern) above.
+The sender and `user` are never nudged, and activity in `#observer` only nudges the observer. Pending nudges are batched per agent behind a single 3s debounce timer that restarts on each new notification. On flush, each agent gets one `SendToProcessCommand` (source internal, so the sender is `system`) reading `[<sender> sent a message in #<channel>] Use fabric_inbox to check messages.` (or `[<a>, <b> sent messages in #<channel>] ...` for several senders; if the batch spans channels, only the first one is named), which follows the [queue-or-deliver pattern](#message-queue-pattern) above.
 
 Fabric tools available to agents:
 

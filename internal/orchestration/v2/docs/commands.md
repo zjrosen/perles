@@ -82,7 +82,7 @@ flowchart LR
 | `CmdSpawnProcess` | `SpawnProcessHandler` | Creates new coordinator, worker, or observer process |
 | `CmdRetireProcess` | `RetireProcessHandler` | Gracefully terminates a process (terminal state) |
 | `CmdStopProcess` | `StopWorkerHandler` | Stops process with tiered graceful→force escalation (resumable) |
-| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` |
+| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` (always the generic agent type; the old worker's task and queued messages are not carried over) |
 | `CmdPauseProcess` | `PauseProcessHandler` | Pauses process (Ready/Working → Paused) |
 | `CmdResumeProcess` | `ResumeProcessHandler` | Resumes paused or stopped process (triggers queue drain) |
 
@@ -90,18 +90,20 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    subgraph Messaging["Message Flow"]
-        Send["SendToProcess"]
-        Broadcast["Broadcast"]
-        Deliver["DeliverProcessQueued"]
-        TurnComplete["ProcessTurnComplete"]
-    end
-    
-    Send -->|queue or deliver| Worker
-    Broadcast -->|SendToProcess per worker| AllWorkers
-    Deliver -->|dequeue + send| Worker
-    TurnComplete -->|Working→Ready| Worker
-    TurnComplete -->|triggers| Deliver
+    Broadcast["Broadcast"]
+    Send["SendToProcess"]
+    Queue[("Process<br/>message queue")]
+    Deliver["DeliverProcessQueued"]
+    Proc["Process<br/>(any role)"]
+    TurnComplete["ProcessTurnComplete"]
+
+    Broadcast -->|one per active worker| Send
+    Send -->|always enqueues| Queue
+    Send -->|follow-up unless Working| Deliver
+    Queue -->|dequeues one message| Deliver
+    Deliver -->|"→ Working, resumes session"| Proc
+    Proc -->|turn ends| TurnComplete
+    TurnComplete -->|follow-up if queue not empty| Deliver
 ```
 
 | Command | Handler | Purpose |
@@ -127,29 +129,33 @@ flowchart LR
     Assign -->|Idle→Implementing| Worker
     Review -->|Idle→Reviewing| Reviewer
     Approve -->|AwaitingReview→Committing| Worker
-    Feedback -->|AwaitingReview→AddressingFeedback| Worker
+    Feedback -->|AddressingFeedback| Worker
 ```
+
+Each of these sets the phase, queues a prompt as `SenderCoordinator`, and returns a `DeliverProcessQueued` follow-up.
 
 | Command | Handler | Purpose |
 |---------|---------|---------|
 | `CmdAssignTask` | `AssignTaskHandler` | Assign BD task to idle worker |
 | `CmdAssignReview` | `AssignReviewHandler` | Assign reviewer to completed task |
 | `CmdApproveCommit` | `ApproveCommitHandler` | Approve implementation for commit |
-| `CmdAssignReviewFeedback` | `AssignReviewFeedbackHandler` | Send denial feedback to implementer |
+| `CmdAssignReviewFeedback` | `AssignReviewFeedbackHandler` | Send denial feedback to implementer. Requires a denied task and an implementer in `AddressingFeedback` (where the DENIED verdict puts it) or `AwaitingReview` |
 
 ### State Transition Commands
 
 | Command | Handler | Purpose |
 |---------|---------|---------|
-| `CmdReportComplete` | `ReportCompleteHandler` | Worker reports implementation complete |
-| `CmdReportVerdict` | `ReportVerdictHandler` | Reviewer reports APPROVED/DENIED verdict |
-| `CmdTransitionPhase` | `TransitionPhaseHandler` | Internal phase change with validation |
+| `CmdReportComplete` | `ReportCompleteHandler` | Implementer → `AwaitingReview`, task → in review, "Implementation complete" comment on the BD task. Accepted from `Implementing` or `AddressingFeedback` |
+| `CmdReportVerdict` | `ReportVerdictHandler` | Reviewer → `Idle`, verdict comment on the BD task. APPROVED: task → approved. DENIED: task → denied, reviewer cleared, implementer → `AddressingFeedback` |
+| `CmdTransitionPhase` | `TransitionPhaseHandler` | Phase change validated against `ValidTransitions`. Registered, but nothing in production submits it |
+
+`ReportComplete` and `ReportVerdict` set the reporting worker to `Ready` as soon as the MCP tool is called, before its turn has actually ended. If messages are queued, they also return a `DeliverProcessQueued` follow-up.
 
 ### BD Integration Commands
 
 | Command | Handler | Purpose |
 |---------|---------|---------|
-| `CmdMarkTaskComplete` | `MarkTaskCompleteHandler` | Close BD task, add "Task completed" comment, reset implementer/reviewer to Ready/Idle, delete assignment |
+| `CmdMarkTaskComplete` | `MarkTaskCompleteHandler` | Close BD task, add "Task completed" comment, reset implementer/reviewer to Ready/Idle (skipped if retired, stopped, failed, or already on other work), delete assignment |
 | `CmdMarkTaskFailed` | `MarkTaskFailedHandler` | Add a `Task failed: <reason>` comment to the BD task (status, process state and assignment unchanged) |
 
 ### Workflow & User Interaction Commands
@@ -187,6 +193,8 @@ type SpawnProcessCommand struct {
 5. Marks process newly spawned (first-turn enforcement exemption)
 6. Emits `ProcessSpawned` event
 
+If the spawn itself fails, the command returns the error and the `Pending` entity stays in the repository.
+
 **Result Events:** `ProcessEvent{Type: ProcessSpawned}`
 
 ### StopWorkerHandler
@@ -212,7 +220,7 @@ type StopProcessCommand struct {
 6. For observers, unsubscribes from all Fabric channels (best effort)
 7. Cleans up task assignment (clears implementer/reviewer)
 8. Drains any queued messages for the process
-9. Clears the process `TaskID` and updates status to `Stopped` (can be resumed later)
+9. Clears the process `TaskID`, resets a worker's `Phase` to `Idle`, and updates status to `Stopped` (can be resumed later)
 10. Emits `ProcessStatusChange` event (and `ProcessQueueChanged` if messages were drained)
 
 **Phase-Aware Protection:**
@@ -245,6 +253,8 @@ flowchart TD
 - **Working**: Queue message, emit `ProcessQueueChanged` event (delivery happens when the turn completes)
 - **Any other status** (Ready, Pending, Paused, Stopped, Failed): Queue message, return `DeliverProcessQueued` as follow-up with no event of its own (a successful delivery emits `ProcessWorking`, `ProcessIncoming` and `ProcessQueueChanged`)
 
+Delivery does not check for `Paused` or `Stopped`: sending a message to such a process resumes its session and moves it to `Working`. If delivery fails (for example, there is no session ID yet), the message goes back on the end of the queue and the status is set to `Ready`, whatever it was before.
+
 The queued message's sender comes from the command source: `mcp_tool` → `coordinator`, `internal` → `system`, anything else → `user`.
 
 ### ProcessTurnCompleteHandler
@@ -259,7 +269,7 @@ Called when AI process completes a turn.
 3. **[Workers only] Turn completion enforcement** (see below). When a reminder is sent, the process goes to `Ready` (metrics updated) with a `DeliverProcessQueued` follow-up, and the handler returns without emitting `ProcessReady`
 4. **Failed turn** → `Failed` + `ProcessError` event. A failure on the first turn is terminal; a failure after an earlier successful turn still returns a `DeliverProcessQueued` follow-up if messages are queued
 5. On the first successful turn, capture the session ref for resumption
-6. Otherwise → `Ready`, update token metrics, emit `ProcessReady`, and return a `DeliverProcessQueued` follow-up if the queue is not empty
+6. → `Ready`, update token metrics, emit `ProcessReady`, and return a `DeliverProcessQueued` follow-up if the queue is not empty
 
 #### Turn Completion Enforcement (Workers Only)
 
@@ -272,24 +282,21 @@ Workers must call one of the required MCP tools to properly complete their turn:
 **Enforcement Flow:**
 ```mermaid
 flowchart TD
-    TC["Turn Complete"]
-    TC --> Role{Role?}
-    Role -->|Coordinator / Observer| Ready["→ Ready (no enforcement)"]
-    Role -->|Worker| Check["Check required tools"]
-    
-    Check --> Exempt{Exempt?}
-    Exempt -->|Failed turn| Failed["→ Failed (ProcessError event)"]
-    Exempt -->|Newly spawned| Ready
-    Exempt -->|No| ToolCheck["Check tool calls"]
-    
-    ToolCheck --> Called{Required tool called?}
+    TC["Turn complete"]
+    TC --> Succeeded{Turn succeeded?}
+    Succeeded -->|No| Failed["→ Failed<br/>(ProcessError event)"]
+    Succeeded -->|Yes| Role{Worker?}
+    Role -->|"No (coordinator / observer)"| Ready["→ Ready<br/>(ProcessReady event)"]
+    Role -->|Yes| New{Newly spawned?}
+    New -->|"Yes (exempt)"| Ready
+    New -->|No| Called{Required tool called?}
     Called -->|Yes| Ready
     Called -->|No| Retry{Retry count < 2?}
-    
-    Retry -->|Yes| Remind["Enqueue system reminder"]
-    Remind --> Deliver["→ DeliverProcessQueued"]
-    Retry -->|No| MaxExceeded["Log warning, allow turn to complete"]
+    Retry -->|No| MaxExceeded["OnMaxRetriesExceeded<br/>(allow the turn)"]
     MaxExceeded --> Ready
+    Retry -->|Yes| Remind["Retry count + 1, enqueue reminder<br/>→ Ready (no ProcessReady event)"]
+    Remind --> Deliver["DeliverProcessQueued follow-up<br/>→ Working"]
+    Deliver -.->|worker takes another turn| TC
 ```
 
 **Sender Types:**
@@ -300,7 +307,7 @@ flowchart TD
 **Key Behavior:**
 - Delivering a system message (`SenderSystem`) does not reset turn tracking: recorded tool calls, the retry count and the first-turn exemption carry over
 - Delivering a normal message (`SenderUser`, `SenderCoordinator`) starts a fresh turn and clears all three
-- Maximum 2 enforcement retries before allowing turn to complete
+- Maximum 2 enforcement retries before allowing turn to complete. `OnMaxRetriesExceeded` logs nothing in production, because the tracker is built without a logger
 - First turn after spawn is exempt (workers call `fabric_join`)
 
 ### AssignTaskHandler
@@ -310,7 +317,7 @@ Assigns a BD task to an idle worker.
 **Preconditions:**
 - Worker must be in Ready status
 - Worker must be in Idle phase
-- Worker must not already have a task
+- Worker must not already have a task (checked on the process and in the task repository)
 - The BD issue must exist (checked with `ShowIssue`)
 
 **Actions:**
@@ -359,7 +366,7 @@ Follow-ups are appended to the end of the processor queue (FIFO) with a non-bloc
 
 ### Sentinel Errors
 
-Sentinels live in `v2/types/errors.go`. `ErrProcessNotFound`, `ErrTaskNotFound` and `ErrQueueFull` are defined in `v2/repository` to avoid import cycles; `v2/handler/errors.go` and `v2/processor/errors.go` re-export subsets. The most common ones:
+Sentinels live in `v2/types/errors.go`. To avoid import cycles, `ErrProcessNotFound`, `ErrTaskNotFound` and `ErrQueueFull` are defined in `v2/repository`, and a second, different `ErrQueueFull` in `v2/command`; `v2/handler/errors.go` and `v2/processor/errors.go` re-export subsets. The most common ones (a listing across packages, not one compilable block):
 
 ```go
 var (
@@ -371,7 +378,8 @@ var (
 
     // Queue
     ErrQueueEmpty = errors.New("message queue is empty")
-    ErrQueueFull  = errors.New("message queue is full") // repository
+    ErrQueueFull  = errors.New("message queue is full") // repository: a process's message queue
+    ErrQueueFull  = errors.New("command queue is full") // command: the processor's queue, or the processor isn't running
 
     // Process state and task workflow
     ErrInvalidPhaseTransition   = errors.New("invalid phase transition") // handler.ErrInvalidPhase

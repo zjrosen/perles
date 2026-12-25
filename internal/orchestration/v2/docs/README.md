@@ -6,57 +6,44 @@ The v2 orchestration package provides a **command-driven, FIFO-processed** multi
 
 ```mermaid
 flowchart TB
-    subgraph External["External Layer"]
-        MCP["MCP Protocol<br/>(Tool Calls)"]
-        TUI["TUI / UI Layer"]
+    TUI["TUI"]
+
+    subgraph Processes["AI Processes (live objects in ProcessRegistry)"]
+        AI["Coordinator, Workers 1-N,<br/>optional Observer"]
     end
-    
-    subgraph Adapter["Adapter Layer"]
-        V2A["V2Adapter<br/>MCP → Commands"]
-    end
-    
+
+    MCP["MCP Servers<br/>(tool calls)"]
+    V2A["V2Adapter<br/>MCP → Commands"]
+    FS["FabricService<br/>Channels & Threads"]
+
     subgraph Core["Core Processing"]
         CP["CommandProcessor<br/>FIFO Queue"]
-        HR["Handler Registry<br/>22 Handlers"]
+        HR["22 Handlers"]
     end
-    
-    subgraph State["State Layer"]
-        PR["ProcessRepository"]
-        TR["TaskRepository"]
-        QR["QueueRepository"]
+
+    subgraph State["State Layer (in-memory)"]
+        Repos["ProcessRepository<br/>TaskRepository<br/>QueueRepository"]
     end
-    
-    subgraph Fabric["Fabric Messaging"]
-        FS["FabricService<br/>Channels & Threads"]
-    end
-    
-    subgraph Events["Event Layer"]
-        EB["EventBus<br/>pubsub.Broker"]
-    end
-    
-    subgraph Processes["AI Processes"]
-        COORD["Coordinator"]
-        W1["Worker 1"]
-        W2["Worker 2"]
-        WN["Worker N"]
-    end
-    
-    MCP --> V2A
-    V2A -->|Submit| CP
-    V2A -.->|Read-only| PR
-    V2A -.->|Read-only| TR
+
+    EB["EventBus<br/>pubsub.Broker"]
+
+    AI -->|tool calls| MCP
+    MCP -->|orchestration tools| V2A
+    MCP -->|fabric_* tools| FS
+    V2A -->|commands| CP
+    V2A -.->|query_worker_state, read-only| Repos
+    TUI -->|commands| CP
+    FS -->|nudges, via fabric.Broker| CP
     CP --> HR
-    HR --> PR
-    HR --> TR
-    HR --> QR
-    HR --> FS
-    HR -->|Events| EB
+    HR -->|read / write| Repos
+    HR -->|spawn, resume, stop| AI
+    AI -->|ProcessTurnComplete| CP
+    AI -->|output, token usage| EB
+    HR -->|result events| EB
     EB --> TUI
-    PR --> COORD
-    PR --> W1
-    PR --> W2
-    PR --> WN
 ```
+
+The loop at the heart of the system: handlers spawn or resume an AI process, the process calls MCP tools while it works, and when its turn ends it submits `ProcessTurnComplete`, which may deliver the next queued message. The full version, including middleware and Fabric fan-out, is in [Message Flow](./message-flow.md#high-level-flow).
 
 ## Core Design Principles
 
@@ -70,8 +57,8 @@ Every action is represented as an explicit command with:
 - Validation before execution
 - Source tracking (MCP, internal, callback, user)
 
-### 3. Event Sourcing (Lite)
-Handlers emit events that propagate to subscribers (TUI) via pub/sub, enabling real-time UI updates without tight coupling.
+### 3. Event-Driven Updates
+Handlers and process event loops publish events to subscribers (TUI, session logger, control plane) via pub/sub, enabling real-time UI updates without tight coupling. Events are notifications only: the repositories hold the state, and nothing is rebuilt by replaying events.
 
 ### 4. Read/Write Separation (CQRS)
 - **Writes**: Go through CommandProcessor for ordering guarantees
@@ -89,7 +76,7 @@ v2/
 ├── integration/              # Message delivery to live processes via session resume (ProcessSessionDeliverer)
 ├── process/                  # AI process management and event loops
 ├── processor/                # FIFO command processor with middleware
-├── prompt/                   # System prompt generation
+├── prompt/                   # Prompt generation (roles/ = prompts per agent type)
 ├── repository/               # In-memory state repositories
 ├── types/                    # Shared types and error definitions
 └── docs/                     # This documentation
@@ -121,6 +108,10 @@ The v2 orchestration package integrates with the **Control Plane** (`internal/or
 
 ```mermaid
 flowchart TB
+    subgraph UI["TUI Layer"]
+        Dashboard["Dashboard Mode<br/>Multi-Workflow View"]
+    end
+
     subgraph CP["Control Plane"]
         CtrlPlane["ControlPlane<br/>Main API"]
         Registry["Registry<br/>Workflow Storage"]
@@ -131,34 +122,32 @@ flowchart TB
 
     subgraph W1["Workflow 1"]
         V2_1["V2 Infrastructure"]
-        Coord1["Coordinator"]
-        Workers1["Workers"]
+        Procs1["Coordinator + Workers"]
     end
 
     subgraph W2["Workflow 2"]
         V2_2["V2 Infrastructure"]
-        Coord2["Coordinator"]
-        Workers2["Workers"]
+        Procs2["Coordinator + Workers"]
     end
 
-    subgraph UI["TUI Layer"]
-        Dashboard["Dashboard Mode<br/>Multi-Workflow View"]
-    end
-
+    Dashboard -->|create, start, pause, ...| CtrlPlane
     CtrlPlane --> Registry
     CtrlPlane --> Supervisor
-    CtrlPlane --> Monitor
-    CtrlPlane --> EventBus
 
     Supervisor --> V2_1
     Supervisor --> V2_2
-    V2_1 --> Coord1
-    V2_1 --> Workers1
-    V2_2 --> Coord2
-    V2_2 --> Workers2
+    V2_1 --> Procs1
+    V2_2 --> Procs2
 
-    EventBus --> Dashboard
+    V2_1 -.->|events| EventBus
+    V2_2 -.->|events| EventBus
+    EventBus -.-> Dashboard
+    EventBus -.-> Monitor
+    Monitor -.->|recovery nudges| V2_1
+    Monitor -.->|recovery nudges| V2_2
 ```
+
+Solid arrows are calls, dotted arrows are events and the nudges they trigger.
 
 ### Component Responsibilities
 
@@ -182,7 +171,7 @@ Workflow states are `Pending`, `Running`, `Paused`, `Completed`, and `Failed`. A
 3. **Execute**: V2 command processor handles MCP tool calls, coordinator delegates to workers
 4. **Monitor**: HealthMonitor tracks heartbeats and progress, detects stuck workflows
 5. **Pause/Resume**: `ControlPlane.Pause(ctx, id)` clears message queues and pauses all processes while keeping the infrastructure allocated → `Paused`. `ControlPlane.Resume(ctx, id)` resumes workers, then the coordinator, and sends the coordinator a resume message → `Running`. A paused workflow loaded from SQLite after a restart has its resources allocated again first (cold resume).
-6. **Complete/Fail**: `ControlPlane.Complete(ctx, id)` / `ControlPlane.Fail(ctx, id)` → terminal `Completed` / `Failed` state, persisted to the Registry
+6. **Complete/Fail**: `ControlPlane.Complete(ctx, id)` / `ControlPlane.Fail(ctx, id)` (`Complete` is normally triggered by the coordinator's `signal_workflow_complete` tool) → terminal `Completed` / `Failed` state, persisted to the Registry
 7. **Shutdown**: `ControlPlane.Shutdown(ctx)` → Stops the HealthMonitor, then shuts down every running or paused workflow owned by this process (running ones are paused first so their state is persisted for cold resume), releases their resources, and closes the event bus. A workflow whose worktree has uncommitted changes is not shut down; its error is included in the aggregated error `Shutdown` returns
 
 ## Quick Start
@@ -210,13 +199,13 @@ proc.RegisterHandler(command.CmdSpawnProcess, handler.NewSpawnProcessHandler(...
 // ... register remaining handlers
 
 // 5. Create adapter
-adapter := adapter.NewV2Adapter(proc,
+v2Adapter := adapter.NewV2Adapter(proc,
     adapter.WithProcessRepository(processRepo),
     adapter.WithTaskRepository(taskRepo),
 )
 
 // 6. Start processor and wait until it accepts commands
-// (Submit/SubmitAndWait return ErrQueueFull until Run has started)
+// (Submit/SubmitAndWait return command.ErrQueueFull until Run has started)
 go proc.Run(ctx)
 if err := proc.WaitForReady(ctx); err != nil {
     return err
@@ -233,7 +222,15 @@ err := proc.Submit(command.NewSpawnProcessCommand(command.SourceUser, repository
 
 // Synchronous with result
 result, err := proc.SubmitAndWait(ctx, cmd)
+if err != nil {
+    return err // Never ran to completion here: queue full, ctx done, or shutdown
+}
+if !result.Success {
+    return result.Error // Validation, routing, or handler error
+}
 ```
+
+Check both: `err` only covers submission and waiting. Validation and handler failures come back in `result.Error` with a nil `err`.
 
 ### Subscribing to Events
 

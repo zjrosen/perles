@@ -16,36 +16,45 @@ All roles use the same `Process` struct with role-based differentiation (`RoleCo
 
 ## Process Status State Machine
 
+**Turns, pause and stop:**
+
 ```mermaid
 stateDiagram-v2
     [*] --> Pending : SpawnProcess (saved to repo)
-    Pending --> Working : Live process spawned (running first turn)
+    Pending --> Working : Live process spawned (first turn)
     Working --> Ready : Turn complete
     Ready --> Working : Message delivered
-    Working --> Failed : Turn failed / error
-    Failed --> Working : Next message delivered (mid-session failure)
-    Ready --> Paused : Pause()
-    Working --> Paused : Pause()
-    Paused --> Ready : Resume()
-    Ready --> Stopped : Stop()
-    Working --> Stopped : Stop()
-    Failed --> Stopped : Stop()
-    Stopped --> Ready : Resume()
-    Ready --> Retiring : Replace() (coordinator/observer)
-    Working --> Retiring : Replace() (coordinator/observer)
-    Failed --> Retiring : Auto-refresh on context exhaustion
-    Retiring --> Retired : Replacement spawned
-    Retiring --> Ready : Replacement spawn failed
-    Ready --> Retired : Retire()
-    Working --> Retired : Retire()
-    Paused --> Retired : Retire()
-    Stopped --> Retired : Retire()
-    Failed --> Retired : Retire() / worker Replace()
-    Retired --> [*]
-    Failed --> [*] : Startup (first-turn) failure
+    Working --> Failed : Turn failed
+    Failed --> Working : Message delivered
+    Ready --> Paused : PauseProcess
+    Working --> Paused : PauseProcess
+    Paused --> Ready : ResumeProcess
+    Ready --> Stopped : StopProcess
+    Working --> Stopped : StopProcess
+    Failed --> Stopped : StopProcess
+    Stopped --> Ready : ResumeProcess
 ```
 
-The diagram shows the common paths. `Stop()` accepts any status except `Stopped`/`Retired` (a worker in the `Committing` phase also needs `Force`), and `Retire()` any status except `Retired`. Worker replacement retires the old worker directly (no `Retiring`). Replacement processes skip `Working`: a new coordinator/observer is saved directly as `Ready`, and a replacement worker goes `Pending` -> `Ready`. With no spawner configured (tests), `SpawnProcess` saves `Ready` instead of `Working`.
+**Replacement and retirement:**
+
+```mermaid
+stateDiagram-v2
+    state "Any status except Retired" as Any
+    Any --> Retiring : ReplaceProcess (coordinator / observer)
+    Retiring --> Retired : Replacement spawned
+    Retiring --> Ready : Replacement spawn failed
+    Any --> Retired : RetireProcess, or ReplaceProcess (worker)
+    Retired --> [*]
+```
+
+The first diagram shows the common paths. Details it leaves out:
+
+- **Stop** accepts any status except `Stopped`/`Retired`. A worker in the `Committing` phase also needs `Force`.
+- **Message delivery** is only refused for `Retired` and `Working` processes, so sending a message to a `Paused` or `Stopped` process also moves it to `Working`.
+- **Early Ready:** `ReportComplete`, `ReportVerdict` and `MarkTaskComplete` set workers to `Ready` without waiting for the current turn to end.
+- **Replacements skip `Working`:** a new coordinator/observer is saved directly as `Ready`, and a replacement worker goes `Pending` → `Ready`, although its first turn is running.
+- **Context exhaustion** in a coordinator or observer goes `Working` → `Failed`, then follows the replacement path automatically.
+- With no spawner configured (tests), `SpawnProcess` saves `Ready` instead of `Working`.
 
 ### Status Definitions
 
@@ -59,9 +68,9 @@ The diagram shows the common paths. `Stop()` accepts any status except `Stopped`
 | `Stopped` | Stopped via `Stop()` (queue drained, task cleared), can be resumed | No |
 | `Retiring` | Coordinator/observer being replaced (spawn-before-retire); still live until the replacement spawns | No |
 | `Retired` | Gracefully shut down | Yes |
-| `Failed` | Turn failed. Startup (first-turn) failures and context-exhausted processes are effectively unrecoverable. Mid-session failures (`HasCompletedTurn=true`) recover when the next queued message is delivered | Treated as terminal by `IsTerminal()` and Pause/Resume, but not by Send/Deliver/Stop |
+| `Failed` | Turn failed. Startup (first-turn) failures and context-exhausted processes are effectively unrecoverable. Mid-session failures (`HasCompletedTurn=true`) still accept messages: the next delivery moves the process to `Working` | Treated as terminal by `IsTerminal()` and Pause/Resume, but not by Send/Deliver/Stop |
 
-On a mid-session failure the repository status is `Failed`, but the emitted `ProcessError` event carries status `Ready`, and a `DeliverProcessQueued` follow-up delivers any messages queued during the failed turn. A context-exhausted coordinator or observer is auto-replaced; a context-exhausted worker stays `Failed` and the coordinator is sent an out-of-context message.
+On a mid-session failure the repository status is `Failed`, but the emitted `ProcessError` event carries status `Ready`, and a `DeliverProcessQueued` follow-up delivers any messages queued during the failed turn. The session continues, and the next clean turn returns the process to `Ready`. A context-exhausted coordinator or observer is auto-replaced; a context-exhausted worker stays `Failed` and the coordinator is sent an out-of-context message.
 
 ## Worker Phase State Machine
 
@@ -69,25 +78,27 @@ Workers have an additional **phase** layer that tracks their task workflow state
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle : Worker spawned
-    
+    [*] --> Idle : Worker spawned (phase unset)
+
     Idle --> Implementing : AssignTask
     Idle --> Reviewing : AssignReview
-    
+
     Implementing --> AwaitingReview : ReportComplete
-    Implementing --> Idle : Cancel/Error
-    
+
     AwaitingReview --> Committing : ApproveCommit
     AwaitingReview --> AddressingFeedback : DENIED verdict
-    AwaitingReview --> Idle : Cancel
-    
+
     AddressingFeedback --> AwaitingReview : ReportComplete
-    AddressingFeedback --> Idle : Cancel
-    
-    Reviewing --> Idle : ReportVerdict
-    
+
+    Reviewing --> Idle : ReportVerdict (reviewer)
+
     Committing --> Idle : MarkTaskComplete
 ```
+
+- A new worker's `Phase` is nil until its first assignment; handlers treat nil as `Idle`.
+- `MarkTaskComplete` resets the implementer and reviewer to `Idle` from whatever phase they are in, not only from `Committing`, unless they have moved on to another task.
+- `StopProcess` resets the worker to `Idle` from any phase (`Committing` needs `Force`).
+- `ValidTransitions` below also allows `Implementing`, `AwaitingReview` and `AddressingFeedback` to go straight to `Idle` (cancel or error). Only `TransitionPhase` uses that table, and nothing in production submits `TransitionPhase`; the other handlers check the current phase themselves.
 
 ### Phase Definitions
 
@@ -140,23 +151,20 @@ The live runtime object is `process.Process` (`v2/process/process.go`), which ow
 
 The system emits events for all significant process state changes:
 
-```mermaid
-flowchart TB
-    subgraph Events["ProcessEvent Types"]
-        Spawned["ProcessSpawned<br/>New process created"]
-        Output["ProcessOutput<br/>AI generated text"]
-        StatusChange["ProcessStatusChange<br/>Status transition"]
-        TokenUsage["ProcessTokenUsage<br/>Metrics update"]
-        Incoming["ProcessIncoming<br/>Message received"]
-        Error["ProcessError<br/>Error occurred"]
-        QueueChanged["ProcessQueueChanged<br/>Queue modified"]
-        Ready["ProcessReady<br/>Ready for input"]
-        Working["ProcessWorking<br/>Started processing"]
-        WorkflowComplete["ProcessWorkflowComplete<br/>Workflow signaled complete"]
-        AutoRefresh["ProcessAutoRefreshRequired<br/>Context exhausted, auto replace"]
-        UserNotify["ProcessUserNotification<br/>Coordinator requests user attention"]
-    end
-```
+| Event | Meaning | Published by |
+|-------|---------|--------------|
+| `ProcessSpawned` | New process created | Spawn and replace handlers |
+| `ProcessOutput` | AI generated text or a tool call | Event loop (also the stop handler's `Committing` warning) |
+| `ProcessStatusChange` | Status or phase changed | Lifecycle, task assignment and state transition handlers |
+| `ProcessTokenUsage` | Metrics update | Event loop |
+| `ProcessIncoming` | Message delivered to the process | `DeliverProcessQueuedHandler` |
+| `ProcessError` | Error occurred | Event loop (errors during the turn), then `ProcessTurnCompleteHandler` (failed turn), so one failure can publish two |
+| `ProcessQueueChanged` | Message queue size changed | Send, deliver, stop and accountability summary handlers |
+| `ProcessReady` | Turn finished, ready for input | `ProcessTurnCompleteHandler` |
+| `ProcessWorking` | Started processing | `DeliverProcessQueuedHandler` |
+| `ProcessWorkflowComplete` | Workflow signaled complete | `SignalWorkflowCompleteHandler` |
+| `ProcessAutoRefreshRequired` | Coordinator/observer context exhausted, replacement follows | `ProcessTurnCompleteHandler` |
+| `ProcessUserNotification` | Coordinator requests user attention | `NotifyUserHandler` |
 
 ### ProcessEvent Structure
 
@@ -193,28 +201,34 @@ sequenceDiagram
     participant EB as EventBus
     participant CP as CommandProcessor
     participant TE as TurnEnforcer
-    
-    AI->>EL: Output Event
-    EL->>EL: Buffer output
-    EL->>EB: Publish ProcessOutput
-    
-    AI->>EL: Token Usage
-    EL->>EL: Update metrics
-    EL->>EB: Publish ProcessTokenUsage
-    
-    AI->>EL: Turn Complete
+
+    loop While the turn is running
+        AI->>EL: Output event
+        EL->>EL: Buffer output
+        EL->>EB: Publish ProcessOutput
+        AI->>EL: Token usage
+        EL->>EL: Update metrics
+        EL->>EB: Publish ProcessTokenUsage
+    end
+
+    AI->>EL: Events and errors channels close
     EL->>CP: Submit ProcessTurnComplete
-    
-    alt Worker without required tool call
+
+    alt Turn failed
+        CP->>CP: → Failed
+        CP->>EB: Publish ProcessError
+    else Worker, required tool missing, retries left
         CP->>TE: CheckTurnCompletion
         TE-->>CP: Missing tools
         CP->>CP: Enqueue reminder (SenderSystem)
-        CP->>CP: Return DeliverProcessQueued
-    else Compliant, coordinator, or observer
+        CP->>CP: Working → Ready, then DeliverProcessQueued
+    else Compliant or exempt worker, coordinator, observer
         CP->>CP: Working → Ready
         CP->>EB: Publish ProcessReady
     end
 ```
+
+Context exhaustion is a failed turn with its own handling; see [ProcessTurnCompleteHandler](./commands.md#processturncompletehandler). If the loop is cancelled (`Stop()`), it exits without submitting `ProcessTurnComplete`.
 
 ### Event Loop Implementation
 
@@ -340,25 +354,30 @@ The `ProcessRegistry` tracks live `Process` instances for runtime operations:
 
 ```mermaid
 flowchart TB
-    subgraph Persistence["State Persistence"]
-        PR["ProcessRepository<br/>(Source of truth)"]
+    H["Command Handlers"]
+
+    subgraph Persistence["Recorded State"]
+        PR["ProcessRepository<br/>status, phase, task<br/>(source of truth)"]
     end
-    
+
     subgraph Runtime["Live Processes"]
-        REG["ProcessRegistry<br/>(Active Process objects)"]
-    end
-    
-    subgraph Processes["AI Process Instances"]
+        REG["ProcessRegistry<br/>Process objects by ID"]
         P1["Process 1<br/>(event loop)"]
-        P2["Process 2<br/>(event loop)"]
         PN["Process N<br/>(event loop)"]
     end
-    
-    PR <-->|Sync| REG
+
+    CP["CommandProcessor"]
+
+    H -->|read / save| PR
+    H -->|register, get, stop, resume| REG
     REG --> P1
-    REG --> P2
     REG --> PN
+    P1 -->|ProcessTurnComplete| CP
+    PN -->|ProcessTurnComplete| CP
+    CP --> H
 ```
+
+The two stores never talk to each other. Handlers keep them consistent by updating both.
 
 **Registry Methods:**
 ```go
