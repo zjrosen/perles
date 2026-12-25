@@ -53,7 +53,6 @@ flowchart TB
 
     CtrlPlane --> Registry
     CtrlPlane --> Supervisor
-    CtrlPlane --> Monitor
     CtrlPlane --> EventBus
     Monitor --> Recovery
 
@@ -68,6 +67,9 @@ flowchart TB
     Infra2 -- events --> EventBus
     EventBus --> Monitor
     EventBus --> TUI
+    EventBus -- SSE --> Daemon
+    Recovery -- nudges --> Infra1
+    Recovery -- nudges --> Infra2
 ```
 
 ### Core Components

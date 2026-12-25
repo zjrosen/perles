@@ -7,6 +7,7 @@ Orchestration is a multi-agent control plane, run from the dashboard, that launc
 
 - **Coordinator**: A single headless agent that receives workflow instructions and manages the session
 - **Workers**: Multiple headless agents that execute specific sub-tasks (coding, testing, reviewing, documenting)
+- **Observer** (optional, off by default): A passive headless agent that watches the other agents' messages and answers your questions about the workflow (see [Observer](#observer))
 
 ![Control Plane](../assets/control-plane.png)
 
@@ -34,6 +35,8 @@ The default settings use Claude Code. Customize them in your config file: `.perl
 orchestration:
   coordinator_client: "claude"  # Options: claude, amp, codex, gemini, opencode, cursor
   worker_client: "claude"       # Options: claude, amp, codex, gemini, opencode, cursor
+  # observer_enabled: true      # Add an observer to each workflow (default: false)
+  # observer_client: "claude"   # Same options; default claude, whatever the other two use
 
   # Provider-specific settings
   claude:
@@ -119,6 +122,12 @@ Workers also track a workflow phase. Phases are internal workflow state and are 
 | `reviewing` | Reviewing another worker's code |
 | `addressing_feedback` | Fixing issues from a review denial |
 | `committing` | Committing changes |
+
+### Observer
+
+Set `orchestration.observer_enabled: true` and restart Perles to add an observer to each workflow. It follows every channel and keeps notes in the session directory (`observer/observer_notes.md`). It can't assign tasks or control other agents, and it only posts in `#observer`. Ask it for a status summary there instead of interrupting the coordinator. Its output is in the `Obs` tab.
+
+The observer runs on `observer_client`, not on the worker's client. With Claude, set `orchestration.claude_observer.model` to give it a cheaper model. Every batch of channel messages wakes it for another turn, so it adds to the cost of a workflow.
 
 ### Chat Input Bar
 
@@ -211,6 +220,8 @@ Control workers directly from the chat input:
 | `/retire <worker-id> [reason]` | Gracefully retire a worker (not allowed for the coordinator) |
 | `/replace <process-id> [reason]` | Replace a worker, the coordinator (`/replace coordinator`), or the observer with a fresh process |
 
+A stopped process loses its current task and queued messages but keeps its session, so sending it a message starts it again. A retired process is gone for good.
+
 Unknown slash commands are sent to the coordinator as plain text.
 
 ---
@@ -229,6 +240,8 @@ Session data is stored in `~/.perles/sessions/` by default (set `orchestration.s
             ├── metadata.json
             ├── coordinator/
             ├── workers/
+            ├── observer/
+            ├── fabric.jsonl         # Channel messages
             └── messages.jsonl
 ```
 

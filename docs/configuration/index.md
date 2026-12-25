@@ -57,8 +57,8 @@ An unknown preset, unknown color token, or invalid hex value makes perles ignore
 | `orchestration.coordinator_client` | string | `client`, else `"claude"` | AI client for coordinator: `claude`, `amp`, `codex`, `gemini`, `opencode`, `cursor` |
 | `orchestration.worker_client` | string | `client`, else `"claude"` | AI client for workers: `claude`, `amp`, `codex`, `gemini`, `opencode`, `cursor` |
 | `orchestration.client` | string | `""` | Legacy fallback client for both roles, used only when `coordinator_client` / `worker_client` are unset. The generated config sets both explicitly, so remove those lines for `client` to take effect |
-| `orchestration.observer_client` | string | `"claude"` | AI client for the observer agent |
-| `orchestration.observer_enabled` | bool | `false` | Enable the observer agent |
+| `orchestration.observer_client` | string | `"claude"` | AI client for the [observer](../orchestration/index.md#observer): same options as `worker_client`. Doesn't fall back to `client` or `worker_client` |
+| `orchestration.observer_enabled` | bool | `false` | Add a passive [observer](../orchestration/index.md#observer) agent to each workflow |
 | `orchestration.api_port` | int | `0` | HTTP API server port (`0` = auto-assign) |
 | `orchestration.community_workflows` | list | `[]` | Community workflow IDs to enable |
 | `orchestration.workflows` | list | `[]` | Chat panel workflow overrides, each matched by `name` (case-insensitive): `enabled: false` hides the workflow, `description` replaces its description. Applies to the chat panel Workflows tab and the chat section of `perles workflows`, not to dashboard templates |
