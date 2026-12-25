@@ -393,6 +393,10 @@ func TestStopWorkerHandler_TaskCleanup(t *testing.T) {
 	updated, _ := processRepo.Get("worker-1")
 	assert.Empty(t, updated.TaskID)
 
+	// Verify phase was reset, so the worker can be assigned work after a resume
+	require.NotNil(t, updated.Phase)
+	assert.Equal(t, events.ProcessPhaseIdle, *updated.Phase)
+
 	// Verify task implementer was cleared
 	updatedTask, _ := taskRepo.Get("task-xyz")
 	assert.Empty(t, updatedTask.Implementer)

@@ -218,6 +218,12 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 	oldTaskID := proc.TaskID
 	proc.TaskID = ""
 
+	// Reset the worker's phase along with its task, so it can be assigned work after a resume
+	if proc.Phase != nil {
+		idle := events.ProcessPhaseIdle
+		proc.Phase = &idle
+	}
+
 	// Update process status to stopped (can be resumed later)
 	proc.Status = repository.StatusStopped
 
@@ -232,6 +238,9 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 	statusEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
 		WithStatus(events.ProcessStatusStopped).
 		WithTaskID(oldTaskID) // Include old task ID for reference
+	if proc.Phase != nil {
+		statusEvent = statusEvent.WithPhase(*proc.Phase)
+	}
 	resultEvents = append(resultEvents, statusEvent)
 
 	// If we drained messages, emit ProcessQueueChanged so TUI updates the queue badge
