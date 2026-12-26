@@ -198,10 +198,26 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	if err != nil {
 		return nil, err
 	}
-	// The release stands even if a step below fails, so a failure still reports it: its
-	// events are published and the coordinator is told the reassignment failed (perles-gp5).
+	// The entry as the release left it, which a failure below restores: the release stands
+	// (its reviewer is already Idle), so the restored entry no longer names the reviewer.
+	previousTask, err := h.taskRepo.Get(assignCmd.TaskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		previousTask = nil
+	} else if err != nil {
+		err = fmt.Errorf("failed to get task assignment: %w", err)
+		return released.failureResult(assignCmd.WorkerID, err, nil), err
+	}
+	a := &assignment{
+		h: h, taskID: assignCmd.TaskID, proc: proc, previousTask: previousTask,
+		previousPhase: proc.Phase, previousTaskID: proc.TaskID, previousBDStatus: issue.Status,
+	}
+	// A failure below rolls back what this assignment saved, so the worker is assignable and
+	// the task is not held by a worker that never got its prompt (perles-cug). The release
+	// stands even then, so a failure still reports it: its events are published and the
+	// coordinator is told the reassignment failed (perles-gp5).
 	fail := func(err error) (*command.CommandResult, error) {
-		return released.failureResult(assignCmd.WorkerID, err), err
+		rollbackEvent, err := a.rollback(err)
+		return released.failureResult(assignCmd.WorkerID, err, rollbackEvent), err
 	}
 
 	// 5. Create TaskAssignment with Implementer = workerID
@@ -225,17 +241,19 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	if err := h.taskRepo.Save(task); err != nil {
 		return fail(fmt.Errorf("failed to save task assignment: %w", err))
 	}
+	a.taskSaved = true
 
 	if err := h.processRepo.Save(proc); err != nil {
-		// Attempt to clean up task on process save failure
-		_ = h.taskRepo.Delete(assignCmd.TaskID)
 		return fail(fmt.Errorf("failed to save process: %w", err))
 	}
+	a.processSaved = true
 
-	// 8. Update bd task status to in_progress synchronously
+	// 8. Update bd task status to in_progress synchronously. A failed update is taken as not
+	// applied, so the rollback only resets bd's status after a later failure.
 	if err := h.bdExecutor.UpdateStatus(assignCmd.TaskID, taskpkg.StatusInProgress); err != nil {
 		return fail(fmt.Errorf("failed to update BD task status: %w", err))
 	}
+	a.bdUpdated = true
 
 	// Record task assigned event
 	if span != nil {
@@ -320,22 +338,92 @@ func (h *AssignTaskHandler) releaseOverwrittenReview(taskID, newWorkerID string)
 }
 
 // failureResult is the partial result assign_task returns with err, a failure after the
-// release: the release's events, and a coordinator notice saying the reassignment to
-// newWorkerID failed, as a follow-up enqueued despite the error (FollowUpOnError). It is nil
-// when nothing was released.
-func (r overwrittenReview) failureResult(newWorkerID string, err error) *command.CommandResult {
-	if len(r.events) == 0 && r.notice == nil {
+// release: rollbackEvent (the worker's event for assign_task's rollback, nil when the failure
+// came before anything was changed), the release's events, and a coordinator notice saying
+// the reassignment to newWorkerID failed, as a follow-up enqueued despite the error
+// (FollowUpOnError). It is nil when there are no events and nothing was released.
+func (r overwrittenReview) failureResult(newWorkerID string, err error, rollbackEvent any) *command.CommandResult {
+	var evs []any
+	if rollbackEvent != nil {
+		evs = append(evs, rollbackEvent)
+	}
+	evs = append(evs, r.events...)
+	if len(evs) == 0 && r.notice == nil {
 		return nil
 	}
-	result := &command.CommandResult{Events: r.events, FollowUpOnError: true}
+	result := &command.CommandResult{Events: evs}
 	if r.notice != nil {
 		content := reviewCancelledNotice(r.taskID, r.reviewerID, r.implementerID,
 			"released, and reassigning the task to "+newWorkerID+" failed: "+err.Error())
 		result.FollowUp = []command.Command{
 			command.NewSendToProcessCommand(command.SourceInternal, r.notice.ProcessID, content),
 		}
+		result.FollowUpOnError = true
 	}
 	return result
+}
+
+// assignment tracks what one assign_task has changed, so rollback can undo it when a later
+// step fails (perles-cug). Without the rollback, the worker would stay Implementing with the
+// TaskID and no prompt, and D20 would refuse the task to every other worker while it lives.
+type assignment struct {
+	h      *AssignTaskHandler
+	taskID string
+	proc   *repository.Process
+
+	// State read before the change.
+	previousTask     *repository.TaskAssignment // nil when the task had no entry
+	previousPhase    *events.ProcessPhase
+	previousTaskID   string
+	previousBDStatus taskpkg.Status
+
+	// The steps that took effect.
+	taskSaved, processSaved, bdUpdated bool
+}
+
+// rollback undoes the steps that took effect, in reverse order: bd's status is reset to the
+// one read before (bd marked the task in_progress, which would otherwise claim work nobody
+// was given), the worker gets its phase and TaskID back, and the task entry is restored as it
+// was, or deleted when there was none. The worker is restored before the entry because that
+// alone frees the task for D20 (activeImplementer needs the implementer to hold the TaskID).
+// The steps are best effort: each runs even if an earlier one failed, and their errors are
+// appended to cause. It returns the worker's ProcessStatusChange event, which tells the UI
+// the worker is still idle, and the error to report.
+func (a *assignment) rollback(cause error) (any, error) {
+	var errs []error
+	if a.bdUpdated && a.previousBDStatus != "" && a.previousBDStatus != taskpkg.StatusInProgress {
+		if err := a.h.bdExecutor.UpdateStatus(a.taskID, a.previousBDStatus); err != nil {
+			errs = append(errs, fmt.Errorf("reset BD task status to %s: %w", a.previousBDStatus, err))
+		}
+	}
+	restorePhase(a.proc, a.previousPhase, a.previousTaskID)
+	if a.processSaved {
+		if err := a.h.processRepo.Save(a.proc); err != nil {
+			errs = append(errs, fmt.Errorf("restore process %s: %w", a.proc.ID, err))
+		}
+	}
+	if a.taskSaved {
+		var err error
+		if a.previousTask != nil {
+			err = a.h.taskRepo.Save(a.previousTask)
+		} else {
+			err = a.h.taskRepo.Delete(a.taskID)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("restore task assignment %s: %w", a.taskID, err))
+		}
+	}
+
+	event := events.NewProcessEvent(events.ProcessStatusChange, a.proc.ID, a.proc.Role).
+		WithTaskID(a.proc.TaskID).
+		WithStatus(a.proc.Status)
+	if a.proc.Phase != nil {
+		event = event.WithPhase(*a.proc.Phase)
+	}
+	if len(errs) > 0 {
+		return event, fmt.Errorf("%w (rollback failed: %w)", cause, errors.Join(errs...))
+	}
+	return event, cause
 }
 
 // activeImplementer returns the worker that actively holds taskID, or "" when the task may be

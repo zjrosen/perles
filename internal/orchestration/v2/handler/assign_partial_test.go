@@ -139,7 +139,8 @@ func TestAssignTask_LaterFailureStillReportsReleasedReview(t *testing.T) {
 	}
 }
 
-// With no review to release, a failed assign_task returns a bare error, as before.
+// With no review to release, a failed assign_task returns only its rollback's event for the
+// worker, with no follow-up (perles-cug).
 func TestAssignTask_LaterFailureWithNothingReleased(t *testing.T) {
 	processRepo := repository.NewMemoryProcessRepository()
 	processRepo.AddProcess(&repository.Process{
@@ -155,5 +156,12 @@ func TestAssignTask_LaterFailureWithNothingReleased(t *testing.T) {
 		context.Background(),
 		command.NewAssignTaskCommand(command.SourceMCPTool, "worker-8", releaseTestTaskID, "Implement it", ""))
 	require.EqualError(t, err, "failed to update BD task status: bd is down")
-	require.Nil(t, result)
+	require.NotNil(t, result)
+	require.False(t, result.FollowUpOnError)
+	require.Empty(t, result.FollowUp)
+	require.Len(t, result.Events, 1)
+	ev := result.Events[0].(events.ProcessEvent)
+	require.Equal(t, "worker-8", ev.ProcessID)
+	require.Nil(t, ev.Phase, "a never-assigned worker's nil phase is restored")
+	require.Empty(t, ev.TaskID)
 }

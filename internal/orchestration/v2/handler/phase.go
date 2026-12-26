@@ -13,6 +13,8 @@ package handler
 //     change error precedence (some handlers call bd before later checks).
 //   - Writers (setPhase, forceIdle) are the only code that assigns Process.Phase, and they
 //     clear Process.TaskID whenever the target is Idle, so no handler clears TaskID by hand.
+//     restorePhase is their undo: it puts back a phase and TaskID read before a setPhase whose
+//     command then failed.
 //   - The invariant is ValidTransitions: setPhase checks it before mutating anything and
 //     returns a wrapped ErrInvalidPhaseTransition on a violation. Guarded call sites call
 //     setPhase before any repository mutation or Save, so a violation leaves state untouched.
@@ -55,7 +57,8 @@ func requirePhase(proc *repository.Process, sentinel error, allowed ...events.Pr
 	return sentinel
 }
 
-// setPhase moves proc to phase to. It is the only writer of Process.Phase besides forceIdle.
+// setPhase moves proc to phase to. It is the only writer of Process.Phase besides forceIdle
+// (and restorePhase, which undoes it).
 // It checks ValidTransitions first and, on a
 // violation, returns a wrapped ErrInvalidPhaseTransition without touching proc. When the
 // target is Idle it also clears TaskID. A nil phase counts as Idle, and there is no generic
@@ -78,6 +81,19 @@ func forceIdle(proc *repository.Process) {
 	if proc.Phase != nil {
 		writePhase(proc, events.ProcessPhaseIdle)
 	}
+}
+
+// restorePhase puts back the phase and TaskID proc had before a setPhase whose command then
+// failed, so the command leaves no trace (assign_task's rollback, perles-cug). It bypasses
+// ValidTransitions on purpose: it is not a transition but the undo of one, and phase and
+// TaskID are written exactly as read before the change (a nil phase stays nil).
+func restorePhase(proc *repository.Process, phase *events.ProcessPhase, taskID string) {
+	if phase != nil {
+		p := *phase
+		phase = &p
+	}
+	proc.Phase = phase
+	proc.TaskID = taskID
 }
 
 // writePhase assigns the phase and clears TaskID when the target is Idle.

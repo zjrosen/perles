@@ -27,7 +27,8 @@ import (
 //
 // Random sequences of the real handlers run over the in-memory repositories: assign, report,
 // review, verdict, review feedback, approve, mark complete/failed, stop, retire, replace,
-// context-exceeded, a failed or timed-out turn, and restore (a cold resume through session.RestoreProcessRepository).
+// context-exceeded, a failed or timed-out turn, an assign whose bd update or prompt enqueue
+// fails (and must roll back), and restore (a cold resume through session.RestoreProcessRepository).
 // After every step these invariants must hold:
 //
 //  1. No live worker is rejected by both assign_task and report_implementation_complete when
@@ -71,14 +72,16 @@ func TestStateModel_Property(t *testing.T) {
 func stateModelActions(m *stateModel) map[string]func(*rapid.T) {
 	const happyPathWeight = 3
 	actions := map[string]func(*rapid.T){
-		"mark failed":    m.markFailed,
-		"stop":           m.stop,
-		"retire":         m.retire,
-		"replace":        m.replace,
-		"context exceed": m.contextExceeded,
-		"turn timeout":   m.turnTimeout,
-		"restore":        m.restore,
-		"":               m.checkInvariants,
+		"mark failed":          m.markFailed,
+		"stop":                 m.stop,
+		"retire":               m.retire,
+		"replace":              m.replace,
+		"context exceed":       m.contextExceeded,
+		"turn timeout":         m.turnTimeout,
+		"restore":              m.restore,
+		"assign bd fails":      func(rt *rapid.T) { m.failedAssign(rt, true) },
+		"assign enqueue fails": func(rt *rapid.T) { m.failedAssign(rt, false) },
+		"":                     m.checkInvariants,
 	}
 	happyPath := map[string]func(*rapid.T){
 		"assign":        m.assign,
@@ -298,6 +301,94 @@ func (m *stateModel) assign(rt *rapid.T) {
 	workerID := m.drawWorkerIn(rt, "worker", events.ProcessPhaseIdle)
 	m.run(rt, m.assignHandler(),
 		command.NewAssignTaskCommand(command.SourceMCPTool, workerID, m.drawEntryTask(rt), "Implement it", ""))
+}
+
+// failedAssign is an assign_task whose bd UpdateStatus (bdFails) or prompt Enqueue fails. It
+// must roll back (perles-cug): the worker and the task entry end as they were, except that a
+// review the D20 overwrite released stays released, and bd's status is reset after a failed
+// Enqueue. Otherwise the worker would hold the task with no prompt and D20 would refuse it to
+// everyone else.
+func (m *stateModel) failedAssign(rt *rapid.T, bdFails bool) {
+	workerID := m.drawWorkerIn(rt, "worker", events.ProcessPhaseIdle)
+	taskID := m.drawEntryTask(rt)
+	workerBefore, err := m.processRepo.Get(workerID)
+	if err != nil {
+		rt.Fatalf("get %s: %v", workerID, err)
+	}
+	entryBefore, entryErr := m.taskRepo.Get(taskID)
+
+	bd := &failingBD{failInProgress: bdFails}
+	queueRepo := m.queueRepo
+	if !bdFails {
+		// A full queue for the worker, separate from the model's, so only this assign sees it.
+		queueRepo = repository.NewMemoryQueueRepository(1)
+		if err := queueRepo.GetOrCreate(workerID).Enqueue("earlier", repository.SenderCoordinator); err != nil {
+			rt.Fatalf("fill queue: %v", err)
+		}
+	}
+	h := handler.NewAssignTaskHandler(m.processRepo, m.taskRepo,
+		handler.WithBDExecutor(bd), handler.WithQueueRepository(queueRepo))
+	before := m.phases()
+	_, err = h.Handle(context.Background(),
+		command.NewAssignTaskCommand(command.SourceMCPTool, workerID, taskID, "Implement it", ""))
+	if err == nil {
+		rt.Fatalf("assign_task of %s to %s succeeded despite the failure", taskID, workerID)
+	}
+	if bd.inProgress && !bdFails && !slices.Contains(bd.resets, taskpkg.StatusOpen) {
+		rt.Fatalf("assign_task of %s marked it in_progress in bd and failed without resetting it", taskID)
+	}
+
+	workerAfter, getErr := m.processRepo.Get(workerID)
+	if getErr != nil {
+		rt.Fatalf("get %s: %v", workerID, getErr)
+	}
+	if phaseOf(workerAfter) != phaseOf(workerBefore) || workerAfter.TaskID != workerBefore.TaskID {
+		rt.Fatalf("failed assign_task of %s (%v) left %s %s with task %q, was %s with task %q", taskID, err,
+			workerID, phaseOf(workerAfter), workerAfter.TaskID, phaseOf(workerBefore), workerBefore.TaskID)
+	}
+	entryAfter, afterErr := m.taskRepo.Get(taskID)
+	switch {
+	case entryErr != nil:
+		if afterErr == nil {
+			rt.Fatalf("failed assign_task of %s (%v) left an entry %+v where there was none", taskID, err, entryAfter)
+		}
+	case afterErr != nil:
+		rt.Fatalf("failed assign_task of %s (%v) removed its entry %+v", taskID, err, entryBefore)
+	default:
+		want := *entryBefore
+		if want.Reviewer != "" && entryAfter.Reviewer == "" {
+			want.Reviewer = "" // the overwrite's release stands
+		}
+		if *entryAfter != want {
+			rt.Fatalf("failed assign_task of %s (%v) changed its entry from %+v to %+v", taskID, err, entryBefore, entryAfter)
+		}
+	}
+	for id, to := range m.phases() {
+		if from, existed := before[id]; existed && from != to && !handler.IsValidTransition(from, to) {
+			rt.Fatalf("failed assign_task moved %s %s -> %s, which is not a ValidTransitions edge", id, from, to)
+		}
+	}
+}
+
+// failingBD is stateModelBD whose UpdateStatus to in_progress fails when failInProgress is
+// set. It records a successful in_progress update and the statuses set after it.
+type failingBD struct {
+	stateModelBD
+	failInProgress bool
+	inProgress     bool
+	resets         []taskpkg.Status
+}
+
+func (b *failingBD) UpdateStatus(_ string, status taskpkg.Status) error {
+	if status != taskpkg.StatusInProgress {
+		b.resets = append(b.resets, status)
+		return nil
+	}
+	if b.failInProgress {
+		return errors.New("bd is down")
+	}
+	b.inProgress = true
+	return nil
 }
 
 func (m *stateModel) report(rt *rapid.T) {
