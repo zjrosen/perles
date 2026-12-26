@@ -171,6 +171,17 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 		return nil, types.ErrProcessAlreadyAssigned
 	}
 
+	// Reject a task whose assignment is still active, so a second assign_task can't take it from
+	// a live implementer (D20). A released (interrupted), finished or stale entry is overwritten
+	// below. To reassign an active task, stop, replace or retire its implementer, or mark it failed.
+	implementerID, err := activeImplementer(h.taskRepo, h.processRepo, assignCmd.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if implementerID != "" {
+		return nil, fmt.Errorf("%w to %s", types.ErrTaskAlreadyAssigned, implementerID)
+	}
+
 	// Record task validated event
 	if span != nil {
 		span.AddEvent(tracing.EventTaskValidated,
@@ -249,6 +260,41 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	}
 
 	return SuccessWithEventsAndFollowUp(result, []any{event}, []command.Command{deliverCmd}), nil
+}
+
+// activeImplementer returns the worker that actively holds taskID, or "" when the task may be
+// assigned. An assignment is active when its entry is neither interrupted nor completed and its
+// implementer exists, is not Retired, Failed or Stopped, and still holds this TaskID. Anything
+// else is a missing, released or stale entry: stop clears the implementer, retire leaves a
+// Retired one, and a worker that moved on holds another TaskID. Get errors other than
+// not-found are returned.
+func activeImplementer(taskRepo repository.TaskRepository, processRepo repository.ProcessRepository, taskID string) (string, error) {
+	task, err := taskRepo.Get(taskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to get task assignment: %w", err)
+	}
+	if task.Status == repository.TaskInterrupted || task.Status == repository.TaskCompleted || task.Implementer == "" {
+		return "", nil
+	}
+
+	implementer, err := processRepo.Get(task.Implementer)
+	if errors.Is(err, repository.ErrProcessNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to get implementer: %w", err)
+	}
+	switch implementer.Status {
+	case repository.StatusRetired, repository.StatusFailed, repository.StatusStopped:
+		return "", nil
+	}
+	if implementer.TaskID != taskID {
+		return "", nil
+	}
+	return implementer.ID, nil
 }
 
 // AssignTaskResult contains the result of assigning a task to a worker.

@@ -51,6 +51,11 @@ var ErrQueueEmpty = errors.New("message queue is empty")
 // ErrTaskNotApproved is returned when trying to commit a task that hasn't been approved.
 var ErrTaskNotApproved = errors.New("task has not been approved")
 
+// ErrTaskAlreadyAssigned is returned by assign_task when the task's current assignment is still
+// active: a live implementer holds it (D20). It is wrapped with the implementer's ID, so the
+// message reads "task is already assigned to worker-3".
+var ErrTaskAlreadyAssigned = errors.New("task is already assigned")
+
 // ErrNoTaskAssigned is returned when trying to transition a process with no assigned task.
 var ErrNoTaskAssigned = errors.New("process has no task assigned")
 

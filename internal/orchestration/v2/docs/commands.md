@@ -313,10 +313,16 @@ Assigns a BD task to an idle worker.
 - Worker must be in Idle phase
 - Worker must not already have a task (checked on the process and in the task repository)
 - The BD issue must exist (checked with `ShowIssue`)
+- The task's current assignment must not be active (D20). It is active when the entry is neither
+  `interrupted` nor `completed` and its implementer exists, is not Retired, Failed or Stopped, and
+  still holds this task ID. The handler then returns `ErrTaskAlreadyAssigned` wrapped with the
+  implementer's ID (`task is already assigned to worker-3`). A missing, interrupted or stale entry
+  (implementer stopped, retired, failed, gone, or holding another task) is overwritten. Replace,
+  context-exceeded, `mark_task_failed`, stop and retire all free the task for reassignment
 
 **Actions:**
-1. Validate worker state and that the BD issue exists
-2. Create TaskAssignment in repository
+1. Validate worker state, that the BD issue exists and that the task is not actively assigned
+2. Create TaskAssignment in repository (overwriting a released or stale entry)
 3. Transition phase Idle → Implementing (status stays Ready until delivery)
 4. Call `TaskExecutor.UpdateStatus(taskID, task.StatusInProgress)`
 5. Queue task prompt to worker
@@ -380,6 +386,7 @@ var (
     ErrProcessNotReady          = errors.New("process is not ready")
     ErrProcessNotIdle           = errors.New("process is not in idle phase")
     ErrProcessAlreadyAssigned   = errors.New("process already has a task assigned")
+    ErrTaskAlreadyAssigned      = errors.New("task is already assigned") // wrapped: "... to worker-3"
     ErrProcessNotAwaitingReview = errors.New("process is not awaiting review")
     ErrProcessNotImplementer    = errors.New("process is not the implementer of the task")
     ErrReviewerIsImplementer    = errors.New("reviewer cannot be the same as implementer")
