@@ -541,7 +541,15 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 				WasNoOp:        false,
 			}
 
-			return SuccessWithEventsAndFollowUp(result, nil, []command.Command{deliverCmd}), nil
+			// Report the release, so the session's metadata.json drops the released task and
+			// its phase (otherwise a cold resume would report the worker as still on it).
+			statusEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
+				WithStatus(events.ProcessStatusFailed)
+			if proc.Phase != nil {
+				statusEvent = statusEvent.WithPhase(*proc.Phase)
+			}
+
+			return SuccessWithEventsAndFollowUp(result, []any{statusEvent}, []command.Command{deliverCmd}), nil
 		}
 	}
 

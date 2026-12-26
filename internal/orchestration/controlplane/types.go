@@ -243,6 +243,11 @@ type WorkflowInstance struct {
 	CompletedAt *time.Time // When workflow was completed (nil if not completed)
 	UpdatedAt   time.Time
 
+	// RestoredWorkers is what each non-retired worker was doing before a cold resume
+	// rehydrated it to Idle. Set by AllocateResources on cold resume, read by Resume for the
+	// coordinator's resume message, and cleared once that message is sent.
+	RestoredWorkers []session.RestoredWorkerState
+
 	// Runtime (owned by this instance, set when workflow is started)
 	Infrastructure *v2.Infrastructure
 	Session        *session.Session

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1238,7 +1239,11 @@ func (s *Session) handleProcessEvent(event events.ProcessEvent) {
 		if event.Phase != nil {
 			phaseStr = string(*event.Phase)
 		}
-		s.updateProcessPhase(workerID, phaseStr)
+		s.updateProcessPhase(workerID, phaseStr, event.TaskID)
+		// A Failed worker has been released (forceIdle + releaseTask): it holds no task.
+		if event.Status == events.ProcessStatusFailed {
+			s.updateProcessPhase(workerID, string(events.ProcessPhaseIdle), "")
+		}
 		// If worker is retired, record retirement time
 		if event.Status == events.ProcessStatusRetired {
 			s.retireWorker(workerID, now, phaseStr)
@@ -1279,6 +1284,11 @@ func (s *Session) handleProcessEvent(event events.ProcessEvent) {
 		}
 		if err := s.WriteWorkerMessage(workerID, msg); err != nil {
 			log.Warn(log.CatOrch, "Session: failed to write worker error message", "error", err, "workerID", workerID)
+		}
+		// A startup failure reports Failed only through this event. The handler released
+		// any task the worker held, so record it as idle with no task.
+		if event.Status == events.ProcessStatusFailed {
+			s.updateProcessPhase(workerID, string(events.ProcessPhaseIdle), "")
 		}
 	}
 }
@@ -1449,20 +1459,41 @@ func (s *Session) addWorker(workerID string, spawnedAt time.Time, workDir string
 	})
 }
 
-// updateProcessPhase updates a worker's current phase in the metadata.
-func (s *Session) updateProcessPhase(workerID, phase string) {
+// updateProcessPhase updates a worker's current phase, and the task it holds, in the metadata.
+// The task ID is written together with the phase and cleared when the phase is idle.
+//
+// An event that carries no phase (pause, resume, retire) leaves both unchanged here: it says
+// nothing about the phase, and clearing final_phase there would lose the phase a paused
+// worker was in, which cold resume reports to the coordinator. Retirement is the exception,
+// unchanged from before: retireWorker then writes the retire event's phase, which is usually
+// empty, as the worker's final phase.
+func (s *Session) updateProcessPhase(workerID, phase, taskID string) {
+	if phase == "" {
+		return
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for i := range s.workers {
 		if s.workers[i].ID == workerID {
-			s.workers[i].FinalPhase = phase
+			setWorkerPhase(&s.workers[i], phase, taskID)
 			return
 		}
 	}
 }
 
+// setWorkerPhase writes phase and taskID to w, clearing the task when the phase is idle.
+func setWorkerPhase(w *WorkerMetadata, phase, taskID string) {
+	w.FinalPhase = phase
+	if phase == string(events.ProcessPhaseIdle) {
+		taskID = ""
+	}
+	w.TaskID = taskID
+}
+
 // retireWorker marks a worker as retired with the retirement time and final phase.
+// A retired worker holds no task, so its task ID is cleared.
 func (s *Session) retireWorker(workerID string, retiredAt time.Time, finalPhase string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1471,9 +1502,35 @@ func (s *Session) retireWorker(workerID string, retiredAt time.Time, finalPhase 
 		if s.workers[i].ID == workerID {
 			s.workers[i].RetiredAt = retiredAt
 			s.workers[i].FinalPhase = finalPhase
+			s.workers[i].TaskID = ""
 			return
 		}
 	}
+}
+
+// MarkRestoredWorkersIdle records in metadata.json that the given workers were rehydrated
+// to Idle on cold resume: final_phase becomes idle and task_id is cleared. Their prior phase
+// and task are carried in memory (RestoredWorkerState) for the resume message, never
+// re-read from metadata. It updates the in-memory worker list too, so a later save does not
+// write the old phase back. Unknown and retired IDs are skipped.
+func (s *Session) MarkRestoredWorkersIdle(workerIDs []string) error {
+	if len(workerIDs) == 0 {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return os.ErrClosed
+	}
+
+	for i := range s.workers {
+		if s.workers[i].RetiredAt.IsZero() && slices.Contains(workerIDs, s.workers[i].ID) {
+			setWorkerPhase(&s.workers[i], string(events.ProcessPhaseIdle), "")
+		}
+	}
+	return s.saveMetadataLocked()
 }
 
 // WriteWorkerAccountabilitySummary writes a worker's accountability summary to their session directory.

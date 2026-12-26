@@ -19,6 +19,7 @@ import (
 	domaingit "github.com/zjrosen/perles/internal/git/domain"
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	fabricpersist "github.com/zjrosen/perles/internal/orchestration/fabric/persistence"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
@@ -833,8 +834,24 @@ func (s *defaultSupervisor) restoreProcessStateFromSession(inst *WorkflowInstanc
 
 	// Restore ProcessRepository (used by command handlers)
 	if inst.Infrastructure.Repositories.ProcessRepo != nil {
-		if err := session.RestoreProcessRepository(inst.Infrastructure.Repositories.ProcessRepo, resumableSession); err != nil {
+		restored, err := session.RestoreProcessRepository(inst.Infrastructure.Repositories.ProcessRepo, resumableSession)
+		if err != nil {
 			return fmt.Errorf("restoring process repository: %w", err)
+		}
+		// Carry the prior phase/task to the resume message: metadata.json is rewritten to idle
+		// below, so the message must never be built from final_phase.
+		inst.RestoredWorkers = restored
+		if inst.Session != nil {
+			workerIDs := make([]string, 0, len(restored))
+			for _, w := range restored {
+				workerIDs = append(workerIDs, w.WorkerID)
+			}
+			// Not fatal: the in-memory state is already Idle, and the process registry below
+			// must still be restored.
+			if err := inst.Session.MarkRestoredWorkersIdle(workerIDs); err != nil {
+				log.Warn(log.CatOrch, "Failed to record restored workers as idle in session metadata",
+					"subsystem", "supervisor", "workflowID", inst.ID, "error", err)
+			}
 		}
 		log.Debug(log.CatOrch, "Restored ProcessRepository from session",
 			"subsystem", "supervisor", "workflowID", inst.ID,
@@ -930,6 +947,7 @@ Based on what you find:
 - If workers are idle/stuck → if they were supposed to be working on a task investigate and determine if we need to send a message to the worker.
 
 If you are still unsure how to proceed then you MUST call the notify_user tool and summarize your findings so the user can help unblock you.`
+	message += s.restoredWorkersSection(inst)
 
 	// Submit send-to-process command for the coordinator
 	sendCmd := command.NewSendToProcessCommand(
@@ -948,7 +966,71 @@ If you are still unsure how to proceed then you MUST call the notify_user tool a
 		return fmt.Errorf("send command failed: %w", result.Error)
 	}
 
+	// The restored state has been reported; a later warm resume must not repeat it.
+	inst.RestoredWorkers = nil
 	return nil
+}
+
+// restoredWorkersSection describes, for the cold-resume message, what each restored worker
+// was doing before the restart and whether the workflow's working tree has uncommitted
+// changes. It is built from inst.RestoredWorkers, never from metadata.json (which restore
+// rewrote to idle). It returns "" when nothing was restored (a warm resume).
+func (s *defaultSupervisor) restoredWorkersSection(inst *WorkflowInstance) string {
+	if len(inst.RestoredWorkers) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n\nThe workflow was restored after a restart. Every worker below is now idle with no task assigned. ")
+	b.WriteString("Restoring does not change bd, so a task a worker held is still in_progress and assigned in bd. ")
+	b.WriteString("To continue such a task, assign it again with assign_task.\n")
+	b.WriteString("Workers before the restart:\n")
+	committing := false
+	for _, w := range inst.RestoredWorkers {
+		phase := w.PriorPhase
+		if phase == "" {
+			phase = events.ProcessPhaseIdle
+		}
+		if phase == events.ProcessPhaseCommitting {
+			committing = true
+		}
+		fmt.Fprintf(&b, "- %s: was %s", w.WorkerID, phase)
+		if w.PriorTaskID != "" {
+			fmt.Fprintf(&b, " on task %s (bd issue still in_progress)", w.PriorTaskID)
+		}
+		b.WriteString("\n")
+	}
+
+	if line := s.uncommittedChangesLine(inst, committing); line != "" {
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// uncommittedChangesLine reports the HasUncommittedChanges result for the workflow's working
+// tree (the worktree if there is one, else the workflow's WorkDir). It returns "" when there
+// is no git executor or no directory to check.
+func (s *defaultSupervisor) uncommittedChangesLine(inst *WorkflowInstance, committing bool) string {
+	dir := inst.WorktreePath
+	if dir == "" {
+		dir = inst.WorkDir
+	}
+	if dir == "" || s.gitExecutorFactory == nil {
+		return ""
+	}
+
+	hasUncommitted, err := s.gitExecutorFactory(dir).HasUncommittedChanges()
+	switch {
+	case err != nil:
+		return fmt.Sprintf("Uncommitted changes in %s: could not be checked (%v).", dir, err)
+	case hasUncommitted && committing:
+		return fmt.Sprintf("Uncommitted changes in %s: yes. A worker was committing when the workflow stopped, so its commit may not have completed; check git status before reassigning.", dir)
+	case hasUncommitted:
+		return fmt.Sprintf("Uncommitted changes in %s: yes.", dir)
+	default:
+		return fmt.Sprintf("Uncommitted changes in %s: no.", dir)
+	}
 }
 
 // Shutdown terminates a workflow and releases all resources.

@@ -158,6 +158,16 @@ func TestContextExceeded_ReleasesTask(t *testing.T) {
 
 	requireReleased(t, processRepo, taskRepo, "worker-1", repository.StatusFailed)
 
+	// The release is reported, so the session drops the task and phase from metadata.json.
+	require.Len(t, result.Events, 1)
+	ev := result.Events[0].(events.ProcessEvent)
+	require.Equal(t, events.ProcessStatusChange, ev.Type)
+	require.Equal(t, "worker-1", ev.ProcessID)
+	require.Equal(t, events.ProcessStatusFailed, ev.Status)
+	require.NotNil(t, ev.Phase)
+	require.Equal(t, events.ProcessPhaseIdle, *ev.Phase)
+	require.Empty(t, ev.TaskID, "the released task is not reported as held")
+
 	entry, ok := queueRepo.GetOrCreate(repository.CoordinatorID).Dequeue()
 	require.True(t, ok)
 	require.Contains(t, entry.Content, releaseTestTaskID)

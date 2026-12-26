@@ -36,7 +36,7 @@ func TestRestoreProcessRepository_CoordinatorAndWorkers(t *testing.T) {
 		},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	// Verify coordinator was created
@@ -75,7 +75,7 @@ func TestRestoreProcessRepository_CoordinatorSessionID(t *testing.T) {
 		RetiredWorkers: []WorkerMetadata{},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	coordinator, err := repo.GetCoordinator()
@@ -103,7 +103,7 @@ func TestRestoreProcessRepository_WorkerSessionIDs(t *testing.T) {
 		RetiredWorkers: []WorkerMetadata{},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	// Verify each worker has correct SessionID
@@ -142,7 +142,7 @@ func TestRestoreProcessRepository_RetiredWorkers(t *testing.T) {
 		},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	worker, err := repo.Get("retired-worker")
@@ -166,7 +166,7 @@ func TestRestoreProcessRepository_EmptyWorkers(t *testing.T) {
 		RetiredWorkers: []WorkerMetadata{},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	// Should have only coordinator
@@ -181,7 +181,7 @@ func TestRestoreProcessRepository_EmptyWorkers(t *testing.T) {
 func TestRestoreProcessRepository_NilSession(t *testing.T) {
 	repo := repository.NewMemoryProcessRepository()
 
-	err := RestoreProcessRepository(repo, nil)
+	_, err := RestoreProcessRepository(repo, nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "session is nil")
 }
@@ -193,7 +193,7 @@ func TestRestoreProcessRepository_NilMetadata(t *testing.T) {
 		Metadata: nil,
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "metadata is nil")
 }
@@ -217,7 +217,7 @@ func TestRestoreProcessRepository_WithObserver(t *testing.T) {
 		RetiredWorkers: []WorkerMetadata{},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	// Verify observer was created
@@ -246,7 +246,7 @@ func TestRestoreProcessRepository_NoObserver(t *testing.T) {
 		RetiredWorkers: []WorkerMetadata{},
 	}
 
-	err := RestoreProcessRepository(repo, session)
+	_, err := RestoreProcessRepository(repo, session)
 	require.NoError(t, err)
 
 	// Observer should NOT be created
@@ -266,7 +266,7 @@ func TestWorkerMetadataToProcess_ActiveWorker(t *testing.T) {
 		HeadlessSessionRef: "worker-session-ref",
 	}
 
-	proc := workerMetadataToProcess(worker, repository.StatusReady)
+	proc, _ := workerMetadataToProcess(worker, repository.StatusReady)
 
 	require.Equal(t, "worker-1", proc.ID)
 	require.Equal(t, repository.RoleWorker, proc.Role)
@@ -289,7 +289,7 @@ func TestWorkerMetadataToProcess_RetiredWorker(t *testing.T) {
 		HeadlessSessionRef: "retired-session-ref",
 	}
 
-	proc := workerMetadataToProcess(worker, repository.StatusRetired)
+	proc, _ := workerMetadataToProcess(worker, repository.StatusRetired)
 
 	require.Equal(t, "worker-retired", proc.ID)
 	require.Equal(t, repository.StatusRetired, proc.Status)
@@ -303,12 +303,128 @@ func TestWorkerMetadataToProcess_WithPhase(t *testing.T) {
 		ID:         "worker-with-phase",
 		SpawnedAt:  now,
 		FinalPhase: "implementing",
+		TaskID:     "perles-abc.1",
 	}
 
-	proc := workerMetadataToProcess(worker, repository.StatusReady)
+	proc, prior := workerMetadataToProcess(worker, repository.StatusReady)
 
+	// D10: a restored non-retired worker is Idle with no task...
 	require.NotNil(t, proc.Phase)
-	require.Equal(t, events.ProcessPhase("implementing"), *proc.Phase)
+	require.Equal(t, events.ProcessPhaseIdle, *proc.Phase)
+	require.Empty(t, proc.TaskID)
+	// ...and what it was doing is recorded for the resume message.
+	require.Equal(t, &RestoredWorkerState{
+		WorkerID:    "worker-with-phase",
+		PriorPhase:  events.ProcessPhaseImplementing,
+		PriorTaskID: "perles-abc.1",
+	}, prior)
+}
+
+func TestRestorePhase_NonRetiredPhasesMapToIdle(t *testing.T) {
+	phases := []events.ProcessPhase{
+		events.ProcessPhaseIdle,
+		events.ProcessPhaseImplementing,
+		events.ProcessPhaseAwaitingReview,
+		events.ProcessPhaseReviewing,
+		events.ProcessPhaseAddressingFeedback,
+		events.ProcessPhaseCommitting,
+	}
+	for _, p := range phases {
+		t.Run(string(p), func(t *testing.T) {
+			w := WorkerMetadata{ID: "worker-1", FinalPhase: string(p), TaskID: "perles-xyz"}
+
+			phase, prior := restorePhase(w, repository.StatusReady)
+
+			require.NotNil(t, phase)
+			require.Equal(t, events.ProcessPhaseIdle, *phase)
+			require.NotNil(t, prior)
+			require.Equal(t, "worker-1", prior.WorkerID)
+			require.Equal(t, p, prior.PriorPhase)
+			require.Equal(t, "perles-xyz", prior.PriorTaskID)
+		})
+	}
+}
+
+func TestRestorePhase_NoRecordedPhase(t *testing.T) {
+	// Old or never-assigned workers: no final_phase. The phase stays nil (counts as Idle)
+	// and the prior state is still recorded, with nothing in it.
+	phase, prior := restorePhase(WorkerMetadata{ID: "worker-1"}, repository.StatusReady)
+
+	require.Nil(t, phase)
+	require.Equal(t, &RestoredWorkerState{WorkerID: "worker-1"}, prior)
+}
+
+func TestRestorePhase_RetiredKeepsRecordedPhase(t *testing.T) {
+	retiredAt := time.Now().UTC()
+	w := WorkerMetadata{ID: "worker-r", RetiredAt: retiredAt, FinalPhase: "committing", TaskID: "perles-old"}
+
+	phase, prior := restorePhase(w, repository.StatusRetired)
+
+	require.NotNil(t, phase)
+	require.Equal(t, events.ProcessPhaseCommitting, *phase)
+	require.Nil(t, prior, "retired workers are not reported as restored")
+
+	phase, prior = restorePhase(WorkerMetadata{ID: "worker-r2", RetiredAt: retiredAt}, repository.StatusRetired)
+	require.Nil(t, phase)
+	require.Nil(t, prior)
+}
+
+func TestRestoreProcessRepository_RehydratesActiveWorkersToIdle(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	repo := repository.NewMemoryProcessRepository()
+
+	session := &ResumableSession{
+		Metadata: &Metadata{SessionID: "d10", CoordinatorSessionRef: "coord-ref"},
+		ActiveWorkers: []WorkerMetadata{
+			{ID: "worker-1", SpawnedAt: now, FinalPhase: "implementing", TaskID: "perles-abc.1"},
+			{ID: "worker-2", SpawnedAt: now, FinalPhase: "committing", TaskID: "perles-abc.2"},
+			{ID: "worker-3", SpawnedAt: now, FinalPhase: "reviewing"}, // pre-task_id session
+			{ID: "worker-4", SpawnedAt: now},                          // never assigned
+		},
+		RetiredWorkers: []WorkerMetadata{
+			{ID: "worker-0", SpawnedAt: now, RetiredAt: now, FinalPhase: "awaiting_review"},
+		},
+	}
+
+	restored, err := RestoreProcessRepository(repo, session)
+	require.NoError(t, err)
+
+	// The prior state is returned for every non-retired worker, in session order...
+	require.Equal(t, []RestoredWorkerState{
+		{WorkerID: "worker-1", PriorPhase: events.ProcessPhaseImplementing, PriorTaskID: "perles-abc.1"},
+		{WorkerID: "worker-2", PriorPhase: events.ProcessPhaseCommitting, PriorTaskID: "perles-abc.2"},
+		{WorkerID: "worker-3", PriorPhase: events.ProcessPhaseReviewing},
+		{WorkerID: "worker-4"},
+	}, restored)
+
+	// ...while no restored non-retired worker keeps a non-Idle phase or a task.
+	for _, id := range []string{"worker-1", "worker-2", "worker-3", "worker-4"} {
+		proc, err := repo.Get(id)
+		require.NoError(t, err)
+		require.Equal(t, repository.StatusReady, proc.Status)
+		if proc.Phase != nil {
+			require.Equal(t, events.ProcessPhaseIdle, *proc.Phase, id)
+		}
+		require.Empty(t, proc.TaskID, id)
+	}
+
+	// Retired workers keep their recorded phase (display only) and hold no task.
+	retired, err := repo.Get("worker-0")
+	require.NoError(t, err)
+	require.Equal(t, repository.StatusRetired, retired.Status)
+	require.NotNil(t, retired.Phase)
+	require.Equal(t, events.ProcessPhaseAwaitingReview, *retired.Phase)
+	require.Empty(t, retired.TaskID)
+}
+
+func TestRestoreProcessRepository_NoWorkersMissingPhase(t *testing.T) {
+	repo := repository.NewMemoryProcessRepository()
+	session := &ResumableSession{Metadata: &Metadata{SessionID: "empty"}}
+
+	restored, err := RestoreProcessRepository(repo, session)
+
+	require.NoError(t, err)
+	require.Empty(t, restored)
 }
 
 func TestWorkerMetadataToProcess_SessionID(t *testing.T) {
@@ -321,7 +437,7 @@ func TestWorkerMetadataToProcess_SessionID(t *testing.T) {
 		HeadlessSessionRef: expectedSessionRef,
 	}
 
-	proc := workerMetadataToProcess(worker, repository.StatusReady)
+	proc, _ := workerMetadataToProcess(worker, repository.StatusReady)
 
 	require.Equal(t, expectedSessionRef, proc.SessionID,
 		"Process.SessionID must be populated from HeadlessSessionRef for --resume to work")
@@ -564,9 +680,11 @@ func TestBuildRestoredUIState_WorkerPhasesExtracted(t *testing.T) {
 
 	require.NotNil(t, state)
 
-	// Check phases for workers with FinalPhase set
-	require.Equal(t, events.ProcessPhase("implementing"), state.WorkerPhases["worker-implementing"])
-	require.Equal(t, events.ProcessPhase("reviewing"), state.WorkerPhases["worker-reviewing"])
+	// Decision (perles-4qy.7): active workers are restored Idle, so the UI shows idle for
+	// them; their prior phase is in the coordinator's resume message.
+	require.Equal(t, events.ProcessPhaseIdle, state.WorkerPhases["worker-implementing"])
+	require.Equal(t, events.ProcessPhaseIdle, state.WorkerPhases["worker-reviewing"])
+	// Retired workers keep their recorded phase.
 	require.Equal(t, events.ProcessPhase("committing"), state.WorkerPhases["retired-committing"])
 
 	// Worker without FinalPhase should not have an entry

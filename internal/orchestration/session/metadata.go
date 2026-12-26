@@ -114,6 +114,11 @@ type WorkerMetadata struct {
 	// FinalPhase is the worker's last workflow phase before retirement.
 	FinalPhase string `json:"final_phase,omitempty"`
 
+	// TaskID is the task the worker held when FinalPhase was written. It is written together
+	// with FinalPhase and is empty whenever the phase is idle. Sessions written before it
+	// existed have no task_id; they restore with the prior phase only.
+	TaskID string `json:"task_id,omitempty"`
+
 	// HeadlessSessionRef is the AI client session reference for resuming this worker.
 	HeadlessSessionRef string `json:"headless_session_ref,omitempty"`
 
