@@ -1433,8 +1433,12 @@ func TestIntegration_StopWorker_MCPTool(t *testing.T) {
 	t.Logf("Stop worker MCP tool test passed: worker %s stopped via adapter", workerID)
 }
 
-// TestIntegration_StopWorker_GracefulEscalation tests the timeout and SIGKILL escalation behavior.
-// This verifies that when graceful stop times out, the system escalates to forceful termination.
+// TestIntegration_StopWorker_GracefulEscalation verifies that a forced stop (/stop --force)
+// stops a worker that is busy on a task: Working, with the task assigned.
+//
+// This stack has no live processes in the registry, so the stop takes the repository-only path;
+// the graceful-timeout → SIGKILL escalation itself is covered by
+// handler.TestStopWorkerHandler_GracefulEscalation.
 func TestIntegration_StopWorker_GracefulEscalation(t *testing.T) {
 	stack := newTestV2Stack(t)
 	defer stack.cleanup()
@@ -1443,6 +1447,9 @@ func TestIntegration_StopWorker_GracefulEscalation(t *testing.T) {
 	workerID := stack.spawnWorkerAndWaitReady(t)
 	require.NotEmpty(t, workerID)
 
+	// Subscribe before assigning, so the ProcessWorking event cannot be missed
+	eventCh := stack.eventBus.Subscribe(stack.ctx)
+
 	// Step 2: Assign a task to make the worker busy
 	taskID := "stop-tk001"
 	assignCmd := command.NewAssignTaskCommand(command.SourceMCPTool, workerID, taskID, "Test task for escalation", "")
@@ -1450,23 +1457,46 @@ func TestIntegration_StopWorker_GracefulEscalation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Success, "assign task should succeed: %v", result.Error)
 
-	// Verify worker is now working
-	worker, _ := stack.processRepo.Get(workerID)
-	assert.Equal(t, repository.StatusWorking, worker.Status)
+	// assign_task only queues the prompt: the worker becomes Working in the DeliverProcessQueued
+	// follow-up, which the processor runs after SubmitAndWait has already returned (perles-50x).
+	// Wait for the ProcessWorking event that delivery publishes once it has saved the status.
+	// Nothing in this stack ends the turn (no deliverer, no live process), so the worker stays
+	// Working until the stop below.
+	timeout := time.After(2 * time.Second)
+	for working := false; !working; {
+		select {
+		case evt := <-eventCh:
+			processEvt, ok := evt.Payload.(events.ProcessEvent)
+			working = ok && processEvt.Type == events.ProcessWorking && processEvt.ProcessID == workerID
+		case <-timeout:
+			require.FailNow(t, "worker never started working on the assigned task")
+		}
+	}
+
+	worker, err := stack.processRepo.Get(workerID)
+	require.NoError(t, err)
+	require.Equal(t, repository.StatusWorking, worker.Status)
+	require.Equal(t, taskID, worker.TaskID)
 
 	// Step 3: Submit a force stop command (simulating --force flag)
 	stopCmd := command.NewStopProcessCommand(command.SourceUser, workerID, true, "force_stop_test")
 	result, err = stack.processor.SubmitAndWait(stack.ctx, stopCmd)
 	require.NoError(t, err)
 	require.True(t, result.Success, "force stop should succeed")
+	stopResult, ok := result.Data.(*handler.StopWorkerResult)
+	require.True(t, ok, "expected StopWorkerResult, got %T", result.Data)
+	assert.False(t, stopResult.WasNoOp, "stopping a working worker must not be a no-op")
 
 	// Step 4: Verify worker is stopped (force stop should work even when busy)
 	worker, err = stack.processRepo.Get(workerID)
 	require.NoError(t, err)
 	assert.Equal(t, repository.StatusStopped, worker.Status, "worker should be stopped after force stop")
 
-	// Step 5: Verify task cleanup - TaskID should be cleared
+	// Step 5: Verify task cleanup - TaskID should be cleared and the task released
 	assert.Empty(t, worker.TaskID, "TaskID should be cleared after stop")
+	task, err := stack.taskRepo.Get(taskID)
+	require.NoError(t, err)
+	assert.Empty(t, task.Implementer, "task should be released for reassignment")
 
 	t.Logf("Stop worker escalation test passed: worker %s force-stopped while busy", workerID)
 }
