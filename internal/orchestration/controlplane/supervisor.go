@@ -47,6 +47,15 @@ type StopOptions struct {
 	GracePeriod time.Duration
 	// Force skips graceful shutdown and immediately terminates.
 	Force bool
+	// Failure marks the shutdown of a workflow that is being failed (Fail, recovery's fail, a
+	// workflow.failed lifecycle event) rather than stopped. It is never refused because the
+	// worktree has uncommitted changes: the processes are stopped and every resource is
+	// released as in a graceful stop, and the worktree is left in place untouched, as it
+	// always is. The session is closed as failed.
+	Failure bool
+	// OnUncommittedChanges, when set, is called with the worktree path if a Failure shutdown
+	// finds uncommitted changes in it (they are left in place).
+	OnUncommittedChanges func(worktreePath string)
 }
 
 // Supervisor handles workflow lifecycle operations.
@@ -1112,7 +1121,15 @@ func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance
 			log.Debug(log.CatOrch, "Failed to check uncommitted changes", "subsystem", "supervisor",
 				"workflowID", inst.ID, "error", err)
 		} else if hasUncommitted {
-			return fmt.Errorf("%w: please commit, stash, or force stop to discard changes", ErrUncommittedChanges)
+			if !opts.Failure {
+				return fmt.Errorf("%w: please commit, stash, or force stop to discard changes", ErrUncommittedChanges)
+			}
+			// A failure is not refused: the worktree, changes included, is left in place.
+			log.Warn(log.CatOrch, "Workflow failed: worktree left in place with uncommitted changes",
+				"subsystem", "supervisor", "workflowID", inst.ID, "worktree", inst.WorktreePath)
+			if opts.OnUncommittedChanges != nil {
+				opts.OnUncommittedChanges(inst.WorktreePath)
+			}
 		}
 	}
 
@@ -1133,7 +1150,7 @@ func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance
 	if inst.Session != nil {
 		// Determine session status based on workflow state
 		var sessionStatus session.Status
-		if opts.Force {
+		if opts.Force || opts.Failure {
 			sessionStatus = session.StatusFailed
 		} else {
 			sessionStatus = session.StatusCompleted

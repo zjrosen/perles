@@ -209,7 +209,7 @@ stateDiagram-v2
 | Running → Completed | The coordinator calls the `signal_workflow_complete` MCP tool (with any status: `success`, `partial`, or `aborted`), which triggers `Complete()` |
 | → Failed | `Fail()` (Go API only; nothing in Perles currently triggers it), health auto-fail (`EnableAutoFail`, off in the TUI and the daemon), or `Shutdown()` tearing a workflow down |
 
-`Completed` and `Failed` are terminal. `Shutdown()` marks torn-down workflows `Failed` only in memory. With the `DurableRegistry`, the paused state saved just before teardown is what gets persisted, so those workflows come back as `Paused` and can be cold-resumed.
+`Completed` and `Failed` are terminal. `Fail()` and health auto-fail release the workflow's resources the way a stop does (event forwarder, fabric, session, MCP HTTP server, processes, infrastructure and context), close the session as failed, and persist `Failed`. Unlike a stop they are never refused for uncommitted changes: the worktree is left in place with them, and the `workflow.failed` event's `WorkflowFailedPayload.UncommittedWorktree` names it. `Shutdown()` marks torn-down workflows `Failed` only in memory. With the `DurableRegistry`, the paused state saved just before teardown is what gets persisted, so those workflows come back as `Paused` and can be cold-resumed.
 
 ---
 
@@ -332,10 +332,10 @@ Lifecycle events are published directly by the ControlPlane. All other events ar
 |------------|-------|----------------|
 | `EventWorkflowCreated` | `workflow.created` | `Create()` stores a new workflow |
 | `EventWorkflowStarted` | `workflow.started` | `Start()` succeeds, after resources are allocated and the coordinator is spawned. `Timestamp` is the workflow's start time and `Payload` is nil. Not published on `Resume()` or when `Start()` fails |
-| `EventWorkflowPaused` | `workflow.paused` | `Pause()` succeeds |
+| `EventWorkflowPaused` | `workflow.paused` | `Pause()` succeeds, or health auto-pause pauses the workflow |
 | `EventWorkflowResumed` | `workflow.resumed` | `Resume()` succeeds |
 | `EventWorkflowCompleted` | `workflow.completed` | The coordinator calls `signal_workflow_complete`. It can arrive more than once: once from `Complete()` (nil payload), plus the forwarded event (with an `events.ProcessEvent` payload) each time the tool is called |
-| `EventWorkflowFailed` | `workflow.failed` | `Fail()` is called (nothing in Perles currently triggers it). Shutdown teardown and health auto-fail do not publish it |
+| `EventWorkflowFailed` | `workflow.failed` | `Fail()` succeeds, or health auto-fail fails the workflow (neither is triggered in Perles today). `Payload` is a `WorkflowFailedPayload`, whose `UncommittedWorktree` names a worktree left in place with uncommitted changes. Shutdown teardown does not publish it |
 
 `EventCoordinatorSpawned` is forwarded asynchronously and may arrive before or after `workflow.started`, so don't rely on their order.
 
@@ -387,7 +387,8 @@ type ControlPlane interface {
     // Complete marks a workflow as completed and persists the final state.
     Complete(ctx context.Context, id WorkflowID) error
 
-    // Fail marks a workflow as failed and persists the final state.
+    // Fail marks a workflow as failed, releases its resources as a stop does (but is
+    // never refused for uncommitted changes), and persists the final state.
     Fail(ctx context.Context, id WorkflowID) error
 
     // Get retrieves a workflow by ID (ErrWorkflowNotFound if missing).
@@ -661,9 +662,12 @@ func newControlPlane(ctx context.Context, cfg config.Config) (controlplane.Contr
     registry := controlplane.NewInMemoryRegistry()
     eventBus := controlplane.NewCrossWorkflowEventBus()
 
-    // Optional: nudge stuck coordinators, as the TUI does.
+    // Optional: nudge stuck coordinators, as the TUI does. Recovery's pause and fail run the
+    // control plane's own, so it takes the same registry, supervisor and event bus.
     recovery, err := controlplane.NewRecoveryExecutor(controlplane.RecoveryExecutorConfig{
-        WorkflowProvider: registry,
+        Registry:   registry,
+        Supervisor: supervisor,
+        EventBus:   eventBus,
     })
     if err != nil {
         return nil, fmt.Errorf("creating recovery executor: %w", err)

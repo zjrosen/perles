@@ -1454,8 +1454,12 @@ func (m *Model) createControlPlane() controlplane.ControlPlane {
 	}
 
 	// Create recovery executor for automatic recovery actions
+	// It runs pause and fail through the control plane's own paths, so it shares the control
+	// plane's registry, supervisor and event bus.
 	recoveryExecutor, err := controlplane.NewRecoveryExecutor(controlplane.RecoveryExecutorConfig{
-		WorkflowProvider: registry,
+		Registry:   registry,
+		Supervisor: supervisor,
+		EventBus:   eventBus,
 		OnHealthEvent: func(event controlplane.HealthEvent) {
 			log.Debug(log.CatOrch, "Recovery event",
 				"type", event.Type,

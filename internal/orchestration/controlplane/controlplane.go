@@ -42,7 +42,11 @@ type ControlPlane interface {
 	// Returns ErrWorkflowNotFound if the workflow does not exist.
 	Complete(ctx context.Context, id WorkflowID) error
 
-	// Fail marks a workflow as failed and persists the final state.
+	// Fail marks a workflow as failed, releases its resources as a stop does (event
+	// forwarder, fabric, session, MCP HTTP server, infrastructure, context), and persists
+	// the final state. Unlike a stop, it is never refused for uncommitted changes: the
+	// worktree is left in place with them, and the published EventWorkflowFailed carries a
+	// WorkflowFailedPayload naming it.
 	// This should be called when a workflow encounters an unrecoverable error.
 	// Returns ErrWorkflowNotFound if the workflow does not exist.
 	Fail(ctx context.Context, id WorkflowID) error
@@ -128,9 +132,7 @@ func (c *ControlPlaneConfig) Validate() error {
 
 // defaultControlPlane is the default implementation of ControlPlane.
 type defaultControlPlane struct {
-	registry      Registry
-	supervisor    Supervisor
-	eventBus      *CrossWorkflowEventBus
+	*lifecycleOps
 	healthMonitor HealthMonitor
 }
 
@@ -146,9 +148,7 @@ func NewControlPlane(cfg ControlPlaneConfig) (ControlPlane, error) {
 	}
 
 	cp := &defaultControlPlane{
-		registry:      cfg.Registry,
-		supervisor:    cfg.Supervisor,
-		eventBus:      eventBus,
+		lifecycleOps:  newLifecycleOps(cfg.Registry, cfg.Supervisor, eventBus),
 		healthMonitor: cfg.HealthMonitor,
 	}
 
@@ -270,22 +270,22 @@ func (cp *defaultControlPlane) Pause(ctx context.Context, id WorkflowID) error {
 }
 
 // pauseLocked is Pause for a caller that holds the workflow's lifecycle lock.
-func (cp *defaultControlPlane) pauseLocked(ctx context.Context, id WorkflowID) error {
+func (o *lifecycleOps) pauseLocked(ctx context.Context, id WorkflowID) error {
 	// Get workflow from registry
-	inst, ok := cp.registry.Get(id)
+	inst, ok := o.registry.Get(id)
 	if !ok {
 		return ErrWorkflowNotFound
 	}
 
 	// Delegate to supervisor
-	if err := cp.supervisor.Pause(ctx, inst); err != nil {
+	if err := o.supervisor.Pause(ctx, inst); err != nil {
 		return err
 	}
 
 	// Persist the paused state and runtime metrics to registry (for SQLite-backed registries).
 	// This captures the current state for cold resume after app restart.
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+	if err := o.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
 		w.State = snap.State
 		w.PausedAt = snap.PausedAt
 		w.TokensUsed = snap.TokensUsed
@@ -300,7 +300,7 @@ func (cp *defaultControlPlane) pauseLocked(ctx context.Context, id WorkflowID) e
 	snap := inst.Snapshot()
 
 	// Emit workflow paused event
-	cp.eventBus.Publish(ControlPlaneEvent{
+	o.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowPaused,
 		WorkflowID:   inst.ID,
 		WorkflowName: snap.Name,
@@ -393,9 +393,9 @@ func (cp *defaultControlPlane) Complete(ctx context.Context, id WorkflowID) erro
 }
 
 // completeLocked is Complete for a caller that holds the workflow's lifecycle lock.
-func (cp *defaultControlPlane) completeLocked(id WorkflowID) error {
+func (o *lifecycleOps) completeLocked(id WorkflowID) error {
 	// Get workflow from registry
-	inst, ok := cp.registry.Get(id)
+	inst, ok := o.registry.Get(id)
 	if !ok {
 		return ErrWorkflowNotFound
 	}
@@ -408,7 +408,7 @@ func (cp *defaultControlPlane) completeLocked(id WorkflowID) error {
 
 	// Persist the completed state to registry (for SQLite-backed registries)
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+	if err := o.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
 		w.State = snap.State
 		w.CompletedAt = snap.CompletedAt
 		w.TokensUsed = snap.TokensUsed
@@ -419,7 +419,7 @@ func (cp *defaultControlPlane) completeLocked(id WorkflowID) error {
 	snap := inst.Snapshot()
 
 	// Emit workflow completed event
-	cp.eventBus.Publish(ControlPlaneEvent{
+	o.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowCompleted,
 		WorkflowID:   inst.ID,
 		WorkflowName: snap.Name,
@@ -431,33 +431,51 @@ func (cp *defaultControlPlane) completeLocked(id WorkflowID) error {
 	return nil
 }
 
-// Fail marks a workflow as failed and persists the final state.
+// Fail marks a workflow as failed, releases its resources as a stop does, and persists the
+// final state.
 func (cp *defaultControlPlane) Fail(ctx context.Context, id WorkflowID) error {
 	release, err := lockWorkflow(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return cp.failLocked(id)
+	return cp.failLocked(ctx, id)
 }
 
-// failLocked is Fail for a caller that holds the workflow's lifecycle lock.
-func (cp *defaultControlPlane) failLocked(id WorkflowID) error {
+// failLocked is Fail for a caller that holds the workflow's lifecycle lock. A failed workflow
+// is terminal, so nothing of its runtime is kept: it is released by the same teardown as a
+// stop (shutdownLocked), which also transitions it to Failed. Unlike a stop, it is not refused
+// when the worktree has uncommitted changes (the worktree is left in place and named in the
+// event's WorkflowFailedPayload), the session is closed as failed, and the Failed state is
+// persisted (a stop persists the paused state instead, for a cold resume).
+func (o *lifecycleOps) failLocked(ctx context.Context, id WorkflowID) error {
 	// Get workflow from registry
-	inst, ok := cp.registry.Get(id)
+	inst, ok := o.registry.Get(id)
 	if !ok {
 		return ErrWorkflowNotFound
 	}
 
-	// Transition to failed state
-	now := time.Now()
-	if err := inst.finish(WorkflowFailed, now); err != nil {
-		return fmt.Errorf("transitioning to failed: %w", err)
+	if state := inst.CurrentState(); !state.CanTransitionTo(WorkflowFailed) {
+		return fmt.Errorf("transitioning to failed: %w: invalid state transition from %s to %s",
+			ErrInvalidState, state, WorkflowFailed)
 	}
+
+	now := time.Now()
+	// A failure is never refused for uncommitted changes (they are normal mid-task): the
+	// worktree is left in place with them, and the event says so.
+	var payload WorkflowFailedPayload
+	opts := StopOptions{
+		Failure:              true,
+		OnUncommittedChanges: func(path string) { payload.UncommittedWorktree = path },
+	}
+	if err := o.shutdownLocked(ctx, inst, opts); err != nil {
+		return fmt.Errorf("failing workflow: %w", err)
+	}
+	inst.recordCompletedAt(now)
 
 	// Persist the failed state to registry (for SQLite-backed registries)
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+	if err := o.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
 		w.State = snap.State
 		w.CompletedAt = snap.CompletedAt
 		w.TokensUsed = snap.TokensUsed
@@ -468,13 +486,14 @@ func (cp *defaultControlPlane) failLocked(id WorkflowID) error {
 	snap := inst.Snapshot()
 
 	// Emit workflow failed event
-	cp.eventBus.Publish(ControlPlaneEvent{
+	o.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowFailed,
 		WorkflowID:   inst.ID,
 		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
 		State:        snap.State,
 		Timestamp:    now,
+		Payload:      payload,
 	})
 
 	return nil
@@ -486,7 +505,7 @@ func (cp *defaultControlPlane) failLocked(id WorkflowID) error {
 // then proceeds with full shutdown.
 //
 // A workflow that reached a terminal state while the stop waited for the lifecycle lock
-// (completed, or failed by recovery) is left alone: there is nothing to stop.
+// (completed, or failed) is left alone: there is nothing to stop.
 func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, opts StopOptions) error {
 	release, err := lockWorkflow(ctx, id)
 	if err != nil {
@@ -503,7 +522,7 @@ func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, 
 	state := inst.CurrentState()
 	if state.IsTerminal() {
 		log.Debug(log.CatOrch, "Workflow already stopped", "workflowID", id, "state", state)
-		// A completion or recovery failure leaves the forwarder attached; stop it here.
+		// A completion leaves the forwarder attached; stop it here.
 		cp.eventBus.DetachWorkflow(id)
 		return nil
 	}
@@ -518,12 +537,7 @@ func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, 
 		}
 	}
 
-	// Detach from cross-workflow event bus before stopping
-	// This stops forwarding events from the workflow's infrastructure
-	cp.eventBus.DetachWorkflow(id)
-
-	// Delegate to supervisor for full resource cleanup (transitions state to Failed)
-	if err := cp.supervisor.Shutdown(ctx, inst, opts); err != nil {
+	if err := cp.shutdownLocked(ctx, inst, opts); err != nil {
 		return fmt.Errorf("stopping workflow: %w", err)
 	}
 
@@ -593,7 +607,7 @@ func (cp *defaultControlPlane) applyLifecycleEvent(inst *WorkflowInstance, event
 	case EventWorkflowFailed:
 		// Fail the workflow via the standard Fail() path
 		if inst.CurrentState().CanTransitionTo(WorkflowFailed) {
-			if err := cp.failLocked(inst.ID); err != nil {
+			if err := cp.failLocked(context.Background(), inst.ID); err != nil {
 				log.Error(log.CatOrch, "Failed to fail workflow",
 					"workflowID", inst.ID, "error", err)
 			} else {

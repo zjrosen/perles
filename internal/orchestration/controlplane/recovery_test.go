@@ -13,29 +13,15 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 )
 
-// mockWorkflowProvider provides test workflows.
-type mockWorkflowProvider struct {
-	mu        sync.RWMutex
-	workflows map[WorkflowID]*WorkflowInstance
-}
+// recoveryTestID is the workflow the recovery tests use (the registry accepts only UUIDs).
+const recoveryTestID WorkflowID = "0b9f4c1e-6d2a-4e0f-9a51-3c7d8e2f1a46"
 
-func newMockWorkflowProvider() *mockWorkflowProvider {
-	return &mockWorkflowProvider{
-		workflows: make(map[WorkflowID]*WorkflowInstance),
-	}
-}
-
-func (p *mockWorkflowProvider) Get(id WorkflowID) (*WorkflowInstance, bool) {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	inst, ok := p.workflows[id]
-	return inst, ok
-}
-
-func (p *mockWorkflowProvider) Put(inst *WorkflowInstance) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.workflows[inst.ID] = inst
+// newRecoveryTestEventBus returns an event bus closed at the end of the test.
+func newRecoveryTestEventBus(t *testing.T) *CrossWorkflowEventBus {
+	t.Helper()
+	eventBus := NewCrossWorkflowEventBus()
+	t.Cleanup(eventBus.Close)
+	return eventBus
 }
 
 // mockCommandSubmitter captures submitted commands for verification.
@@ -123,28 +109,39 @@ func TestRecoveryAction_IsValid(t *testing.T) {
 	}
 }
 
-func TestNewRecoveryExecutor_RequiresWorkflowProvider(t *testing.T) {
-	_, err := NewRecoveryExecutor(RecoveryExecutorConfig{})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "WorkflowProvider is required")
+func TestNewRecoveryExecutor_RequiresRegistrySupervisorAndEventBus(t *testing.T) {
+	registry := NewInMemoryRegistry()
+	supervisor := &checkThenActSupervisor{}
+	eventBus := newRecoveryTestEventBus(t)
+
+	_, err := NewRecoveryExecutor(RecoveryExecutorConfig{Supervisor: supervisor, EventBus: eventBus})
+	require.ErrorContains(t, err, "Registry is required")
+	_, err = NewRecoveryExecutor(RecoveryExecutorConfig{Registry: registry, EventBus: eventBus})
+	require.ErrorContains(t, err, "Supervisor is required")
+	_, err = NewRecoveryExecutor(RecoveryExecutorConfig{Registry: registry, Supervisor: supervisor})
+	require.ErrorContains(t, err, "EventBus is required")
 }
 
 func TestRecoveryExecutor_ExecuteRecovery_InvalidAction(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryAction(99))
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryAction(99))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "invalid recovery action")
 }
 
 func TestRecoveryExecutor_ExecuteRecovery_WorkflowNotFound(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
@@ -154,17 +151,19 @@ func TestRecoveryExecutor_ExecuteRecovery_WorkflowNotFound(t *testing.T) {
 }
 
 func TestRecoveryExecutor_Nudge_SendsMessageToCoordinator(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	var receivedEvents []HealthEvent
 	var eventMu sync.Mutex
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -176,7 +175,7 @@ func TestRecoveryExecutor_Nudge_SendsMessageToCoordinator(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryNudge)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryNudge)
 	require.NoError(t, err)
 
 	// Verify send-to-process command was submitted
@@ -202,58 +201,64 @@ func TestRecoveryExecutor_Nudge_SendsMessageToCoordinator(t *testing.T) {
 }
 
 func TestRecoveryExecutor_Nudge_FailsWhenNotRunning(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
-	inst := createTestWorkflow("wf-1", WorkflowPaused)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowPaused)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryNudge)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryNudge)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cannot nudge workflow in state")
 }
 
 func TestRecoveryExecutor_Nudge_FailsWhenNoInfrastructure(t *testing.T) {
-	provider := newMockWorkflowProvider()
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	provider := NewInMemoryRegistry()
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return nil // No infrastructure
 		},
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryNudge)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryNudge)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "workflow infrastructure not available")
 }
 
 func TestRecoveryExecutor_Replace_CallsReplaceCoordinator(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryReplace)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryReplace)
 	require.NoError(t, err)
 
 	// Verify replace-process command was submitted
@@ -266,16 +271,18 @@ func TestRecoveryExecutor_Replace_CallsReplaceCoordinator(t *testing.T) {
 }
 
 func TestRecoveryExecutor_Pause_TransitionsToWorkflowPaused(t *testing.T) {
-	provider := newMockWorkflowProvider()
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	provider := NewInMemoryRegistry()
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryPause)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryPause)
 	require.NoError(t, err)
 
 	// Verify state transitioned
@@ -283,31 +290,35 @@ func TestRecoveryExecutor_Pause_TransitionsToWorkflowPaused(t *testing.T) {
 }
 
 func TestRecoveryExecutor_Pause_FailsWhenNotRunning(t *testing.T) {
-	provider := newMockWorkflowProvider()
-	inst := createTestWorkflow("wf-1", WorkflowPending)
-	provider.Put(inst)
+	provider := NewInMemoryRegistry()
+	inst := createTestWorkflow(recoveryTestID, WorkflowPending)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryPause)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryPause)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cannot pause workflow in state")
 }
 
 func TestRecoveryExecutor_Fail_TransitionsToWorkflowFailed(t *testing.T) {
-	provider := newMockWorkflowProvider()
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	provider := NewInMemoryRegistry()
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryFail)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryFail)
 	require.NoError(t, err)
 
 	// Verify state transitioned
@@ -315,37 +326,42 @@ func TestRecoveryExecutor_Fail_TransitionsToWorkflowFailed(t *testing.T) {
 }
 
 func TestRecoveryExecutor_Fail_FailsWhenAlreadyTerminal(t *testing.T) {
-	provider := newMockWorkflowProvider()
-	inst := createTestWorkflow("wf-1", WorkflowCompleted)
-	provider.Put(inst)
+	provider := NewInMemoryRegistry()
+	inst := createTestWorkflow(recoveryTestID, WorkflowCompleted)
+	require.NoError(t, provider.Put(inst))
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryFail)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryFail)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "cannot fail workflow already in terminal state")
+	require.ErrorIs(t, err, ErrInvalidState)
+	require.Contains(t, err.Error(), "invalid state transition from completed to failed")
 }
 
 func TestRecoveryExecutor_EmitsFailedEventOnError(t *testing.T) {
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 	mockSubmitter.SetResult(&command.CommandResult{
 		Success: false,
 		Error:   errors.New("process not available"),
 	}, nil)
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	var receivedEvents []HealthEvent
 	var eventMu sync.Mutex
 	eventsDone := make(chan struct{})
 
 	executor, err := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -365,7 +381,7 @@ func TestRecoveryExecutor_EmitsFailedEventOnError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = executor.ExecuteRecovery(context.Background(), "wf-1", RecoveryNudge)
+	err = executor.ExecuteRecovery(context.Background(), recoveryTestID, RecoveryNudge)
 	require.Error(t, err)
 
 	// Wait for both events with timeout
@@ -397,7 +413,7 @@ func TestRecoveryExecutor_EmitsFailedEventOnError(t *testing.T) {
 func TestDetermineRecoveryAction_NotStuck_ReturnsNegative(t *testing.T) {
 	// Not stuck: LastProgressAt is recent (within ProgressTimeout)
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		IsHealthy:      true,
 		LastProgressAt: time.Now(), // Recent progress
 	}
@@ -414,7 +430,7 @@ func TestDetermineRecoveryAction_NotStuck_ReturnsNegative(t *testing.T) {
 func TestDetermineRecoveryAction_MaxRecoveriesExceeded_ReturnsFail(t *testing.T) {
 	// Stuck and at max recoveries
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  3,                                 // At max
 	}
@@ -434,7 +450,7 @@ func TestDetermineRecoveryAction_MaxRecoveriesExceeded_ReturnsFail(t *testing.T)
 func TestDetermineRecoveryAction_MaxRecoveriesExceeded_ReturnsNoAction_WhenAutoFailDisabled(t *testing.T) {
 	// Stuck and at max recoveries, but EnableAutoFail is false
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  3,                                 // At max
 	}
@@ -453,7 +469,7 @@ func TestDetermineRecoveryAction_MaxRecoveriesExceeded_ReturnsNoAction_WhenAutoF
 
 func TestDetermineRecoveryAction_FirstRecovery_ReturnsNudge(t *testing.T) {
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  0,
 	}
@@ -474,7 +490,7 @@ func TestDetermineRecoveryAction_NudgeDisabled_ReturnsReplace_AtMaxNudges(t *tes
 	// When nudge is disabled, we skip the nudge phase entirely.
 	// Replace triggers when count == MaxNudges (even if no nudges were sent)
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  2,                                 // At MaxNudges threshold
 	}
@@ -494,7 +510,7 @@ func TestDetermineRecoveryAction_NudgeDisabled_ReturnsReplace_AtMaxNudges(t *tes
 func TestDetermineRecoveryAction_AfterMaxNudges_ReturnsReplace(t *testing.T) {
 	// After MaxNudges (default 2) nudge attempts, escalate to Replace
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  2,                                 // After 2 nudges (MaxNudges reached)
 	}
@@ -514,7 +530,7 @@ func TestDetermineRecoveryAction_AfterMaxNudges_ReturnsReplace(t *testing.T) {
 func TestDetermineRecoveryAction_AfterReplace_ReturnsPause(t *testing.T) {
 	// After Replace (count == MaxNudges+1), escalate to Pause
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  3,                                 // After 2 nudges + 1 replace (MaxNudges + 1)
 	}
@@ -534,7 +550,7 @@ func TestDetermineRecoveryAction_AfterReplace_ReturnsPause(t *testing.T) {
 func TestDetermineRecoveryAction_AllAutoRecoveryDisabled_ReturnsNegative(t *testing.T) {
 	// At MaxNudges threshold with all auto-recovery disabled
 	status := &HealthStatus{
-		WorkflowID:     "wf-1",
+		WorkflowID:     recoveryTestID,
 		LastProgressAt: time.Now().Add(-10 * time.Minute), // stuck
 		RecoveryCount:  2,                                 // At MaxNudges threshold
 	}
@@ -553,14 +569,16 @@ func TestDetermineRecoveryAction_AllAutoRecoveryDisabled_ReturnsNegative(t *test
 
 func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 	clock := newMockClock(time.Now())
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	recoveryExecutor, _ := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -583,7 +601,7 @@ func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 		RecoveryExecutor: recoveryExecutor,
 	})
 
-	monitor.TrackWorkflow("wf-1")
+	monitor.TrackWorkflow(recoveryTestID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -596,7 +614,7 @@ func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // Wait for check loop (longer for Windows CI)
 
 	// First check - recovery count should be 1
-	status, _ := monitor.GetStatus("wf-1")
+	status, _ := monitor.GetStatus(recoveryTestID)
 	require.Equal(t, 1, status.RecoveryCount)
 
 	// Advance past backoff and trigger another check
@@ -604,7 +622,7 @@ func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 
 	// Second check - recovery count should be 2
-	status, _ = monitor.GetStatus("wf-1")
+	status, _ = monitor.GetStatus(recoveryTestID)
 	require.Equal(t, 2, status.RecoveryCount)
 
 	monitor.Stop()
@@ -612,14 +630,16 @@ func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 
 func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 	clock := newMockClock(time.Now())
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	recoveryExecutor, _ := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -642,7 +662,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 		RecoveryExecutor: recoveryExecutor,
 	})
 
-	monitor.TrackWorkflow("wf-1")
+	monitor.TrackWorkflow(recoveryTestID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -655,7 +675,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 
 	// Wait for first recovery (use Eventually for robustness on slow CI)
 	require.Eventually(t, func() bool {
-		status, _ := monitor.GetStatus("wf-1")
+		status, _ := monitor.GetStatus(recoveryTestID)
 		return status.RecoveryCount == 1
 	}, 500*time.Millisecond, 10*time.Millisecond, "expected recovery count to be 1")
 
@@ -664,7 +684,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 
 	// Wait a bit and verify still at 1 (backoff not elapsed)
 	time.Sleep(50 * time.Millisecond)
-	status, _ := monitor.GetStatus("wf-1")
+	status, _ := monitor.GetStatus(recoveryTestID)
 	require.Equal(t, 1, status.RecoveryCount, "recovery count should still be 1 during backoff")
 
 	// Now advance past backoff
@@ -672,7 +692,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 
 	// Wait for second recovery
 	require.Eventually(t, func() bool {
-		status, _ := monitor.GetStatus("wf-1")
+		status, _ := monitor.GetStatus(recoveryTestID)
 		return status.RecoveryCount == 2
 	}, 500*time.Millisecond, 10*time.Millisecond, "expected recovery count to be 2 after backoff")
 
@@ -681,14 +701,16 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 
 func TestHealthMonitor_MaxRecoveriesLeadsToFailAction(t *testing.T) {
 	clock := newMockClock(time.Now())
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	recoveryExecutor, _ := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -715,7 +737,7 @@ func TestHealthMonitor_MaxRecoveriesLeadsToFailAction(t *testing.T) {
 		RecoveryExecutor: recoveryExecutor,
 	})
 
-	monitor.TrackWorkflow("wf-1")
+	monitor.TrackWorkflow(recoveryTestID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -738,17 +760,19 @@ func TestHealthMonitor_MaxRecoveriesLeadsToFailAction(t *testing.T) {
 
 func TestHealthMonitor_HealthEventsEmittedForEachRecoveryAction(t *testing.T) {
 	clock := newMockClock(time.Now())
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	var receivedEvents []HealthEvent
 	var eventMu sync.Mutex
 
 	recoveryExecutor, _ := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -777,7 +801,7 @@ func TestHealthMonitor_HealthEventsEmittedForEachRecoveryAction(t *testing.T) {
 		RecoveryExecutor: recoveryExecutor,
 	})
 
-	monitor.TrackWorkflow("wf-1")
+	monitor.TrackWorkflow(recoveryTestID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -804,17 +828,19 @@ func TestHealthMonitor_HealthEventsEmittedForEachRecoveryAction(t *testing.T) {
 // Integration test: Full recovery sequence (nudge -> replace -> pause -> fail)
 func TestHealthMonitor_FullRecoverySequence_Integration(t *testing.T) {
 	clock := newMockClock(time.Now())
-	provider := newMockWorkflowProvider()
+	provider := NewInMemoryRegistry()
 	mockSubmitter := newMockCommandSubmitter()
 
-	inst := createTestWorkflow("wf-1", WorkflowRunning)
-	provider.Put(inst)
+	inst := createTestWorkflow(recoveryTestID, WorkflowRunning)
+	require.NoError(t, provider.Put(inst))
 
 	var recoveryActions []RecoveryAction
 	var mu sync.Mutex
 
 	recoveryExecutor, _ := NewRecoveryExecutor(RecoveryExecutorConfig{
-		WorkflowProvider: provider,
+		Registry:   provider,
+		Supervisor: &checkThenActSupervisor{},
+		EventBus:   newRecoveryTestEventBus(t),
 		CommandSubmitterFactory: func(inst *WorkflowInstance) CommandSubmitter {
 			return mockSubmitter
 		},
@@ -858,7 +884,7 @@ func TestHealthMonitor_FullRecoverySequence_Integration(t *testing.T) {
 		RecoveryExecutor: recoveryExecutor,
 	})
 
-	monitor.TrackWorkflow("wf-1")
+	monitor.TrackWorkflow(recoveryTestID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

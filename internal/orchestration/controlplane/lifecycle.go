@@ -88,3 +88,29 @@ func (l *lifecycleLocks) drop(id WorkflowID, lk *lifecycleLock) {
 		delete(l.locks, id)
 	}
 }
+
+// lifecycleOps holds the lifecycle operations that a caller holding the workflow's lifecycle
+// lock runs: the control plane's Pause, Complete, Fail and stop, and the recovery executor's
+// pause and fail. Both embed one built over the same registry, supervisor and event bus, so a
+// workflow failed by the health monitor is torn down, persisted and announced exactly as one
+// failed through the control plane (perles-046).
+type lifecycleOps struct {
+	registry   Registry
+	supervisor Supervisor
+	eventBus   *CrossWorkflowEventBus
+}
+
+func newLifecycleOps(registry Registry, supervisor Supervisor, eventBus *CrossWorkflowEventBus) *lifecycleOps {
+	return &lifecycleOps{registry: registry, supervisor: supervisor, eventBus: eventBus}
+}
+
+// shutdownLocked releases everything a workflow holds, for a caller that holds its lifecycle
+// lock: it detaches the event forwarder, then the supervisor closes the fabric, the session
+// and the MCP HTTP server, shuts down the infrastructure, cancels the workflow context,
+// transitions the workflow to Failed and clears its runtime. Stop and Fail both end here.
+func (o *lifecycleOps) shutdownLocked(ctx context.Context, inst *WorkflowInstance, opts StopOptions) error {
+	// Detach from the cross-workflow event bus first: this stops forwarding events from the
+	// workflow's infrastructure.
+	o.eventBus.DetachWorkflow(inst.ID)
+	return o.supervisor.Shutdown(ctx, inst, opts)
+}

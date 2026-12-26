@@ -525,6 +525,14 @@ func (w *WorkflowInstance) finish(target WorkflowState, completedAt time.Time) e
 	return nil
 }
 
+// recordCompletedAt records t as the time the workflow finished, for a workflow that a stop
+// already transitioned to a terminal state.
+func (w *WorkflowInstance) recordCompletedAt(t time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.CompletedAt = &t
+}
+
 // recordPaused records now as the time the workflow was paused.
 func (w *WorkflowInstance) recordPaused() {
 	w.mu.Lock()

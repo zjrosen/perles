@@ -134,10 +134,11 @@ func newLifecycleTestControlPlaneWith(t *testing.T, window time.Duration, regist
 			return infra
 		},
 	}
-	cp, err := NewControlPlane(ControlPlaneConfig{Registry: registry, Supervisor: sup})
+	eventBus := NewCrossWorkflowEventBus()
+	t.Cleanup(eventBus.Close)
+	cp, err := NewControlPlane(ControlPlaneConfig{Registry: registry, Supervisor: sup, EventBus: eventBus})
 	require.NoError(t, err)
-	t.Cleanup(cp.(*defaultControlPlane).eventBus.Close)
-	recovery, err := NewRecoveryExecutor(RecoveryExecutorConfig{WorkflowProvider: registry, Supervisor: sup})
+	recovery, err := NewRecoveryExecutor(RecoveryExecutorConfig{Registry: registry, Supervisor: sup, EventBus: eventBus})
 	require.NoError(t, err)
 	return cp.(*defaultControlPlane), recovery, sup
 }

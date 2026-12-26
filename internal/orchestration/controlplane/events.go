@@ -84,6 +84,15 @@ type ControlPlaneEvent struct {
 	Payload any
 }
 
+// WorkflowFailedPayload is the Payload of the EventWorkflowFailed that the control plane
+// publishes when it fails a workflow (Fail, health auto-fail, a workflow.failed lifecycle
+// event).
+type WorkflowFailedPayload struct {
+	// UncommittedWorktree is the workflow's worktree when it had uncommitted changes at the
+	// failure; it is left in place with them. Empty otherwise.
+	UncommittedWorktree string
+}
+
 // NewControlPlaneEvent creates a new event with the current timestamp.
 func NewControlPlaneEvent(eventType EventType, payload any) ControlPlaneEvent {
 	return ControlPlaneEvent{

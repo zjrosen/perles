@@ -79,13 +79,6 @@ type CommandSubmitter interface {
 	SubmitAndWait(ctx context.Context, cmd command.Command) (*command.CommandResult, error)
 }
 
-// WorkflowProvider provides access to workflow instances for recovery operations.
-// This interface enables testing by decoupling from concrete Registry/ControlPlane.
-type WorkflowProvider interface {
-	// Get retrieves a workflow by ID.
-	Get(id WorkflowID) (*WorkflowInstance, bool)
-}
-
 // CommandSubmitterFactory creates a CommandSubmitter for a given workflow.
 // This allows tests to inject mock command submitters while production code
 // uses the Infrastructure's processor.
@@ -101,13 +94,18 @@ func InfrastructureCommandSubmitter(inst *WorkflowInstance) CommandSubmitter {
 	return infra.Core.Processor
 }
 
-// RecoveryExecutorConfig configures the RecoveryExecutor.
+// RecoveryExecutorConfig configures the RecoveryExecutor. Registry, Supervisor and EventBus
+// must be the ones the control plane is built with: recovery's pause and fail run the control
+// plane's own pause and fail on them.
 type RecoveryExecutorConfig struct {
-	// WorkflowProvider provides access to workflow instances.
-	WorkflowProvider WorkflowProvider
-	// Supervisor provides workflow lifecycle operations (pause, resume, shutdown).
-	// Required for executing pause recovery actions.
+	// Registry provides the workflow instances and persists their state.
+	Registry Registry
+	// Supervisor provides the workflow lifecycle operations (pause, shutdown).
 	Supervisor Supervisor
+	// EventBus is the control plane's cross-workflow event bus. Recovery's fail detaches the
+	// workflow's event forwarder from it, and its pause and fail publish their lifecycle
+	// events on it.
+	EventBus *CrossWorkflowEventBus
 	// OnHealthEvent is called when recovery events are emitted.
 	// Can be nil if event emission is not needed.
 	OnHealthEvent HealthEventCallback
@@ -121,8 +119,7 @@ type RecoveryExecutorConfig struct {
 
 // defaultRecoveryExecutor is the default implementation of RecoveryExecutor.
 type defaultRecoveryExecutor struct {
-	workflowProvider        WorkflowProvider
-	supervisor              Supervisor
+	*lifecycleOps
 	onHealthEvent           HealthEventCallback
 	commandSubmitterFactory CommandSubmitterFactory
 	clock                   Clock
@@ -130,8 +127,14 @@ type defaultRecoveryExecutor struct {
 
 // NewRecoveryExecutor creates a new RecoveryExecutor with the given configuration.
 func NewRecoveryExecutor(cfg RecoveryExecutorConfig) (RecoveryExecutor, error) {
-	if cfg.WorkflowProvider == nil {
-		return nil, fmt.Errorf("WorkflowProvider is required")
+	if cfg.Registry == nil {
+		return nil, fmt.Errorf("Registry is required")
+	}
+	if cfg.Supervisor == nil {
+		return nil, fmt.Errorf("Supervisor is required")
+	}
+	if cfg.EventBus == nil {
+		return nil, fmt.Errorf("EventBus is required")
 	}
 
 	clock := cfg.Clock
@@ -145,8 +148,7 @@ func NewRecoveryExecutor(cfg RecoveryExecutorConfig) (RecoveryExecutor, error) {
 	}
 
 	return &defaultRecoveryExecutor{
-		workflowProvider:        cfg.WorkflowProvider,
-		supervisor:              cfg.Supervisor,
+		lifecycleOps:            newLifecycleOps(cfg.Registry, cfg.Supervisor, cfg.EventBus),
 		onHealthEvent:           cfg.OnHealthEvent,
 		commandSubmitterFactory: cmdSubmitterFactory,
 		clock:                   clock,
@@ -161,7 +163,7 @@ func (e *defaultRecoveryExecutor) ExecuteRecovery(ctx context.Context, id Workfl
 	}
 
 	// Get the workflow instance
-	if _, ok := e.workflowProvider.Get(id); !ok {
+	if _, ok := e.registry.Get(id); !ok {
 		return fmt.Errorf("workflow not found: %s", id)
 	}
 
@@ -200,7 +202,7 @@ func (e *defaultRecoveryExecutor) executeLocked(ctx context.Context, id Workflow
 	}
 	defer release()
 
-	inst, ok := e.workflowProvider.Get(id)
+	inst, ok := e.registry.Get(id)
 	if !ok {
 		return fmt.Errorf("workflow not found: %s", id)
 	}
@@ -298,53 +300,18 @@ func (e *defaultRecoveryExecutor) executeReplace(ctx context.Context, inst *Work
 	return nil
 }
 
-// executePause suspends the workflow by delegating to Supervisor.Pause().
+// executePause suspends the workflow through the control plane's pause (Supervisor.Pause,
+// then the paused state is persisted and EventWorkflowPaused published), as a user pause does.
 func (e *defaultRecoveryExecutor) executePause(ctx context.Context, inst *WorkflowInstance) error {
-	// If no supervisor is configured, fall back to legacy behavior
-	if e.supervisor == nil {
-		// Legacy behavior for backward compatibility
-		if state := inst.CurrentState(); state != WorkflowRunning {
-			return fmt.Errorf("%w: cannot pause workflow in state %s", ErrInvalidState, state)
-		}
-		if err := inst.TransitionTo(WorkflowPaused); err != nil {
-			return fmt.Errorf("transitioning to paused: %w", err)
-		}
-		if infra := inst.Infra(); infra != nil {
-			if infra.Internal.ProcessRegistry != nil {
-				infra.Internal.ProcessRegistry.StopAll()
-			}
-		}
-		return nil
-	}
-
-	// Delegate to Supervisor.Pause() for unified pause behavior
-	return e.supervisor.Pause(ctx, inst)
+	return e.pauseLocked(ctx, inst.ID)
 }
 
-// executeFail terminates the workflow with Failed state.
-func (e *defaultRecoveryExecutor) executeFail(_ context.Context, inst *WorkflowInstance) error {
-	// Workflow must be in a non-terminal state
-	if state := inst.CurrentState(); state.IsTerminal() {
-		return fmt.Errorf("%w: cannot fail workflow already in terminal state %s", ErrInvalidState, state)
-	}
-
-	// Transition to failed state
-	if err := inst.TransitionTo(WorkflowFailed); err != nil {
-		return fmt.Errorf("transitioning to failed: %w", err)
-	}
-
-	// Full infrastructure shutdown
-	infra, _, cancel := inst.lifecycleHandles()
-	if infra != nil {
-		infra.Shutdown()
-	}
-
-	// Cancel the workflow context
-	if cancel != nil {
-		cancel()
-	}
-
-	return nil
+// executeFail terminates the workflow through the control plane's fail: its resources are
+// released as a stop releases them (event forwarder, fabric, session, MCP HTTP server,
+// infrastructure, context and runtime), and the Failed state is persisted and
+// EventWorkflowFailed published.
+func (e *defaultRecoveryExecutor) executeFail(ctx context.Context, inst *WorkflowInstance) error {
+	return e.failLocked(ctx, inst.ID)
 }
 
 // emitEvent emits a health event if a callback is configured.
