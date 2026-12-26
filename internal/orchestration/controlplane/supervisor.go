@@ -921,7 +921,7 @@ func (s *defaultSupervisor) sendResumeContextMessage(inst *WorkflowInstance) err
 The workflow was paused by the user and has now been resumed. We are re-orienting to the workflow we were working on.
 
 Diagnose using these tools:
-1. Use query_workflow_state to check worker statuses
+1. Use query_worker_state to check worker statuses
 2. Use fabric_inbox to check for unread messages
 
 Based on what you find:

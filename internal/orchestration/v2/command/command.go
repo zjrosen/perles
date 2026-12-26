@@ -41,19 +41,13 @@ const (
 	// CmdAssignReviewFeedback sends review feedback to an implementer after denial.
 	CmdAssignReviewFeedback CommandType = "assign_review_feedback"
 
-	// Message Routing Commands
-
-	// CmdBroadcast broadcasts a message to all workers.
-	CmdBroadcast CommandType = "broadcast"
-
 	// State Transition Commands
 
 	// CmdReportComplete signals that a worker's implementation is done.
 	CmdReportComplete CommandType = "report_complete"
 	// CmdReportVerdict signals a reviewer's approval or denial verdict.
 	CmdReportVerdict CommandType = "report_verdict"
-	// CmdTransitionPhase is an internal command for phase changes.
-	CmdTransitionPhase CommandType = "transition_phase"
+
 	// BD Task Status Commands
 
 	// CmdMarkTaskComplete marks a BD task as completed.

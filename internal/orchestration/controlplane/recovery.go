@@ -219,7 +219,7 @@ func (e *defaultRecoveryExecutor) executeNudge(ctx context.Context, inst *Workfl
 There has been no worker output detected recently.
 
 Diagnose using the following tools:
-1. Use query_workflow_state to check worker statuses
+1. Use query_worker_state to check worker statuses
 2. Use fabric_inbox to check for unread messages
 
 Based on what you find:

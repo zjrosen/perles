@@ -90,14 +90,12 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    Broadcast["Broadcast"]
     Send["SendToProcess"]
     Queue[("Process<br/>message queue")]
     Deliver["DeliverProcessQueued"]
     Proc["Process<br/>(any role)"]
     TurnComplete["ProcessTurnComplete"]
 
-    Broadcast -->|one per active worker| Send
     Send -->|always enqueues| Queue
     Send -->|follow-up unless Working| Deliver
     Queue -->|dequeues one message| Deliver
@@ -109,11 +107,8 @@ flowchart TB
 | Command | Handler | Purpose |
 |---------|---------|---------|
 | `CmdSendToProcess` | `SendToProcessHandler` | Queue message; deliver via follow-up unless the process is Working |
-| `CmdBroadcast` | `BroadcastHandler` | Fan-out message to all active workers (one `SendToProcess` follow-up each) |
 | `CmdDeliverProcessQueued` | `DeliverProcessQueuedHandler` | Dequeue and deliver message to process |
 | `CmdProcessTurnComplete` | `ProcessTurnCompleteHandler` | Transition Working→Ready (or Failed), enforce worker tools, drain queue |
-
-`CmdBroadcast` requires `Content` and accepts optional `ExcludeWorkers`. It targets every worker whose status is not Retired or Failed; the coordinator and observer never receive broadcasts. Follow-ups use `SourceInternal`, so the queued message's sender is `system`. The result is `BroadcastResult{TargetWorkers, ExcludedWorkers, MessagesSent}`. No MCP tool submits it; it is only available programmatically through the command processor.
 
 ### Task Assignment Commands
 
@@ -147,7 +142,6 @@ Each of these sets the phase, queues a prompt as `SenderCoordinator`, and return
 |---------|---------|---------|
 | `CmdReportComplete` | `ReportCompleteHandler` | Implementer → `AwaitingReview`, task → in review, "Implementation complete" comment on the BD task. Accepted from `Implementing` or `AddressingFeedback` |
 | `CmdReportVerdict` | `ReportVerdictHandler` | Reviewer → `Idle`, verdict comment on the BD task. APPROVED: task → approved. DENIED: task → denied, reviewer cleared, implementer → `AddressingFeedback` |
-| `CmdTransitionPhase` | `TransitionPhaseHandler` | Phase change validated against `ValidTransitions`. Registered, but nothing in production submits it |
 
 `ReportComplete` and `ReportVerdict` set the reporting worker to `Ready` as soon as the MCP tool is called, before its turn has actually ended. If messages are queued, they also return a `DeliverProcessQueued` follow-up.
 
@@ -302,7 +296,7 @@ flowchart TD
 **Sender Types:**
 - `SenderUser` - Message from the TUI user (any `SendToProcess` whose source is not `mcp_tool` or `internal`)
 - `SenderCoordinator` - Prompts the task-assignment and aggregation handlers queue on the coordinator's behalf (task, review, commit, feedback and aggregation prompts), plus any `SendToProcess` with source `mcp_tool`
-- `SenderSystem` - System-generated message: enforcement reminders, worker out-of-context notices, and every `SourceInternal` send (Fabric new-message nudges, broadcasts, health-recovery nudges, workflow-resume context messages)
+- `SenderSystem` - System-generated message: enforcement reminders, worker out-of-context notices, and every `SourceInternal` send (Fabric new-message nudges, health-recovery nudges, workflow-resume context messages)
 
 **Key Behavior:**
 - Delivering a system message (`SenderSystem`) does not reset turn tracking: recorded tool calls, the retry count and the first-turn exemption carry over

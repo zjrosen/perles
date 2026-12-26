@@ -186,6 +186,9 @@ func TestRecoveryExecutor_Nudge_SendsMessageToCoordinator(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, repository.CoordinatorID, sendCmd.ProcessID)
 	require.Contains(t, sendCmd.Content, "System Health Check")
+	// D11: the nudge must name a coordinator tool that exists.
+	require.Contains(t, sendCmd.Content, "query_worker_state")
+	require.NotContains(t, sendCmd.Content, "query_"+"workflow_state") // split so the D11 grep stays clean
 
 	// Wait for async events
 	time.Sleep(50 * time.Millisecond)

@@ -25,7 +25,7 @@ var ErrTimeout = fmt.Errorf("gemini process timed out")
 var ErrNoAuth = fmt.Errorf("gemini: no authentication found - set GEMINI_API_KEY, GOOGLE_API_KEY, or run 'gemini auth' for OAuth")
 
 // ErrNotFound is returned when the gemini executable cannot be found.
-var ErrNotFound = fmt.Errorf("gemini: executable not found - install with 'npm install -g @anthropic-ai/claude-code-gemini' or ensure 'gemini' is in PATH")
+var ErrNotFound = fmt.Errorf("gemini: executable not found - install with 'npm install -g @google/gemini-cli' or ensure 'gemini' is in PATH")
 
 // defaultKnownPaths defines the priority-ordered paths to check for the gemini executable.
 // These are checked before falling back to PATH lookup.

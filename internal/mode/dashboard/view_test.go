@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/stretchr/testify/require"
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
-	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/task"
 	"github.com/zjrosen/perles/internal/ui/modals/issueeditor"
 	"github.com/zjrosen/perles/internal/ui/styles"
@@ -34,32 +33,6 @@ func TestGetStatusTextAndColor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			text, _ := getStatusTextAndColor(tc.state)
 			require.Equal(t, tc.expectedText, text)
-		})
-	}
-}
-
-// === Unit Tests: phaseShortName ===
-
-func TestPhaseShortName(t *testing.T) {
-	tests := []struct {
-		name     string
-		phase    events.ProcessPhase
-		expected string
-	}{
-		{"implementing", events.ProcessPhaseImplementing, "impl"},
-		{"awaiting_review", events.ProcessPhaseAwaitingReview, "await"},
-		{"reviewing", events.ProcessPhaseReviewing, "review"},
-		{"addressing_feedback", events.ProcessPhaseAddressingFeedback, "feedback"},
-		{"committing", events.ProcessPhaseCommitting, "commit"},
-		{"idle", events.ProcessPhaseIdle, ""},
-		{"empty", events.ProcessPhase(""), ""},
-		{"unknown", events.ProcessPhase("unknown_phase"), ""},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			result := phaseShortName(tc.phase)
-			require.Equal(t, tc.expected, result)
 		})
 	}
 }

@@ -141,11 +141,9 @@ func (s *testV2Stack) registerHandlers(
 	cmdProcessor.RegisterHandler(command.CmdStopProcess,
 		handler.NewStopWorkerHandler(processRepo, taskRepo, queueRepo, registry))
 
-	// Messaging handlers (3)
+	// Messaging handlers (2)
 	cmdProcessor.RegisterHandler(command.CmdSendToProcess,
 		handler.NewSendToProcessHandler(processRepo, queueRepo))
-	cmdProcessor.RegisterHandler(command.CmdBroadcast,
-		handler.NewBroadcastHandler(processRepo))
 	cmdProcessor.RegisterHandler(command.CmdDeliverProcessQueued,
 		handler.NewDeliverProcessQueuedHandler(processRepo, queueRepo, nil))
 
@@ -166,8 +164,6 @@ func (s *testV2Stack) registerHandlers(
 	cmdProcessor.RegisterHandler(command.CmdReportVerdict,
 		handler.NewReportVerdictHandler(processRepo, taskRepo, queueRepo,
 			handler.WithReportVerdictBDExecutor(bdExecutor)))
-	cmdProcessor.RegisterHandler(command.CmdTransitionPhase,
-		handler.NewTransitionPhaseHandler(processRepo, queueRepo))
 	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
 		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo))
 
@@ -932,11 +928,9 @@ func registerHandlersWithWiring(
 	cmdProcessor.RegisterHandler(command.CmdStopProcess,
 		handler.NewStopWorkerHandler(processRepo, taskRepo, queueRepo, registry))
 
-	// Messaging handlers (3) - using unified process handlers
+	// Messaging handlers (2) - using unified process handlers
 	cmdProcessor.RegisterHandler(command.CmdSendToProcess,
 		handler.NewSendToProcessHandler(processRepo, queueRepo))
-	cmdProcessor.RegisterHandler(command.CmdBroadcast,
-		handler.NewBroadcastHandler(processRepo))
 	cmdProcessor.RegisterHandler(command.CmdDeliverProcessQueued,
 		handler.NewDeliverProcessQueuedHandler(processRepo, queueRepo, nil,
 			handler.WithProcessDeliverer(deliverer)))
@@ -960,8 +954,6 @@ func registerHandlersWithWiring(
 	cmdProcessor.RegisterHandler(command.CmdReportVerdict,
 		handler.NewReportVerdictHandler(processRepo, taskRepo, queueRepo,
 			handler.WithReportVerdictBDExecutor(bdExec)))
-	cmdProcessor.RegisterHandler(command.CmdTransitionPhase,
-		handler.NewTransitionPhaseHandler(processRepo, queueRepo))
 	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
 		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo))
 
@@ -1825,8 +1817,6 @@ func registerHandlersWithSessionRefNotifier(
 	// Messaging handlers
 	cmdProcessor.RegisterHandler(command.CmdSendToProcess,
 		handler.NewSendToProcessHandler(processRepo, queueRepo))
-	cmdProcessor.RegisterHandler(command.CmdBroadcast,
-		handler.NewBroadcastHandler(processRepo))
 	cmdProcessor.RegisterHandler(command.CmdDeliverProcessQueued,
 		handler.NewDeliverProcessQueuedHandler(processRepo, queueRepo, nil))
 
@@ -1849,8 +1839,6 @@ func registerHandlersWithSessionRefNotifier(
 	cmdProcessor.RegisterHandler(command.CmdReportVerdict,
 		handler.NewReportVerdictHandler(processRepo, taskRepo, queueRepo,
 			handler.WithReportVerdictBDExecutor(bdExec)))
-	cmdProcessor.RegisterHandler(command.CmdTransitionPhase,
-		handler.NewTransitionPhaseHandler(processRepo, queueRepo))
 
 	// ProcessTurnComplete handler with SessionRefNotifier wired
 	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,

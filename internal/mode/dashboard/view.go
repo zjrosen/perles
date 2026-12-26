@@ -11,7 +11,6 @@ import (
 	zone "github.com/lrstanley/bubblezone"
 
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
-	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/ui/shared/panes"
 	"github.com/zjrosen/perles/internal/ui/shared/table"
 	"github.com/zjrosen/perles/internal/ui/styles"
@@ -561,29 +560,6 @@ func (m Model) getStartedDisplay(wf *controlplane.WorkflowInstance) string {
 	}
 
 	return wf.StartedAt.Format("01/02 03:04PM")
-}
-
-// phaseShortName returns a short display name for a workflow phase.
-// Currently unused because WorkflowInstance doesn't expose Phase yet.
-//
-//nolint:unused // Retained for future use when Phase is exposed.
-func phaseShortName(phase events.ProcessPhase) string {
-	switch phase {
-	case events.ProcessPhaseImplementing:
-		return "impl"
-	case events.ProcessPhaseAwaitingReview:
-		return "await"
-	case events.ProcessPhaseReviewing:
-		return "review"
-	case events.ProcessPhaseAddressingFeedback:
-		return "feedback"
-	case events.ProcessPhaseCommitting:
-		return "commit"
-	case events.ProcessPhaseIdle:
-		return ""
-	default:
-		return ""
-	}
 }
 
 // formatDuration formats a duration as a compact string like "1m", "30s", "2h".

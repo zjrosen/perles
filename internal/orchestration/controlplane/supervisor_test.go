@@ -737,6 +737,48 @@ func TestSupervisor_Resume_CallsResumeProcess(t *testing.T) {
 	require.True(t, sendCalled, "SendToProcess command should be submitted for resume message")
 }
 
+func TestSupervisor_Resume_ContextMessageNamesQueryWorkerState(t *testing.T) {
+	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
+	supervisor, err := NewSupervisor(cfg)
+	require.NoError(t, err)
+
+	inst := newTestInstance(t, "test-workflow")
+	inst.State = WorkflowPaused
+	inst.PausedAt = time.Now().Add(-5 * time.Minute)
+
+	infra := createMinimalInfrastructure(t)
+	mockFactory.On("Create", mock.AnythingOfType("v2.InfrastructureConfig")).Return(infra, nil).Maybe()
+	setupAgentProviderMock(t, mockProvider)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go infra.Core.Processor.Run(ctx)
+	require.NoError(t, infra.Core.Processor.WaitForReady(ctx))
+
+	inst.Infrastructure = infra
+	inst.Ctx = ctx
+
+	coord := &repository.Process{
+		ID:     repository.CoordinatorID,
+		Role:   repository.RoleCoordinator,
+		Status: repository.StatusPaused,
+	}
+	require.NoError(t, infra.Repositories.ProcessRepo.Save(coord))
+
+	capture := &sendCapture{}
+	infra.Core.Processor.RegisterHandler(command.CmdResumeProcess, &handlerTracker{})
+	infra.Core.Processor.RegisterHandler(command.CmdSendToProcess, capture)
+
+	require.NoError(t, supervisor.Resume(ctx, inst))
+
+	sent := capture.commands()
+	require.Len(t, sent, 1)
+	require.Equal(t, repository.CoordinatorID, sent[0].ProcessID)
+	// D11: the resume message must name a coordinator tool that exists.
+	require.Contains(t, sent[0].Content, "query_worker_state")
+	require.NotContains(t, sent[0].Content, "query_"+"workflow_state") // split so the D11 grep stays clean
+}
+
 func TestSupervisor_Resume_RollsBackOnResumeFailure(t *testing.T) {
 	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
 	supervisor, err := NewSupervisor(cfg)
@@ -834,6 +876,27 @@ func (h *handlerTracker) Handle(_ context.Context, _ command.Command) (*command.
 		Success: true,
 		Data:    nil,
 	}, nil
+}
+
+// sendCapture is a handler that records SendToProcess commands.
+type sendCapture struct {
+	mu   sync.Mutex
+	sent []*command.SendToProcessCommand
+}
+
+func (h *sendCapture) Handle(_ context.Context, cmd command.Command) (*command.CommandResult, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if sendCmd, ok := cmd.(*command.SendToProcessCommand); ok {
+		h.sent = append(h.sent, sendCmd)
+	}
+	return &command.CommandResult{Success: true}, nil
+}
+
+func (h *sendCapture) commands() []*command.SendToProcessCommand {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]*command.SendToProcessCommand(nil), h.sent...)
 }
 
 // spawnTracker is a handler that tracks spawn commands.

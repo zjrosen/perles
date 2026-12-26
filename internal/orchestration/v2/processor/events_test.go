@@ -86,7 +86,7 @@ func TestCommandLogEvent_AllFieldTypes(t *testing.T) {
 		{
 			name:        "zero duration",
 			commandID:   "cmd-zero",
-			commandType: command.CmdBroadcast,
+			commandType: command.CmdDeliverProcessQueued,
 			source:      command.SourceInternal,
 			success:     true,
 			err:         nil,

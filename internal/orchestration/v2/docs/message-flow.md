@@ -191,7 +191,7 @@ flowchart TD
     GetStatus -->|Any other status| CreateFollowUp["2. Return FollowUp<br/>DeliverProcessQueued"]
 ```
 
-The queued message's sender comes from the command source: MCP tool calls are `coordinator`, internal commands (Fabric nudges, broadcasts) are `system`, and anything else is `user`. Turn-enforcement reminders and worker out-of-context notices skip SendToProcess and are enqueued directly as `system`. `BroadcastCommand` (registered in `NewInfrastructure` only, not `SimpleInfrastructure`) fans out one SendToProcess follow-up to each worker that is not retired, failed, or excluded.
+The queued message's sender comes from the command source: MCP tool calls are `coordinator`, internal commands (Fabric nudges) are `system`, and anything else is `user`. Turn-enforcement reminders and worker out-of-context notices skip SendToProcess and are enqueued directly as `system`.
 
 ### Queue Drain on Turn Complete
 

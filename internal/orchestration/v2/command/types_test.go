@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/validation"
 )
 
@@ -383,64 +382,6 @@ func TestAssignReviewFeedbackCommand_ImplementsCommand(t *testing.T) {
 }
 
 // ===========================================================================
-// BroadcastCommand Tests
-// ===========================================================================
-
-func TestBroadcastCommand_Validate(t *testing.T) {
-	tests := []struct {
-		name           string
-		content        string
-		excludeWorkers []string
-		wantErr        bool
-		errSubstr      string
-	}{
-		{
-			name:           "valid without exclusions",
-			content:        "Attention all workers!",
-			excludeWorkers: nil,
-			wantErr:        false,
-		},
-		{
-			name:           "valid with exclusions",
-			content:        "Attention all workers!",
-			excludeWorkers: []string{"worker-1", "worker-2"},
-			wantErr:        false,
-		},
-		{
-			name:           "empty content",
-			content:        "",
-			excludeWorkers: nil,
-			wantErr:        true,
-			errSubstr:      "content is required",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := NewBroadcastCommand(SourceMCPTool, tt.content, tt.excludeWorkers)
-			err := cmd.Validate()
-			if tt.wantErr {
-				require.Error(t, err)
-				if tt.errSubstr != "" {
-					require.Contains(t, err.Error(), tt.errSubstr)
-				}
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestBroadcastCommand_Type(t *testing.T) {
-	cmd := NewBroadcastCommand(SourceMCPTool, "content", nil)
-	require.Equal(t, CmdBroadcast, cmd.Type())
-}
-
-func TestBroadcastCommand_ImplementsCommand(t *testing.T) {
-	var _ Command = &BroadcastCommand{}
-}
-
-// ===========================================================================
 // ReportCompleteCommand Tests
 // ===========================================================================
 
@@ -589,102 +530,6 @@ func TestReportVerdictCommand_Type(t *testing.T) {
 
 func TestReportVerdictCommand_ImplementsCommand(t *testing.T) {
 	var _ Command = &ReportVerdictCommand{}
-}
-
-// ===========================================================================
-// TransitionPhaseCommand Tests
-// ===========================================================================
-
-func TestTransitionPhaseCommand_Validate(t *testing.T) {
-	tests := []struct {
-		name      string
-		workerID  string
-		newPhase  events.ProcessPhase
-		wantErr   bool
-		errSubstr string
-	}{
-		{
-			name:     "valid PhaseIdle",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseIdle,
-			wantErr:  false,
-		},
-		{
-			name:     "valid PhaseImplementing",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseImplementing,
-			wantErr:  false,
-		},
-		{
-			name:     "valid PhaseAwaitingReview",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseAwaitingReview,
-			wantErr:  false,
-		},
-		{
-			name:     "valid PhaseReviewing",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseReviewing,
-			wantErr:  false,
-		},
-		{
-			name:     "valid PhaseAddressingFeedback",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseAddressingFeedback,
-			wantErr:  false,
-		},
-		{
-			name:     "valid PhaseCommitting",
-			workerID: "worker-1",
-			newPhase: events.ProcessPhaseCommitting,
-			wantErr:  false,
-		},
-		{
-			name:      "empty worker_id",
-			workerID:  "",
-			newPhase:  events.ProcessPhaseIdle,
-			wantErr:   true,
-			errSubstr: "worker_id is required",
-		},
-		{
-			name:      "empty phase",
-			workerID:  "worker-1",
-			newPhase:  "",
-			wantErr:   true,
-			errSubstr: "invalid worker phase",
-		},
-		{
-			name:      "invalid phase",
-			workerID:  "worker-1",
-			newPhase:  "invalid_phase",
-			wantErr:   true,
-			errSubstr: "invalid worker phase",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cmd := NewTransitionPhaseCommand(SourceInternal, tt.workerID, tt.newPhase)
-			err := cmd.Validate()
-			if tt.wantErr {
-				require.Error(t, err)
-				if tt.errSubstr != "" {
-					require.Contains(t, err.Error(), tt.errSubstr)
-				}
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestTransitionPhaseCommand_Type(t *testing.T) {
-	cmd := NewTransitionPhaseCommand(SourceInternal, "worker-1", events.ProcessPhaseIdle)
-	require.Equal(t, CmdTransitionPhase, cmd.Type())
-}
-
-func TestTransitionPhaseCommand_ImplementsCommand(t *testing.T) {
-	var _ Command = &TransitionPhaseCommand{}
 }
 
 // ===========================================================================
@@ -879,33 +724,6 @@ func TestIsValidTaskID(t *testing.T) {
 }
 
 // ===========================================================================
-// isValidProcessPhase Tests
-// ===========================================================================
-
-func TestIsValidProcessPhase(t *testing.T) {
-	tests := []struct {
-		phase events.ProcessPhase
-		want  bool
-	}{
-		{events.ProcessPhaseIdle, true},
-		{events.ProcessPhaseImplementing, true},
-		{events.ProcessPhaseAwaitingReview, true},
-		{events.ProcessPhaseReviewing, true},
-		{events.ProcessPhaseAddressingFeedback, true},
-		{events.ProcessPhaseCommitting, true},
-		{"", false},
-		{"invalid", false},
-		{"working", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.phase), func(t *testing.T) {
-			require.Equal(t, tt.want, isValidProcessPhase(tt.phase))
-		})
-	}
-}
-
-// ===========================================================================
 // Empty String Validation Tests (comprehensive)
 // ===========================================================================
 
@@ -929,13 +747,10 @@ func TestEmptyStringValidation(t *testing.T) {
 		{"ApproveCommit empty TaskID", NewApproveCommitCommand(SourceMCPTool, "worker-1", ""), true},
 		{"SendToProcess empty ProcessID", NewSendToProcessCommand(SourceMCPTool, "", "content"), true},
 		{"SendToProcess empty Content", NewSendToProcessCommand(SourceMCPTool, "worker-1", ""), true},
-		{"Broadcast empty Content", NewBroadcastCommand(SourceMCPTool, "", nil), true},
 		{"DeliverProcessQueued empty ProcessID", NewDeliverProcessQueuedCommand(SourceInternal, ""), true},
 		{"ReportComplete empty WorkerID", NewReportCompleteCommand(SourceCallback, "", "summary"), true},
 		{"ReportVerdict empty WorkerID", NewReportVerdictCommand(SourceCallback, "", VerdictApproved, ""), true},
 		{"ReportVerdict empty Verdict", NewReportVerdictCommand(SourceCallback, "worker-1", "", ""), true},
-		{"TransitionPhase empty WorkerID", NewTransitionPhaseCommand(SourceInternal, "", events.ProcessPhaseIdle), true},
-		{"TransitionPhase empty NewPhase", NewTransitionPhaseCommand(SourceInternal, "worker-1", ""), true},
 		{"MarkTaskComplete empty TaskID", NewMarkTaskCompleteCommand(SourceMCPTool, ""), true},
 		{"MarkTaskFailed empty TaskID", NewMarkTaskFailedCommand(SourceMCPTool, "", "reason"), true},
 		{"MarkTaskFailed empty Reason", NewMarkTaskFailedCommand(SourceMCPTool, "perles-abc1", ""), true},
@@ -973,16 +788,14 @@ func TestAllCommandsImplementCommandInterface(t *testing.T) {
 		&AssignTaskCommand{},
 		&AssignReviewCommand{},
 		&ApproveCommitCommand{},
-		&BroadcastCommand{},
 		&ReportCompleteCommand{},
 		&ReportVerdictCommand{},
-		&TransitionPhaseCommand{},
 		&MarkTaskCompleteCommand{},
 		&MarkTaskFailedCommand{},
 		&StopProcessCommand{},
 	}
 
-	require.Len(t, commands, 18)
+	require.Len(t, commands, 16)
 }
 
 // ===========================================================================

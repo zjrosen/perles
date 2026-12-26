@@ -98,7 +98,7 @@ stateDiagram-v2
 - A new worker's `Phase` is nil until its first assignment; handlers treat nil as `Idle`.
 - `MarkTaskComplete` resets the implementer and reviewer to `Idle` from whatever phase they are in, not only from `Committing`, unless they have moved on to another task.
 - `StopProcess` resets the worker to `Idle` from any phase (`Committing` needs `Force`).
-- `ValidTransitions` below also allows `Implementing`, `AwaitingReview` and `AddressingFeedback` to go straight to `Idle` (cancel or error). Only `TransitionPhase` uses that table, and nothing in production submits `TransitionPhase`; the other handlers check the current phase themselves.
+- `ValidTransitions` below also allows `Implementing`, `AwaitingReview` and `AddressingFeedback` to go straight to `Idle` (cancel or error). No handler consults that table; each handler checks the current phase itself.
 
 ### Phase Definitions
 
@@ -327,7 +327,7 @@ type TurnCompletionEnforcer interface {
 |------|-------------|--------------|
 | `SenderUser` | Message from TUI user | Yes |
 | `SenderCoordinator` | Prompts queued on the coordinator's behalf (task, review, commit, feedback, aggregation) | Yes |
-| `SenderSystem` | System-generated: enforcement reminders, worker out-of-context notices, and every `SourceInternal` send (Fabric nudges, broadcasts, health-recovery nudges) | No |
+| `SenderSystem` | System-generated: enforcement reminders, worker out-of-context notices, and every `SourceInternal` send (Fabric nudges, health-recovery nudges) | No |
 
 ## Output Buffer
 

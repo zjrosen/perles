@@ -5,7 +5,6 @@ package command
 import (
 	"fmt"
 
-	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/validation"
 )
 
@@ -181,35 +180,6 @@ func (c *AssignReviewFeedbackCommand) Validate() error {
 }
 
 // ===========================================================================
-// Message Routing Commands
-// ===========================================================================
-
-// BroadcastCommand broadcasts a message to all workers.
-type BroadcastCommand struct {
-	*BaseCommand
-	Content        string   // Required: message content to broadcast
-	ExcludeWorkers []string // Optional: worker IDs to exclude from the broadcast
-}
-
-// NewBroadcastCommand creates a new BroadcastCommand.
-func NewBroadcastCommand(source CommandSource, content string, excludeWorkers []string) *BroadcastCommand {
-	base := NewBaseCommand(CmdBroadcast, source)
-	return &BroadcastCommand{
-		BaseCommand:    &base,
-		Content:        content,
-		ExcludeWorkers: excludeWorkers,
-	}
-}
-
-// Validate checks that Content is provided.
-func (c *BroadcastCommand) Validate() error {
-	if c.Content == "" {
-		return fmt.Errorf("content is required")
-	}
-	return nil
-}
-
-// ===========================================================================
 // State Transition Commands
 // ===========================================================================
 
@@ -266,49 +236,6 @@ func (c *ReportVerdictCommand) Validate() error {
 		return fmt.Errorf("verdict must be APPROVED or DENIED, got: %s", c.Verdict)
 	}
 	return nil
-}
-
-// TransitionPhaseCommand is an internal command for phase changes.
-type TransitionPhaseCommand struct {
-	*BaseCommand
-	WorkerID string              // Required: ID of the worker transitioning phases
-	NewPhase events.ProcessPhase // Required: the new phase for the worker
-}
-
-// NewTransitionPhaseCommand creates a new TransitionPhaseCommand.
-func NewTransitionPhaseCommand(source CommandSource, workerID string, newPhase events.ProcessPhase) *TransitionPhaseCommand {
-	base := NewBaseCommand(CmdTransitionPhase, source)
-	return &TransitionPhaseCommand{
-		BaseCommand: &base,
-		WorkerID:    workerID,
-		NewPhase:    newPhase,
-	}
-}
-
-// Validate checks that WorkerID and a valid NewPhase are provided.
-func (c *TransitionPhaseCommand) Validate() error {
-	if c.WorkerID == "" {
-		return fmt.Errorf("worker_id is required")
-	}
-	if !isValidProcessPhase(c.NewPhase) {
-		return fmt.Errorf("invalid worker phase: %s", c.NewPhase)
-	}
-	return nil
-}
-
-// isValidProcessPhase checks if a phase is a valid ProcessPhase value.
-func isValidProcessPhase(phase events.ProcessPhase) bool {
-	switch phase {
-	case events.ProcessPhaseIdle,
-		events.ProcessPhaseImplementing,
-		events.ProcessPhaseAwaitingReview,
-		events.ProcessPhaseReviewing,
-		events.ProcessPhaseAddressingFeedback,
-		events.ProcessPhaseCommitting:
-		return true
-	default:
-		return false
-	}
 }
 
 // ===========================================================================

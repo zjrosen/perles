@@ -595,6 +595,9 @@ func TestErrNoAuth(t *testing.T) {
 func TestErrNotFound(t *testing.T) {
 	require.NotNil(t, ErrNotFound)
 	require.Contains(t, ErrNotFound.Error(), "executable not found")
+	// D17: the install hint names the Gemini CLI's npm package.
+	require.Contains(t, ErrNotFound.Error(), "npm install -g @google/gemini-cli")
+	require.NotContains(t, ErrNotFound.Error(), "@anthropic-ai")
 }
 
 // =============================================================================

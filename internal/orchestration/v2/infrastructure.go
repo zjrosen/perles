@@ -367,11 +367,11 @@ func (i *Infrastructure) Shutdown() {
 //
 // Handler groups:
 //   - Task Assignment (4): AssignTask, AssignReview, ApproveCommit, AssignReviewFeedback
-//   - State Transition (4): ReportComplete, ReportVerdict, TransitionPhase, ProcessTurnComplete
+//   - State Transition (3): ReportComplete, ReportVerdict, ProcessTurnComplete
 //   - BD Task Status (2): MarkTaskComplete, MarkTaskFailed
-//   - Process Management (7): SpawnProcess, SendToProcess, DeliverProcessQueued,
-//     RetireProcess, StopProcess, ReplaceProcess
-//   - Message Routing (1): Broadcast
+//   - Process Management (8): SpawnProcess, SendToProcess, DeliverProcessQueued,
+//     RetireProcess, StopProcess, ReplaceProcess, PauseProcess, ResumeProcess
+//   - Aggregation (1), Workflow Completion (1), User Interaction (1)
 func registerHandlers(
 	cmdProcessor *processor.CommandProcessor,
 	processRepo repository.ProcessRepository,
@@ -422,7 +422,7 @@ func registerHandlers(
 		handler.NewAssignReviewFeedbackHandler(processRepo, taskRepo, queueRepo))
 
 	// ============================================================
-	// State Transition handlers (4)
+	// State Transition handlers (3)
 	// ============================================================
 	cmdProcessor.RegisterHandler(command.CmdReportComplete,
 		handler.NewReportCompleteHandler(processRepo, taskRepo, queueRepo,
@@ -433,8 +433,6 @@ func registerHandlers(
 			handler.WithReportVerdictBDExecutor(beadsExec),
 			handler.WithReportVerdictTracer(tracer),
 			handler.WithReportVerdictSoundService(soundService)))
-	cmdProcessor.RegisterHandler(command.CmdTransitionPhase,
-		handler.NewTransitionPhaseHandler(processRepo, queueRepo))
 	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
 		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo,
 			handler.WithProcessTurnEnforcer(turnEnforcer),
@@ -452,7 +450,7 @@ func registerHandlers(
 		handler.NewMarkTaskFailedHandler(beadsExec))
 
 	// ============================================================
-	// Process Management handlers (7)
+	// Process Management handlers (8)
 	// ============================================================
 
 	// Create process spawner with separate coordinator/worker/observer clients
@@ -515,13 +513,6 @@ func registerHandlers(
 			handler.WithPauseRegistry(processRegistry)))
 	cmdProcessor.RegisterHandler(command.CmdResumeProcess,
 		handler.NewResumeProcessHandler(processRepo, queueRepo))
-
-	// ============================================================
-	// Message Routing handlers (1)
-	// ============================================================
-	// Broadcast fans out to one SendToProcess follow-up per active worker.
-	cmdProcessor.RegisterHandler(command.CmdBroadcast,
-		handler.NewBroadcastHandler(processRepo))
 
 	// ============================================================
 	// Aggregation handlers (1)

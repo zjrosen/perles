@@ -303,11 +303,6 @@ func (m *DeduplicationMiddleware) computeContentHash(cmd command.Command) string
 	case *command.SendToProcessCommand:
 		h.Write([]byte(c.ProcessID))
 		h.Write([]byte(c.Content))
-	case *command.BroadcastCommand:
-		h.Write([]byte(c.Content))
-		for _, w := range c.ExcludeWorkers {
-			h.Write([]byte(w))
-		}
 	case *command.DeliverProcessQueuedCommand:
 		h.Write([]byte(c.ProcessID))
 	case *command.ReportCompleteCommand:
@@ -317,9 +312,6 @@ func (m *DeduplicationMiddleware) computeContentHash(cmd command.Command) string
 		h.Write([]byte(c.WorkerID))
 		h.Write([]byte(c.Verdict))
 		h.Write([]byte(c.Comments))
-	case *command.TransitionPhaseCommand:
-		h.Write([]byte(c.WorkerID))
-		h.Write([]byte(c.NewPhase))
 	default:
 		// For unknown command types, include priority as a distinguishing field
 		// This is a fallback that should rarely be hit with proper type switches

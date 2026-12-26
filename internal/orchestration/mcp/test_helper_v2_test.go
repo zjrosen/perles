@@ -44,7 +44,6 @@ func (h *testV2Handler) SetResult(result *command.CommandResult) {
 	h.results[command.CmdReplaceProcess] = result
 	h.results[command.CmdAssignTask] = result
 	h.results[command.CmdSendToProcess] = result
-	h.results[command.CmdBroadcast] = result
 	h.results[command.CmdAssignReview] = result
 	h.results[command.CmdReportComplete] = result
 	h.results[command.CmdReportVerdict] = result
@@ -93,7 +92,6 @@ func injectV2AdapterToCoordinator(t *testing.T, cs *CoordinatorServer) (*testV2H
 	proc.RegisterHandler(command.CmdReplaceProcess, handler)
 	proc.RegisterHandler(command.CmdAssignTask, handler)
 	proc.RegisterHandler(command.CmdSendToProcess, handler)
-	proc.RegisterHandler(command.CmdBroadcast, handler)
 	proc.RegisterHandler(command.CmdAssignReview, handler)
 	proc.RegisterHandler(command.CmdReportComplete, handler)
 	proc.RegisterHandler(command.CmdReportVerdict, handler)
@@ -167,7 +165,6 @@ func NewTestCoordinatorServer(t *testing.T) *TestCoordinatorServerWrapper {
 	proc.RegisterHandler(command.CmdReplaceProcess, handler)
 	proc.RegisterHandler(command.CmdAssignTask, handler)
 	proc.RegisterHandler(command.CmdSendToProcess, handler)
-	proc.RegisterHandler(command.CmdBroadcast, handler)
 	proc.RegisterHandler(command.CmdAssignReview, handler)
 	proc.RegisterHandler(command.CmdReportComplete, handler)
 	proc.RegisterHandler(command.CmdReportVerdict, handler)
@@ -257,7 +254,6 @@ func NewTestWorkerServer(t *testing.T, workerID string) *TestWorkerServerWrapper
 	proc.RegisterHandler(command.CmdReplaceProcess, handler)
 	proc.RegisterHandler(command.CmdAssignTask, handler)
 	proc.RegisterHandler(command.CmdSendToProcess, handler)
-	proc.RegisterHandler(command.CmdBroadcast, handler)
 	proc.RegisterHandler(command.CmdAssignReview, handler)
 	proc.RegisterHandler(command.CmdReportComplete, handler)
 	proc.RegisterHandler(command.CmdReportVerdict, handler)

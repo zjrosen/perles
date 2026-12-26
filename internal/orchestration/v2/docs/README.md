@@ -18,7 +18,7 @@ flowchart TB
 
     subgraph Core["Core Processing"]
         CP["CommandProcessor<br/>FIFO Queue"]
-        HR["22 Handlers"]
+        HR["20 Handlers"]
     end
 
     subgraph State["State Layer (in-memory)"]
@@ -88,7 +88,7 @@ v2/
 |-----------|---------|
 | **V2Adapter** | Converts MCP tool calls to typed commands |
 | **CommandProcessor** | FIFO queue with handler dispatch |
-| **Handlers** | 22 handlers (registered by `NewInfrastructure`) for lifecycle, messaging, tasks, state |
+| **Handlers** | 20 handlers (registered by `NewInfrastructure`) for lifecycle, messaging, tasks, state |
 | **Repositories** | In-memory stores for processes, tasks, and per-process message queues |
 | **EventBus** | Pub/sub broker for async TUI notification |
 | **Process** | Unified struct managing AI event loops |

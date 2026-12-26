@@ -17,12 +17,9 @@ func TestCommandType_String(t *testing.T) {
 		{"assign_task", CmdAssignTask, "assign_task"},
 		{"assign_review", CmdAssignReview, "assign_review"},
 		{"approve_commit", CmdApproveCommit, "approve_commit"},
-		// Message Routing Commands
-		{"broadcast", CmdBroadcast, "broadcast"},
 		// State Transition Commands
 		{"report_complete", CmdReportComplete, "report_complete"},
 		{"report_verdict", CmdReportVerdict, "report_verdict"},
-		{"transition_phase", CmdTransitionPhase, "transition_phase"},
 		// Unified Process Commands
 		{"spawn_process", CmdSpawnProcess, "spawn_process"},
 		{"retire_process", CmdRetireProcess, "retire_process"},
@@ -93,7 +90,6 @@ func TestBaseCommand_Type(t *testing.T) {
 		{CmdSpawnProcess},
 		{CmdRetireProcess},
 		{CmdAssignTask},
-		{CmdBroadcast},
 	}
 
 	for _, tt := range tests {
@@ -201,12 +197,9 @@ func TestAllCommandTypesAreDefined(t *testing.T) {
 		CmdAssignTask,
 		CmdAssignReview,
 		CmdApproveCommit,
-		// Message Routing Commands
-		CmdBroadcast,
 		// State Transition Commands
 		CmdReportComplete,
 		CmdReportVerdict,
-		CmdTransitionPhase,
 		// BD Task Commands
 		CmdMarkTaskComplete,
 		CmdMarkTaskFailed,
@@ -219,7 +212,7 @@ func TestAllCommandTypesAreDefined(t *testing.T) {
 		CmdProcessTurnComplete,
 	}
 
-	require.Len(t, allTypes, 15)
+	require.Len(t, allTypes, 13)
 
 	// Check all are unique
 	seen := make(map[CommandType]bool)
