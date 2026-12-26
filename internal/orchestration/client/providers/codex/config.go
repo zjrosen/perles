@@ -20,7 +20,12 @@ type Config struct {
 }
 
 // configFromClient converts a client.Config to a codex.Config.
-func configFromClient(cfg client.Config) Config {
+func configFromClient(cfg client.Config) (Config, error) {
+	mcpConfig, err := formatMCPServers(cfg.MCPServers)
+	if err != nil {
+		return Config{}, err
+	}
+
 	// Codex doesn't have a separate system prompt flag, so prefix the prompt
 	prompt := cfg.Prompt
 	if cfg.SystemPrompt != "" {
@@ -45,6 +50,6 @@ func configFromClient(cfg client.Config) Config {
 		SandboxMode:     sandboxMode,
 		SkipPermissions: cfg.SkipPermissions,
 		Timeout:         cfg.Timeout,
-		MCPConfig:       formatMCPServers(cfg.MCPServers),
-	}
+		MCPConfig:       mcpConfig,
+	}, nil
 }

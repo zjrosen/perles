@@ -46,10 +46,11 @@ func mcpInputFor(t *testing.T, role string, port int, processID string) client.C
 // mcpOutput returns the -c argv value (TOML).
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
-	args := codex.BuildArgs(codex.ConfigFromClient(cfg), false)
-	value := flagValue(t, args, "-c")
+	c, err := codex.ConfigFromClient(cfg)
+	require.NoError(t, err)
+	value := flagValue(t, codex.BuildArgs(c, false), "-c")
 	// exec resume passes the same -c value.
-	resumeCfg := codex.ConfigFromClient(cfg)
+	resumeCfg := c
 	resumeCfg.SessionID = "golden-session"
 	require.Equal(t, value, flagValue(t, codex.BuildArgs(resumeCfg, true), "-c"))
 	return []byte(value)

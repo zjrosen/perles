@@ -29,7 +29,10 @@ func (c *CodexClient) Type() client.ClientType {
 // If cfg.SessionID is set, resumes an existing session.
 // If cfg.SessionID is empty, creates a new session.
 func (c *CodexClient) Spawn(ctx context.Context, cfg client.Config) (client.HeadlessProcess, error) {
-	codexCfg := configFromClient(cfg)
+	codexCfg, err := configFromClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.SessionID != "" {
 		return Resume(ctx, cfg.SessionID, codexCfg)
 	}

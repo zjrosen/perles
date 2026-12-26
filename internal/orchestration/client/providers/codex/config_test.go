@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/zjrosen/perles/internal/orchestration/client"
 )
 
@@ -199,7 +201,8 @@ func TestConfigFromClient(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := configFromClient(tt.input)
+			result, err := configFromClient(tt.input)
+			require.NoError(t, err)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -213,7 +216,8 @@ func TestConfigFromClient_SystemPromptPrepending(t *testing.T) {
 			Prompt:       "User message",
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		// Should be separated by double newline, matching Amp pattern
 		assert.Equal(t, "System message\n\nUser message", result.Prompt)
@@ -230,7 +234,8 @@ func TestConfigFromClient_SandboxModeLogic(t *testing.T) {
 			},
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		// Explicit sandbox should win over SkipPermissions mapping
 		assert.Equal(t, "read-only", result.SandboxMode)
@@ -241,7 +246,8 @@ func TestConfigFromClient_SandboxModeLogic(t *testing.T) {
 			SkipPermissions: true,
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		assert.Equal(t, "danger-full-access", result.SandboxMode)
 	})
