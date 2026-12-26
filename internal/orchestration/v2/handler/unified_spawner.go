@@ -56,6 +56,7 @@ type UnifiedProcessSpawnerImpl struct {
 	eventBus              *pubsub.Broker[any]
 	beadsDir              string
 	sessionDir            string
+	turnTimeouts          process.TurnTimeouts
 }
 
 // UnifiedSpawnerConfig holds configuration for creating a UnifiedProcessSpawnerImpl.
@@ -84,6 +85,8 @@ type UnifiedSpawnerConfig struct {
 	// SessionDir is the path to the session directory.
 	// Used for template replacement in Observer prompts ({{SESSION_DIR}}).
 	SessionDir string
+	// TurnTimeouts bounds each turn of the spawned processes. The zero value disables both limits.
+	TurnTimeouts process.TurnTimeouts
 }
 
 // NewUnifiedProcessSpawner creates a new UnifiedProcessSpawnerImpl.
@@ -121,6 +124,7 @@ func NewUnifiedProcessSpawner(cfg UnifiedSpawnerConfig) *UnifiedProcessSpawnerIm
 		eventBus:              cfg.EventBus,
 		beadsDir:              cfg.BeadsDir,
 		sessionDir:            cfg.SessionDir,
+		turnTimeouts:          cfg.TurnTimeouts,
 	}
 }
 
@@ -261,7 +265,7 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 	}
 
 	// Create process.Process wrapper that manages event loop
-	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus)
+	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus, process.WithTurnTimeouts(s.turnTimeouts))
 
 	// Start the event loop
 	proc.Start()

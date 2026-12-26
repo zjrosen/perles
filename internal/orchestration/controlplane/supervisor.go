@@ -168,6 +168,11 @@ type SupervisorConfig struct {
 	// and traced handlers) and to the coordinator MCP server. When nil (tracing
 	// disabled), all tracing code paths are pass-throughs.
 	Tracer trace.Tracer
+
+	// TurnTimeouts bounds every turn of every workflow process, including processes
+	// restored on a cold resume (orchestration.turn_idle_timeout and
+	// orchestration.turn_max_duration). The zero value disables both limits.
+	TurnTimeouts process.TurnTimeouts
 }
 
 // defaultSupervisor is the default implementation of Supervisor.
@@ -184,6 +189,7 @@ type defaultSupervisor struct {
 	beadsDir              string
 	taskExecutor          taskpkg.TaskExecutor
 	tracer                trace.Tracer
+	turnTimeouts          process.TurnTimeouts
 }
 
 // NewSupervisor creates a new Supervisor with the given configuration.
@@ -228,6 +234,7 @@ func NewSupervisor(cfg SupervisorConfig) (Supervisor, error) {
 		beadsDir:              cfg.BeadsDir,
 		taskExecutor:          cfg.TaskExecutor,
 		tracer:                cfg.Tracer,
+		turnTimeouts:          cfg.TurnTimeouts,
 	}, nil
 }
 
@@ -472,6 +479,7 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 		// Bound now: WorkDir and WorktreePath are set before infrastructure is created
 		UncommittedChangesChecker: s.uncommittedChangesChecker(inst, workDir),
 		Tracer:                    s.tracer, // nil when tracing disabled - middleware handles this gracefully
+		TurnTimeouts:              s.turnTimeouts,
 		CommandPersistenceProvider: func() processor.CommandWriter {
 			return sess
 		},
@@ -874,6 +882,7 @@ func (s *defaultSupervisor) restoreProcessStateFromSession(inst *WorkflowInstanc
 			resumableSession,
 			submitter,
 			inst.Infrastructure.Core.EventBus,
+			process.WithTurnTimeouts(s.turnTimeouts),
 		); err != nil {
 			return fmt.Errorf("restoring process registry: %w", err)
 		}

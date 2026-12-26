@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 )
 
 func TestValidateColumns_Empty(t *testing.T) {
@@ -359,6 +360,47 @@ func TestValidateOrchestration_Empty(t *testing.T) {
 	// Empty config should be valid (uses defaults)
 	err := ValidateOrchestration(OrchestrationConfig{})
 	require.NoError(t, err)
+}
+
+// Turn limits: 0 disables a limit and is valid; a negative value is an error naming the key.
+func TestValidateOrchestration_TurnLimits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg     OrchestrationConfig
+		wantKey string // "" for valid
+	}{
+		"defaults":         {cfg: Defaults().Orchestration},
+		"both zero":        {cfg: OrchestrationConfig{}},
+		"both set":         {cfg: OrchestrationConfig{TurnIdleTimeout: 5 * time.Minute, TurnMaxDuration: time.Hour}},
+		"negative idle":    {cfg: OrchestrationConfig{TurnIdleTimeout: -time.Second}, wantKey: "orchestration.turn_idle_timeout"},
+		"negative max":     {cfg: OrchestrationConfig{TurnMaxDuration: -time.Minute}, wantKey: "orchestration.turn_max_duration"},
+		"negative max too": {cfg: OrchestrationConfig{TurnIdleTimeout: time.Minute, TurnMaxDuration: -1}, wantKey: "orchestration.turn_max_duration"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateOrchestration(tc.cfg)
+			if tc.wantKey == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantKey)
+			require.Contains(t, err.Error(), "must not be negative")
+		})
+	}
+}
+
+func TestOrchestrationConfig_TurnTimeouts(t *testing.T) {
+	require.Equal(t, process.TurnTimeouts{Idle: 15 * time.Minute},
+		Defaults().Orchestration.TurnTimeouts(), "defaults: 15m idle, no max")
+	require.Equal(t, process.TurnTimeouts{Idle: 2 * time.Minute, Max: time.Hour},
+		OrchestrationConfig{TurnIdleTimeout: 2 * time.Minute, TurnMaxDuration: time.Hour}.TurnTimeouts())
+	require.Equal(t, process.TurnTimeouts{}, OrchestrationConfig{}.TurnTimeouts(), "zero disables both")
+}
+
+func TestDefaults_TurnLimits(t *testing.T) {
+	orch := Defaults().Orchestration
+	require.Equal(t, 15*time.Minute, orch.TurnIdleTimeout)
+	require.Equal(t, DefaultTurnIdleTimeout, orch.TurnIdleTimeout)
+	require.Zero(t, orch.TurnMaxDuration, "turn_max_duration is off by default")
 }
 
 func TestValidateOrchestration_ValidClaude(t *testing.T) {

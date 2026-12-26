@@ -66,6 +66,8 @@ An unknown preset, unknown color token, or invalid hex value makes perles ignore
 | `orchestration.session_storage.application_name` | string | derived | Application directory name for sessions: `{base_dir}/{application_name}/{YYYY-MM-DD}/{session-id}/`. Default: the git `origin` repo name, else the workflow's working directory name (`perles daemon` always uses the directory name). With `flags.session-persistence`, it is also the project key for persisted dashboard workflows, so changing it hides workflows saved under the old name |
 | `orchestration.templates.document_path` | string | `"docs/proposals"` | Base path for generated workflow documents |
 | `orchestration.timeouts.worktree_creation` | duration | `"30s"` | Timeout for git worktree creation |
+| `orchestration.turn_idle_timeout` | duration | `"15m"` | Stop a turn whose AI CLI writes no output for this long; the turn fails "timed out" (the CLI's whole process tree is stopped). Applies to every process: coordinator, workers, observer and the chat panel. A timed-out worker's task is released so it can be reassigned. `0` disables it (with `turn_max_duration` also `0`, a hung CLI keeps its turn forever); a negative value is a configuration error, in the TUI and in `perles daemon`. Keep it above the longest silent tool call (a foreground Bash command can run up to 10 minutes without output) |
+| `orchestration.turn_max_duration` | duration | `"0"` (off) | Stop a turn that runs longer than this, however much output it writes; the turn fails "timed out". `0` disables it; a negative value is a configuration error. Worker turns can legitimately run for tens of minutes, so use a generous value, e.g. `60m` |
 
 ### AI Provider Settings
 
@@ -315,6 +317,8 @@ orchestration:
     # application_name: my-project
   templates:
     document_path: docs/proposals
+  # turn_idle_timeout: 15m   # 0 disables
+  # turn_max_duration: 0     # off; e.g. 60m
 
 # Feature flags
 # flags:

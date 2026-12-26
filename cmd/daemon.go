@@ -83,6 +83,10 @@ func runDaemon(_ *cobra.Command, _ []string) error {
 		log.Info(log.CatConfig, "Perles daemon starting", "debug", true, "logPath", logPath)
 	}
 
+	if err := validateDaemonConfig(&cfg); err != nil {
+		return err
+	}
+
 	// Get working directory
 	workDir, err := os.Getwd()
 	if err != nil {
@@ -240,6 +244,15 @@ func runDaemon(_ *cobra.Command, _ []string) error {
 	return nil
 }
 
+// validateDaemonConfig rejects an orchestration configuration the TUI would reject
+// (e.g. a negative orchestration.turn_idle_timeout), so the daemon and TUI agree.
+func validateDaemonConfig(c *config.Config) error {
+	if err := config.ValidateOrchestration(c.Orchestration); err != nil {
+		return fmt.Errorf("invalid orchestration configuration: %w", err)
+	}
+	return nil
+}
+
 func createDaemonControlPlane(cfg *config.Config, _ string, taskExec taskpkg.TaskExecutor, tracer trace.Tracer) (controlplane.ControlPlane, error) {
 	orchConfig := cfg.Orchestration
 
@@ -269,6 +282,7 @@ func createDaemonControlPlane(cfg *config.Config, _ string, taskExec taskpkg.Tas
 		BeadsDir:         cfg.ResolvedBeadsDir,
 		TaskExecutor:     taskExec,
 		Tracer:           tracer, // nil when tracing disabled
+		TurnTimeouts:     orchConfig.TurnTimeouts(),
 		GitExecutorFactory: func(path string) appgit.GitExecutor {
 			return infragit.NewRealExecutor(path)
 		},

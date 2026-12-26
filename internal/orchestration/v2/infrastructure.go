@@ -93,6 +93,9 @@ type InfrastructureConfig struct {
 	// uncommitted changes. Stopping or replacing a worker runs it and, when it reports changes,
 	// warns the coordinator without refusing (D13). Optional - if nil, no check is made.
 	UncommittedChangesChecker handler.UncommittedChangesChecker
+	// TurnTimeouts bounds every turn of every process (orchestration.turn_idle_timeout and
+	// orchestration.turn_max_duration). The zero value disables both limits.
+	TurnTimeouts process.TurnTimeouts
 }
 
 // Validate checks that all required configuration is provided.
@@ -264,6 +267,7 @@ func NewInfrastructure(cfg InfrastructureConfig) (*Infrastructure, error) {
 		cfg.WorkDir,
 		cfg.BeadsDir,
 		cfg.SessionDir,
+		cfg.TurnTimeouts,
 		cfg.Tracer,
 		cfg.SessionRefNotifier,
 		cfg.SoundService,
@@ -396,6 +400,7 @@ func registerHandlers(
 	workDir string,
 	beadsDir string,
 	sessionDir string,
+	turnTimeouts process.TurnTimeouts,
 	tracer trace.Tracer,
 	sessionRefNotifier handler.SessionRefNotifier,
 	soundService sound.SoundService,
@@ -474,6 +479,7 @@ func registerHandlers(
 		EventBus:              eventBus,
 		BeadsDir:              beadsDir,
 		SessionDir:            sessionDir,
+		TurnTimeouts:          turnTimeouts,
 	})
 
 	// MessageDeliverer for delivering messages to processes via session resume

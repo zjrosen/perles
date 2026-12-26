@@ -13,6 +13,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 )
 
 // ColumnConfig defines a single kanban column.
@@ -208,7 +209,19 @@ type OrchestrationConfig struct {
 	SessionStorage     SessionStorageConfig `mapstructure:"session_storage"`     // Session storage location configuration
 	Templates          TemplatesConfig      `mapstructure:"templates"`           // Template rendering variables
 	Timeouts           TimeoutsConfig       `mapstructure:"timeouts"`            // Initialization phase timeout configuration
+	// TurnIdleTimeout cancels a turn whose CLI writes nothing on stdout for this long; the
+	// turn fails "timed out". 0 disables it. Default: DefaultTurnIdleTimeout.
+	TurnIdleTimeout time.Duration `mapstructure:"turn_idle_timeout"`
+	// TurnMaxDuration cancels a turn that runs longer than this, however much output it
+	// produces. 0 (the default) disables it.
+	TurnMaxDuration time.Duration `mapstructure:"turn_max_duration"`
 }
+
+// DefaultTurnIdleTimeout is the default orchestration.turn_idle_timeout. Measured on
+// real sessions (perles-4qy.10), the longest stdout silence inside a turn was 141s, but
+// one foreground tool call (e.g. a Bash command with its 10-minute timeout) writes
+// nothing until it returns, so the default stays above 10 minutes.
+const DefaultTurnIdleTimeout = 15 * time.Minute
 
 // ClaudeClientConfig holds Claude-specific settings.
 type ClaudeClientConfig struct {
@@ -240,6 +253,12 @@ type OpenCodeClientConfig struct {
 // CursorClientConfig holds Cursor-specific settings.
 type CursorClientConfig struct {
 	Model string `mapstructure:"model"` // Model selection (uses Cursor's default if empty)
+}
+
+// TurnTimeouts returns the per-turn limits (turn_idle_timeout, turn_max_duration) for the
+// orchestration processes. A zero field disables that limit.
+func (o OrchestrationConfig) TurnTimeouts() process.TurnTimeouts {
+	return process.TurnTimeouts{Idle: o.TurnIdleTimeout, Max: o.TurnMaxDuration}
 }
 
 // CoordinatorClientType returns the client type for the coordinator.
@@ -670,6 +689,14 @@ func ValidateOrchestration(orch OrchestrationConfig) error {
 		}
 	}
 
+	// Turn limits: 0 disables a limit, a negative value is a mistake
+	if orch.TurnIdleTimeout < 0 {
+		return fmt.Errorf("orchestration.turn_idle_timeout must not be negative (0 disables it), got %s", orch.TurnIdleTimeout)
+	}
+	if orch.TurnMaxDuration < 0 {
+		return fmt.Errorf("orchestration.turn_max_duration must not be negative (0 disables it), got %s", orch.TurnMaxDuration)
+	}
+
 	// Validate workflows
 	if err := ValidateWorkflows(orch.Workflows); err != nil {
 		return err
@@ -1084,7 +1111,9 @@ func Defaults() Config {
 				BaseDir:         DefaultSessionStorageBaseDir(),
 				ApplicationName: "", // Derived from git remote or directory name
 			},
-			Timeouts: DefaultTimeoutsConfig(),
+			Timeouts:        DefaultTimeoutsConfig(),
+			TurnIdleTimeout: DefaultTurnIdleTimeout,
+			TurnMaxDuration: 0, // off
 		},
 		Sound: SoundConfig{
 			Events: map[string]SoundEventConfig{
@@ -1238,6 +1267,11 @@ orchestration:
   # All values use Go duration format (e.g., "30s", "2m", "1m30s")
   # timeouts:
   #   worktree_creation: 30s    # Git worktree creation timeout (default: 30s)
+
+  # Turn liveness: a turn whose CLI writes no output for turn_idle_timeout is
+  # stopped and fails "timed out". turn_max_duration caps a whole turn. 0 disables either.
+  # turn_idle_timeout: 15m      # default: 15m
+  # turn_max_duration: 0        # default: 0 (off); e.g. 60m
 
 # Sound Notifications
 # Audio feedback for orchestration events. All events are enabled by default.

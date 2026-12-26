@@ -3,7 +3,9 @@
 //
 //	{"type":"ready","role":"<role>","pid":<pid>}
 //
-// to stdout once it is set up, then blocks until it is signalled. Modes:
+// to stdout once it is set up, then blocks until it is signalled, writing
+// nothing more: by default it is a hung, silent CLI (the idle-watchdog case).
+// Modes:
 //
 //	-fork         start a child (role "child") that shares and holds stdout
 //	-ignore-term  ignore SIGTERM (the child too); only SIGKILL ends it
@@ -15,6 +17,8 @@
 //	              (i from 1 to N)
 //	-line-bytes N after those, print one {"type":"big","pad":"xx..."} line of
 //	              exactly N bytes, not counting its "\n"
+//	-tick D       after that output, print a {"type":"tick","n":<i>} line
+//	              every D until signalled: a chatty CLI that never finishes
 //	-exit         exit 0 right after the ready line (a forked child stays),
 //	              or after the -lines/-line-bytes output
 //	-owner        act as a perles owner: start "fakecli -fork" (role "agent")
@@ -52,6 +56,7 @@ type options struct {
 	detach     bool
 	lines      int
 	lineBytes  int
+	tick       time.Duration
 }
 
 func main() {
@@ -66,6 +71,7 @@ func main() {
 	flag.BoolVar(&o.detach, "detach", false, "drop an inherited owner marker first")
 	flag.IntVar(&o.lines, "lines", 0, "number of numbered lines to print after the ready line")
 	flag.IntVar(&o.lineBytes, "line-bytes", 0, "print one line of exactly this many bytes")
+	flag.DurationVar(&o.tick, "tick", 0, "print a tick line at this interval until signalled")
 	flag.Parse()
 
 	if o.detach {
@@ -128,8 +134,20 @@ func run(o options) error {
 		return nil
 	}
 
+	var ticks <-chan time.Time
+	if o.tick > 0 {
+		ticker := time.NewTicker(o.tick)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
+	n := 1
 	for {
 		select {
+		case <-ticks:
+			if _, err := fmt.Fprintf(os.Stdout, "{\"type\":\"tick\",\"n\":%d}\n", n); err != nil {
+				return err
+			}
+			n++
 		case <-terms:
 			if err := logSignal(o); err != nil {
 				return err

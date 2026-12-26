@@ -796,11 +796,33 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 	// we mark it as failed and emit an error. This catches resume failures, context
 	// exceeded errors, and other runtime errors that occur after the initial spawn.
 	if !turnCmd.Succeeded && proc.HasCompletedTurn {
+		// A worker whose turn hit a turn limit (D14) was stopped mid-task: release its
+		// task as on the context-exceeded path, so the coordinator can assign it again.
+		// Other failures keep today's behavior.
+		releaseTimedOut := proc.Role == repository.RoleWorker && process.IsTurnTimeout(turnCmd.Error)
+		oldTaskID := proc.TaskID
+		if releaseTimedOut {
+			forceIdle(proc)
+		}
 		proc.Status = repository.StatusFailed
 		proc.LastActivityAt = time.Now()
 
 		if err := h.processRepo.Save(proc); err != nil {
 			return nil, fmt.Errorf("failed to save process: %w", err)
+		}
+		var evs []any
+		if releaseTimedOut {
+			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
+				return nil, err
+			}
+			// Report the release, so the session's metadata.json records the worker idle
+			// with no task.
+			statusEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
+				WithStatus(events.ProcessStatusFailed)
+			if proc.Phase != nil {
+				statusEvent = statusEvent.WithPhase(*proc.Phase)
+			}
+			evs = append(evs, statusEvent)
 		}
 
 		// Build error event for consumers
@@ -839,7 +861,7 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			WasNoOp:        false,
 		}
 
-		return SuccessWithEventsAndFollowUp(result, []any{errorEvent}, followUps), nil
+		return SuccessWithEventsAndFollowUp(result, append(evs, errorEvent), followUps), nil
 	}
 	// ===========================================================================
 	// End of failed turn handling

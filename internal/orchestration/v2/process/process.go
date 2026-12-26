@@ -54,6 +54,8 @@ type Process struct {
 	taskID               string  // Worker-specific: current task ID
 	isRetired            bool    // Whether this process has been retired
 	lastError            error   // Last error received during this turn (for passing to command)
+	turnTimeouts         TurnTimeouts
+	timeoutErr           error // ErrTurnIdleTimeout or ErrTurnMaxDuration once the watchdog ended this turn
 }
 
 // New creates a Process. Call Start() to begin the event loop.
@@ -64,9 +66,10 @@ type Process struct {
 //   - proc: the AI process to manage
 //   - submitter: for submitting commands on state transitions
 //   - eventBus: for publishing process events to subscribers
-func New(id string, role repository.ProcessRole, proc client.HeadlessProcess, submitter CommandSubmitter, eventBus *pubsub.Broker[any]) *Process {
+//   - opts: e.g. WithTurnTimeouts
+func New(id string, role repository.ProcessRole, proc client.HeadlessProcess, submitter CommandSubmitter, eventBus *pubsub.Broker[any], opts ...Option) *Process {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Process{
+	p := &Process{
 		ID:           id,
 		Role:         role,
 		proc:         proc,
@@ -78,6 +81,10 @@ func New(id string, role repository.ProcessRole, proc client.HeadlessProcess, su
 		eventDone:    make(chan struct{}),
 		metrics:      &metrics.TokenMetrics{},
 	}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // NewDormant creates a Process without a live AI subprocess.
@@ -95,12 +102,13 @@ func New(id string, role repository.ProcessRole, proc client.HeadlessProcess, su
 //   - sessionID: the AI session ID for resuming conversations (from saved session)
 //   - submitter: for submitting commands on state transitions
 //   - eventBus: for publishing process events to subscribers
-func NewDormant(id string, role repository.ProcessRole, sessionID string, submitter CommandSubmitter, eventBus *pubsub.Broker[any]) *Process {
+//   - opts: e.g. WithTurnTimeouts, applied to every turn once resumed
+func NewDormant(id string, role repository.ProcessRole, sessionID string, submitter CommandSubmitter, eventBus *pubsub.Broker[any], opts ...Option) *Process {
 	ctx, cancel := context.WithCancel(context.Background())
 	// Pre-close eventDone so Resume() won't block waiting for a prior event loop
 	eventDone := make(chan struct{})
 	close(eventDone)
-	return &Process{
+	p := &Process{
 		ID:           id,
 		Role:         role,
 		proc:         nil, // No live subprocess yet
@@ -113,6 +121,10 @@ func NewDormant(id string, role repository.ProcessRole, sessionID string, submit
 		eventDone:    eventDone,
 		metrics:      &metrics.TokenMetrics{},
 	}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // Start launches the event loop goroutine.
@@ -172,16 +184,23 @@ func (p *Process) Resume(proc client.HeadlessProcess) {
 //   - Process output events and buffer them
 //   - Extract session ID and metrics
 //   - Submit ProcessTurnCompleteCommand when the AI turn finishes
+//   - End the turn if a TurnTimeouts limit is reached (see timeOutTurn)
 func (p *Process) eventLoop() {
 	defer close(p.eventDone)
 
 	p.mu.RLock()
 	proc := p.proc
+	timeouts := p.turnTimeouts
 	p.mu.RUnlock()
 
 	if proc == nil {
 		return
 	}
+
+	// The watchdog runs only while this turn's loop does: Stop (pause, stop)
+	// and the end of the turn both stop it, so it never fires between turns.
+	watchdog := newTurnWatchdog(proc, timeouts, time.Now())
+	defer watchdog.stop()
 
 	procEvents := proc.Events()
 	procErrors := proc.Errors()
@@ -195,12 +214,21 @@ func (p *Process) eventLoop() {
 		case <-p.ctx.Done():
 			return
 
+		case now := <-watchdog.C():
+			if err := watchdog.fire(now); err != nil {
+				p.timeOutTurn(proc, err)
+			}
+
 		case event, ok := <-procEvents:
 			if !ok {
 				eventsClosed = true
 				procEvents = nil // Prevent busy loop on closed channel
+				// Stdout is done: the CLI is exiting and its errors channel closes
+				// once it has. A clean exit racing the timer is never a timeout.
+				watchdog.stop()
 				continue
 			}
+			watchdog.observe(time.Now())
 			p.handleOutputEvent(&event)
 
 		case err, ok := <-procErrors:
@@ -227,6 +255,23 @@ func (p *Process) resetTurnStateLocked() {
 	// If Claude can't find the session, it emits init with a new session ID
 	// then exits with error. We need to rollback to the previous valid session.
 	p.sessionIDAtTurnStart = p.sessionID
+	p.timeoutErr = nil
+}
+
+// timeOutTurn ends the turn on a TurnTimeouts limit: it records err as the
+// turn's error and cancels the CLI, which stops its whole process tree. The
+// loop keeps draining until the CLI's channels close, and handleProcessComplete
+// then reports the turn as failed with err, so the handler and the coordinator
+// see "timed out", not a crash.
+func (p *Process) timeOutTurn(proc client.HeadlessProcess, err error) {
+	log.Warn(log.CatOrch, "turn timed out; stopping the CLI", "id", p.ID, "error", err)
+	p.mu.Lock()
+	p.timeoutErr = err
+	p.mu.Unlock()
+	p.output.Append("⚠️ " + err.Error())
+	if cancelErr := proc.Cancel(); cancelErr != nil {
+		log.Warn(log.CatOrch, "cancelling a timed-out turn failed", "id", p.ID, "error", cancelErr)
+	}
 }
 
 // handleOutputEvent processes a single output event from the AI process.
@@ -393,6 +438,7 @@ func (p *Process) handleProcessComplete() {
 	m := p.metrics
 	sessionIDAtStart := p.sessionIDAtTurnStart
 	lastErr := p.lastError
+	timeoutErr := p.timeoutErr
 	p.mu.RUnlock()
 
 	if proc == nil {
@@ -408,10 +454,29 @@ func (p *Process) handleProcessComplete() {
 	var succeeded bool
 	procStatus := proc.Status()
 
-	switch procStatus {
-	case client.StatusCompleted:
+	// A turn limit only counts if it is what ended the turn. A CLI that exited on
+	// its own just before the watchdog fired has completed (its Cancel was a
+	// no-op): the timeout is dropped and the turn's own outcome stands.
+	if procStatus == client.StatusCompleted {
+		timeoutErr = nil
+	}
+	if timeoutErr != nil {
+		// The timeout is why the turn ended; errors that came while the CLI was
+		// being stopped are its consequence. A context-exceeded error is kept:
+		// it is the more useful one (the handler replaces the process).
+		if _, ok := errors.AsType[*ContextExceededError](lastErr); !ok {
+			lastErr = timeoutErr
+		}
+	}
+
+	switch {
+	case procStatus == client.StatusCompleted:
 		// Process exited cleanly, but check for in-flight errors (API errors, etc.)
 		succeeded = lastErr == nil
+	case timeoutErr != nil:
+		// Stopped by a turn limit. The session the CLI reported is real (it ran,
+		// it did not fail to resume), so keep it for the next turn to resume.
+		succeeded = false
 	default:
 		succeeded = false
 		// If process failed, the session ID we captured from init may be invalid.

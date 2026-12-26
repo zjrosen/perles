@@ -1133,6 +1133,7 @@ func (m Model) handleToggleChatPanel() (tea.Model, tea.Cmd) {
 				BeadsDir:      m.services.Config.ResolvedBeadsDir,
 				SystemPrompt:  chatpanel.BuildAssistantSystemPrompt(),
 				InitialPrompt: chatpanel.BuildAssistantInitialPrompt(),
+				TurnTimeouts:  m.services.Config.Orchestration.TurnTimeouts(),
 			})
 			if err != nil {
 				log.Warn(log.CatMode, "Failed to create chat infrastructure", "error", err)
@@ -1444,6 +1445,7 @@ func (m *Model) createControlPlane() controlplane.ControlPlane {
 		BeadsDir:           m.services.Config.ResolvedBeadsDir,
 		TaskExecutor:       m.services.TaskExecutor,
 		Tracer:             tracer,
+		TurnTimeouts:       orchConfig.TurnTimeouts(),
 	})
 	if err != nil {
 		log.Error(log.CatMode, "Failed to create Supervisor", "error", err)

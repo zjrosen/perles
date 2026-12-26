@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -388,6 +389,34 @@ func TestInitConfig_DefaultsMatchConfigDefaults(t *testing.T) {
 	require.Equal(t, expected, cfg)
 	require.Equal(t, client.ClientClaude, cfg.Orchestration.CoordinatorClientType())
 	require.Equal(t, client.ClientClaude, cfg.Orchestration.WorkerClientType())
+}
+
+func TestInitConfig_TurnLimits(t *testing.T) {
+	t.Run("defaults when omitted", func(t *testing.T) {
+		isolateConfig(t)
+		loadConfigFile(t, "# empty config\n")
+		require.Equal(t, 15*time.Minute, cfg.Orchestration.TurnIdleTimeout)
+		require.Zero(t, cfg.Orchestration.TurnMaxDuration)
+	})
+	t.Run("durations from the file", func(t *testing.T) {
+		isolateConfig(t)
+		loadConfigFile(t, "orchestration:\n  turn_idle_timeout: 20m\n  turn_max_duration: 1h30m\n")
+		require.Equal(t, 20*time.Minute, cfg.Orchestration.TurnIdleTimeout)
+		require.Equal(t, 90*time.Minute, cfg.Orchestration.TurnMaxDuration)
+		require.NoError(t, config.ValidateOrchestration(cfg.Orchestration))
+	})
+	t.Run("zero disables", func(t *testing.T) {
+		isolateConfig(t)
+		loadConfigFile(t, "orchestration:\n  turn_idle_timeout: 0\n")
+		require.Zero(t, cfg.Orchestration.TurnIdleTimeout)
+		require.NoError(t, config.ValidateOrchestration(cfg.Orchestration))
+	})
+	t.Run("negative is rejected", func(t *testing.T) {
+		isolateConfig(t)
+		loadConfigFile(t, "orchestration:\n  turn_idle_timeout: -5m\n")
+		err := config.ValidateOrchestration(cfg.Orchestration)
+		require.ErrorContains(t, err, "orchestration.turn_idle_timeout")
+	})
 }
 
 func TestInitConfig_ShowStatusBarDefaultsToTrueWhenOmitted(t *testing.T) {

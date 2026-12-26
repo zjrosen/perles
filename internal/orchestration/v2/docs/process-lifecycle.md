@@ -103,9 +103,9 @@ stateDiagram-v2
 
 ### Releasing a task
 
-When a worker is replaced (`ReplaceProcess`) or runs out of context, it can no longer finish its task. Both paths release it, and so does a worker's startup failure when the worker holds a task (a replacement worker is saved `Ready` while its first turn runs, so it can be assigned before that turn fails):
+When a worker is replaced (`ReplaceProcess`), runs out of context or has a turn timed out (after its first successful turn; see [Turn Liveness](#turn-liveness)), it can no longer finish its task. These paths release it, and so does a worker's startup failure when the worker holds a task (a replacement worker is saved `Ready` while its first turn runs, so it can be assigned before that turn fails):
 
-1. `forceIdle` resets the worker's phase to `Idle` (a nil phase stays nil) and clears its `TaskID`. The worker is then `Retired` (replace) or `Failed` (context exhausted, startup failure).
+1. `forceIdle` resets the worker's phase to `Idle` (a nil phase stays nil) and clears its `TaskID`. The worker is then `Retired` (replace) or `Failed` (context exhausted, timed out, startup failure). A timeout's release is reported with a `ProcessStatusChange` (`Failed`, phase `Idle`) before its `ProcessError`, so the session records the worker idle with no task.
 2. `releaseTask` updates the task's `TaskAssignment` according to the worker's role in it:
    - **Implementer:** the entry becomes `TaskInterrupted` (implementer and reviewer kept).
    - **Reviewer:** only the review is released. `Reviewer` is cleared and the entry stays `TaskInReview`; the implementer stays `AwaitingReview` with its `TaskID`, so `AssignReview` can give the review to a new reviewer (the same shape as `StopProcess`).
@@ -245,6 +245,42 @@ sequenceDiagram
 
 Context exhaustion is a failed turn with its own handling; see [ProcessTurnCompleteHandler](./commands.md#processturncompletehandler). If the loop is cancelled (`Stop()`), it exits without submitting `ProcessTurnComplete`.
 
+### Turn Liveness
+
+A turn ends in one of three ways: the CLI exits (its channels close), it is cancelled (`Stop()`,
+pause, stop or replace), or a turn limit is reached. So, unless both limits are `0`, no turn stays
+Working forever, even with a hung CLI. The limits come from `process.TurnTimeouts` (`process.WithTurnTimeouts`, passed by
+both spawners and by cold-resume restore):
+
+| Limit | Config key | Default | Fails the turn with |
+|-------|------------|---------|---------------------|
+| Idle: no stdout line for this long | `orchestration.turn_idle_timeout` | `15m` | `ErrTurnIdleTimeout` |
+| Max: the whole turn | `orchestration.turn_max_duration` | `0` (off) | `ErrTurnMaxDuration` |
+
+`0` disables a limit. Every stdout line counts as activity, including empty and unparsed ones
+(`client.BaseProcess.LastEventTime`); for a process without it, the events the loop receives do.
+Both limits are per turn: measured from `Start`/`Resume`, and only while the event loop runs, so a
+process that is Ready, Paused or Stopped between turns is never timed out.
+
+On expiry the watchdog (`v2/process/turn_watchdog.go`, one timer re-armed only when it fires)
+records the error, appends it to the output buffer and cancels the CLI, which stops its whole
+process tree (SIGTERM, grace period, SIGKILL). The loop drains until the channels close and
+submits `ProcessTurnComplete` with `Succeeded=false` and that error, which takes precedence over
+any error the CLI reports while it is being stopped (a `ContextExceededError` is kept). A CLI
+that exited on its own just as the watchdog fired (`StatusCompleted`; its `Cancel` was a no-op) is
+not timed out: the turn keeps its own outcome. A timed-out turn also keeps the session ID the CLI
+reported (no rollback), since the CLI ran and its session can be resumed. The handler then takes
+its usual failed-turn path, and its `ProcessError` reads
+`turn timed out: no output from the CLI for 15m0s (orchestration.turn_idle_timeout)`, not an exit
+or crash. A timed-out worker (`process.IsTurnTimeout`) also has its task released, as below, in any
+phase (`Implementing`, `AwaitingReview`, `AddressingFeedback` or `Committing`), the same as on
+context exhaustion.
+
+The watchdog is disarmed once the CLI's events channel closes (stdout reached EOF): the CLI is
+exiting, and the turn ends when its errors channel closes after the exit. A clean exit that races
+the timer is therefore never reported as timed out. (A CLI that closed stdout but never exits is
+not covered by the limits; its process tree is still released when it does exit.)
+
 ### Event Loop Implementation
 
 ```go
@@ -259,6 +295,10 @@ func (p *Process) eventLoop() {
         return
     }
 
+    // Only while this turn's loop runs; see Turn Liveness
+    watchdog := newTurnWatchdog(proc, p.turnTimeouts, time.Now())
+    defer watchdog.stop()
+
     procEvents := proc.Events()
     procErrors := proc.Errors()
 
@@ -269,12 +309,18 @@ func (p *Process) eventLoop() {
         case <-p.ctx.Done():
             return
 
+        case now := <-watchdog.C(): // nil channel when both turn limits are off
+            if err := watchdog.fire(now); err != nil {
+                p.timeOutTurn(proc, err) // records err, cancels the CLI; the loop keeps draining
+            }
+
         case event, ok := <-procEvents:
             if !ok {
                 eventsClosed = true
                 procEvents = nil // Nil channel blocks; prevents busy loop
                 continue
             }
+            watchdog.observe(time.Now())
             p.handleOutputEvent(&event)
 
         case err, ok := <-procErrors:

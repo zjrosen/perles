@@ -31,6 +31,7 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/v2/adapter"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
+	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/processor"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/pubsub"
@@ -300,6 +301,33 @@ func TestSupervisor_AllocateResources_WiresUncommittedChangesChecker(t *testing.
 	dirty, err := gotCfg.UncommittedChangesChecker()
 	require.NoError(t, err)
 	require.True(t, dirty)
+}
+
+// Wiring: the supervisor passes its TurnTimeouts to every workflow's infrastructure.
+func TestSupervisor_AllocateResources_WiresTurnTimeouts(t *testing.T) {
+	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
+	want := process.TurnTimeouts{Idle: 15 * time.Minute, Max: time.Hour}
+	cfg.TurnTimeouts = want
+	supervisor, err := NewSupervisor(cfg)
+	require.NoError(t, err)
+
+	inst := newTestInstance(t, "test-workflow-turn-timeouts")
+	cleanupSessionOnTestEnd(t, inst)
+
+	infra := createMinimalInfrastructure(t)
+	var gotCfg v2.InfrastructureConfig
+	mockFactory.On("Create", mock.AnythingOfType("v2.InfrastructureConfig")).
+		Run(func(args mock.Arguments) { gotCfg = args.Get(0).(v2.InfrastructureConfig) }).
+		Return(infra, nil)
+	setupAgentProviderMock(t, mockProvider)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go infra.Core.Processor.Run(ctx)
+	require.NoError(t, infra.Core.Processor.WaitForReady(ctx))
+
+	require.NoError(t, startWorkflow(ctx, supervisor, inst))
+	require.Equal(t, want, gotCfg.TurnTimeouts)
 }
 
 func TestSupervisor_AllocateResources_RejectsNonPendingWorkflow(t *testing.T) {

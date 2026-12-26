@@ -32,6 +32,8 @@ type SimpleInfrastructureConfig struct {
 	SystemPrompt string
 	// InitialPrompt is the initial user message to start the conversation (optional).
 	InitialPrompt string
+	// TurnTimeouts bounds each turn of the chat process. The zero value disables both limits.
+	TurnTimeouts process.TurnTimeouts
 }
 
 // Validate checks that all required configuration is provided.
@@ -118,7 +120,7 @@ func NewSimpleInfrastructure(cfg SimpleInfrastructureConfig) (*SimpleInfrastruct
 	cmdSubmitter := handler.NewProcessorSubmitterAdapter(cmdProcessor)
 
 	// Create simple process spawner (no MCP - port=0, empty MCP config)
-	spawner := newSimpleProcessSpawner(cfg.AgentProvider, cfg.WorkDir, cfg.BeadsDir, cfg.SystemPrompt, cfg.InitialPrompt, cmdSubmitter, eventBus)
+	spawner := newSimpleProcessSpawner(cfg.AgentProvider, cfg.WorkDir, cfg.BeadsDir, cfg.SystemPrompt, cfg.InitialPrompt, cfg.TurnTimeouts, cmdSubmitter, eventBus)
 
 	// Create simple message deliverer that spawns session resumes
 	deliverer := newSimpleMessageDeliverer(processRegistry, cfg.AgentProvider, cfg.WorkDir, cfg.BeadsDir)
@@ -196,6 +198,7 @@ type simpleProcessSpawner struct {
 	beadsDir      string
 	systemPrompt  string
 	initialPrompt string
+	turnTimeouts  process.TurnTimeouts
 	submitter     process.CommandSubmitter
 	eventBus      *pubsub.Broker[any]
 }
@@ -203,6 +206,7 @@ type simpleProcessSpawner struct {
 func newSimpleProcessSpawner(
 	provider client.AgentProvider,
 	workDir, beadsDir, systemPrompt, initialPrompt string,
+	turnTimeouts process.TurnTimeouts,
 	submitter process.CommandSubmitter,
 	eventBus *pubsub.Broker[any],
 ) *simpleProcessSpawner {
@@ -212,6 +216,7 @@ func newSimpleProcessSpawner(
 		beadsDir:      beadsDir,
 		systemPrompt:  systemPrompt,
 		initialPrompt: initialPrompt,
+		turnTimeouts:  turnTimeouts,
 		submitter:     submitter,
 		eventBus:      eventBus,
 	}
@@ -244,7 +249,7 @@ func (s *simpleProcessSpawner) SpawnProcess(ctx context.Context, id string, role
 	}
 
 	// Create process.Process wrapper
-	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus)
+	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus, process.WithTurnTimeouts(s.turnTimeouts))
 
 	// Start the event loop
 	proc.Start()

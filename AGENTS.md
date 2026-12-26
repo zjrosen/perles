@@ -807,6 +807,8 @@ orchestration:                       # AI orchestration settings
   session_storage:                   # Centralized session storage
     base_dir: ~/.perles/sessions     # Default; ~ is expanded and the result must be absolute
     application_name: ""             # Override: defaults to git repo name, then directory name
+  turn_idle_timeout: 15m             # Stop a turn whose CLI writes no output this long ("timed out"); 0 = off
+  turn_max_duration: 0               # Cap on a whole turn; 0 (default) = off
   tracing:
     enabled: false                   # OpenTelemetry tracing for dashboard/daemon workflows
     exporter: file                   # file (default, ~/.config/perles/traces/traces.jsonl), otlp, none, or stdout (garbles the TUI; daemon only)

@@ -115,11 +115,13 @@ func RestoreProcessRepository(repo repository.ProcessRepository, session *Resuma
 //   - session: loaded session data containing coordinator and worker metadata
 //   - submitter: CommandSubmitter for processes to submit commands on state transitions
 //   - eventBus: event bus for processes to publish events
+//   - opts: applied to every restored process (e.g. process.WithTurnTimeouts)
 func RestoreProcessRegistry(
 	registry *process.ProcessRegistry,
 	session *ResumableSession,
 	submitter process.CommandSubmitter,
 	eventBus *pubsub.Broker[any],
+	opts ...process.Option,
 ) error {
 	if session == nil {
 		return fmt.Errorf("session is nil")
@@ -137,6 +139,7 @@ func RestoreProcessRegistry(
 		meta.CoordinatorSessionRef,
 		submitter,
 		eventBus,
+		opts...,
 	)
 	registry.Register(coordinator)
 
@@ -148,6 +151,7 @@ func RestoreProcessRegistry(
 			meta.Observer.HeadlessSessionRef,
 			submitter,
 			eventBus,
+			opts...,
 		)
 		registry.Register(observer)
 	}
@@ -161,6 +165,7 @@ func RestoreProcessRegistry(
 			w.HeadlessSessionRef,
 			submitter,
 			eventBus,
+			opts...,
 		)
 		registry.Register(worker)
 	}

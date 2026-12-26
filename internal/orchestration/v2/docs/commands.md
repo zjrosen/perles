@@ -261,7 +261,7 @@ Called when AI process completes a turn.
    - Coordinator/observer → `Failed`, emit `ProcessAutoRefreshRequired`, return a `ReplaceProcess` follow-up (reason `context_exceeded_auto_refresh`)
    - Worker, after its first successful turn → `Failed`, reset to `Idle` with no task, its task released as on replace (implementer: `TaskInterrupted`; reviewer: reviewer cleared); queue an out-of-context notice (naming the task) to the coordinator and return a `DeliverProcessQueued` follow-up for the coordinator. On the startup turn the error takes the failed-turn path (step 4) instead
 3. **[Workers only] Turn completion enforcement** (see below). When a reminder is sent, the process goes to `Ready` (metrics updated) with a `DeliverProcessQueued` follow-up, and the handler returns without emitting `ProcessReady`
-4. **Failed turn** → `Failed` + `ProcessError` event. A failure on the first turn is terminal, and a worker that already holds a task (a replacement assigned during its first turn) is reset to `Idle` and its task released as on replace; a failure after an earlier successful turn still returns a `DeliverProcessQueued` follow-up if messages are queued
+4. **Failed turn** → `Failed` + `ProcessError` event. A failure on the first turn is terminal, and a worker that already holds a task (a replacement assigned during its first turn) is reset to `Idle` and its task released as on replace; a failure after an earlier successful turn still returns a `DeliverProcessQueued` follow-up if messages are queued. A worker whose turn hit a turn limit (`ErrTurnIdleTimeout`/`ErrTurnMaxDuration`) after an earlier successful turn is also reset to `Idle` and its task released as on replace, reported with a `ProcessStatusChange` (`Failed`, phase `Idle`) before the `ProcessError`
 5. On the first successful turn, capture the session ref for resumption
 6. → `Ready`, update token metrics, emit `ProcessReady`, and return a `DeliverProcessQueued` follow-up if the queue is not empty
 
@@ -318,7 +318,7 @@ Assigns a BD task to an idle worker.
   still holds this task ID. The handler then returns `ErrTaskAlreadyAssigned` wrapped with the
   implementer's ID (`task is already assigned to worker-3`). A missing, interrupted or stale entry
   (implementer stopped, retired, failed, gone, or holding another task) is overwritten. Replace,
-  context-exceeded, `mark_task_failed`, stop and retire all free the task for reassignment
+  context-exceeded, a turn timeout, `mark_task_failed`, stop and retire all free the task for reassignment
 
 **Actions:**
 1. Validate worker state, that the BD issue exists and that the task is not actively assigned

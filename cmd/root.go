@@ -120,6 +120,8 @@ func setConfigDefaults() {
 	viper.SetDefault("orchestration.gemini.model", orch.Gemini.Model)
 	viper.SetDefault("orchestration.session_storage.base_dir", orch.SessionStorage.BaseDir)
 	viper.SetDefault("orchestration.timeouts.worktree_creation", orch.Timeouts.WorktreeCreation)
+	viper.SetDefault("orchestration.turn_idle_timeout", orch.TurnIdleTimeout)
+	viper.SetDefault("orchestration.turn_max_duration", orch.TurnMaxDuration)
 
 	// Tracing defaults (tracing stays disabled unless enabled: true is set)
 	viper.SetDefault("orchestration.tracing.exporter", orch.Tracing.Exporter)
