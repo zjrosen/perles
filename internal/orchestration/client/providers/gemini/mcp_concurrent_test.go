@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/zjrosen/perles/internal/orchestration/internal/atomicfile"
 )
 
 // Concurrent writers each add writesPerWriter servers of their own.
@@ -210,6 +212,9 @@ func TestSetupMCPConfig_ReadersNeverSeeAPartialFile(t *testing.T) {
 			default:
 			}
 			data, err := os.ReadFile(path)
+			if atomicfile.IsSharingError(err) {
+				continue // Windows: refused while the rename is in progress, not a partial read
+			}
 			if err != nil {
 				readErr <- err
 				return

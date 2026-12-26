@@ -25,10 +25,16 @@ const readyTimeout = 10 * time.Second
 func startTree(t *testing.T, roles []string, args ...string) (*proctree.Tree, *exec.Cmd, map[string]int) {
 	t.Helper()
 	cmd := exec.Command(fakeclitest.Build(t), args...)
-	stdout, err := cmd.StdoutPipe()
+	// The test owns the pipe, as SpawnBuilder does. cmd.Wait closes a StdoutPipe
+	// under the drain below, and on Windows that close can hang until a forked
+	// child holding stdout exits.
+	stdout, stdoutW, err := os.Pipe()
 	require.NoError(t, err)
+	cmd.Stdout = stdoutW
 	proctree.Prepare(cmd)
-	require.NoError(t, cmd.Start())
+	startErr := cmd.Start()
+	require.NoError(t, stdoutW.Close()) // the cli has its own copy
+	require.NoError(t, startErr)
 	tree, err := proctree.Attach(cmd)
 	if err != nil {
 		require.NoError(t, cmd.Process.Kill())
@@ -39,8 +45,12 @@ func startTree(t *testing.T, roles []string, args ...string) (*proctree.Tree, *e
 	for _, pid := range pids {
 		fakeclitest.KillOnCleanup(t, pid)
 	}
-	// Keep draining so a write never blocks on a full pipe.
-	go func() { _, _ = io.Copy(io.Discard, stdout) }() //nolint:errcheck // drain only
+	// Keep draining so a write never blocks on a full pipe; EOF comes once the
+	// whole tree has exited.
+	go func() {
+		_, _ = io.Copy(io.Discard, stdout) //nolint:errcheck // drain only
+		_ = stdout.Close()                 //nolint:errcheck // read end, already at EOF
+	}()
 	return tree, cmd, pids
 }
 

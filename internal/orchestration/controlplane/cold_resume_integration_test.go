@@ -182,10 +182,23 @@ func runUntilPaused(t *testing.T, ctx context.Context, cp ControlPlane, rt *cold
 	require.Equal(t, run.wantTaskID, meta.Workers[0].TaskID, "task_id on disk before the restart")
 
 	// "Restart": the process exits without stopping the workflow.
+	dropRuntime(t, inst)
+	return id, sessionDir
+}
+
+// dropRuntime closes what a workflow's runtime holds open without stopping the workflow. The
+// Fabric log must be closed too: Windows cannot delete the session directory while it is open.
+func dropRuntime(t *testing.T, inst *WorkflowInstance) {
+	t.Helper()
+	if inst.FabricBroker != nil {
+		inst.FabricBroker.Stop()
+	}
+	if inst.FabricLogger != nil {
+		require.NoError(t, inst.FabricLogger.Close())
+	}
 	require.NoError(t, inst.Session.Close(session.StatusCompleted))
 	require.NoError(t, inst.HTTPServer.Close())
 	inst.Cancel()
-	return id, sessionDir
 }
 
 func TestColdResume_D10_WorkerRestoredMidImplementing(t *testing.T) {
@@ -211,11 +224,7 @@ func TestColdResume_D10_WorkerRestoredMidImplementing(t *testing.T) {
 	require.NoError(t, cp2.Resume(ctx, id))
 	inst, err = cp2.Get(ctx, id)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = inst.Session.Close(session.StatusCompleted)
-		_ = inst.HTTPServer.Close()
-		inst.Cancel()
-	})
+	t.Cleanup(func() { dropRuntime(t, inst) })
 
 	// Step 2: the worker is Idle with no task, and metadata.json shows final_phase "idle".
 	proc, err := after.infra.Repositories.ProcessRepo.Get("worker-1")
@@ -275,11 +284,7 @@ func TestColdResume_D10_CommittingWithDirtyWorktree(t *testing.T) {
 	require.NoError(t, cp2.Resume(ctx, id))
 	inst, err := cp2.Get(ctx, id)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = inst.Session.Close(session.StatusCompleted)
-		_ = inst.HTTPServer.Close()
-		inst.Cancel()
-	})
+	t.Cleanup(func() { dropRuntime(t, inst) })
 
 	sent := after.sends.commands()
 	require.Len(t, sent, 1)
@@ -338,11 +343,7 @@ func TestColdResume_ReleasedWorkerIsNotReportedOnItsTask(t *testing.T) {
 			require.NoError(t, cp2.Resume(ctx, id))
 			inst, err := cp2.Get(ctx, id)
 			require.NoError(t, err)
-			t.Cleanup(func() {
-				_ = inst.Session.Close(session.StatusCompleted)
-				_ = inst.HTTPServer.Close()
-				inst.Cancel()
-			})
+			t.Cleanup(func() { dropRuntime(t, inst) })
 
 			sent := after.sends.commands()
 			require.Len(t, sent, 1)

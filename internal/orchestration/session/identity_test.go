@@ -53,10 +53,19 @@ func readMetadataJSON(t *testing.T, dir string) map[string]any {
 	return raw
 }
 
-func TestRecordProcessIdentity_WrittenAtSpawnWithoutClose(t *testing.T) {
-	dir := t.TempDir()
+// newOpenSession creates a session in dir that stays open for the whole test. It is closed
+// before dir's cleanup, because Windows cannot delete a file that is still open.
+func newOpenSession(t *testing.T, dir string) *Session {
+	t.Helper()
 	sess, err := New("sess-1", dir)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sess.Close(StatusCompleted)) })
+	return sess
+}
+
+func TestRecordProcessIdentity_WrittenAtSpawnWithoutClose(t *testing.T) {
+	dir := t.TempDir()
+	sess := newOpenSession(t, dir)
 
 	// Mixed clients across roles, recorded at spawn.
 	require.NoError(t, sess.RecordProcessIdentity("coordinator", client.CLIIdentity(client.ClientClaude)))
@@ -64,7 +73,7 @@ func TestRecordProcessIdentity_WrittenAtSpawnWithoutClose(t *testing.T) {
 	require.NoError(t, sess.RecordProcessIdentity("worker-2", client.CLIIdentity(client.ClientAmp)))
 	require.NoError(t, sess.RecordProcessIdentity("observer", client.CLIIdentity(client.ClientGemini)))
 
-	// The session is never closed (as if perles were killed): the fields are already on disk.
+	// The session is still open (as if perles were killed): the fields are already on disk.
 	meta, err := Load(dir)
 	require.NoError(t, err)
 	require.Equal(t, "claude", meta.CoordinatorClientType)
@@ -124,8 +133,7 @@ func TestRecordProcessIdentity_SurvivesLaterSavesAndClose(t *testing.T) {
 
 func TestRecordProcessIdentity_ChangedIdentityClearsSessionRef(t *testing.T) {
 	dir := t.TempDir()
-	sess, err := New("sess-1", dir)
-	require.NoError(t, err)
+	sess := newOpenSession(t, dir)
 
 	require.NoError(t, sess.RecordProcessIdentity("coordinator", client.CLIIdentity(client.ClientCodex)))
 	require.NoError(t, sess.RecordProcessIdentity("worker-1", client.CLIIdentity(client.ClientCodex)))
@@ -456,8 +464,7 @@ func TestPlanResumeClients_NoBackfillWithoutRefOrWithOwnIdentity(t *testing.T) {
 func TestRecordProcessIdentity_FirstRecordKeepsRef(t *testing.T) {
 	// Backfilling a pre-A3b process: its ref belongs to the client it resumes with, keep it.
 	dir := t.TempDir()
-	sess, err := New("sess-1", dir)
-	require.NoError(t, err)
+	sess := newOpenSession(t, dir)
 	require.NoError(t, sess.NotifySessionRef("coordinator", "coord-ref", ""))
 	sess.addWorker("worker-1", sess.StartTime, "/w")
 	require.NoError(t, sess.SetWorkerSessionRef("worker-1", "w1-ref", "/w"))
@@ -478,8 +485,7 @@ func TestRecordProcessIdentity_FirstRecordKeepsRef(t *testing.T) {
 
 func TestRecordFreshProcessSession_AlwaysClearsRef(t *testing.T) {
 	dir := t.TempDir()
-	sess, err := New("sess-1", dir)
-	require.NoError(t, err)
+	sess := newOpenSession(t, dir)
 	require.NoError(t, sess.NotifySessionRef("coordinator", "foreign-coord", ""))
 	sess.addWorker("worker-1", sess.StartTime, "/w")
 	require.NoError(t, sess.SetWorkerSessionRef("worker-1", "foreign-w1", "/w"))
@@ -500,8 +506,7 @@ func TestRecordFreshProcessSession_AlwaysClearsRef(t *testing.T) {
 
 func TestRecordProcessIdentity_EmptyClientTypeIsNotRecorded(t *testing.T) {
 	dir := t.TempDir()
-	sess, err := New("sess-1", dir)
-	require.NoError(t, err)
+	sess := newOpenSession(t, dir)
 	require.NoError(t, sess.NotifySessionRef("coordinator", "coord-ref", ""))
 
 	empty := client.ProcessIdentity{Transport: client.TransportCLI}

@@ -6,6 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
+)
+
+// On Windows a rename fails while another process has the target open, so it is
+// retried every renameRetryDelay for up to renameRetryTimeout.
+const (
+	renameRetryDelay   = 5 * time.Millisecond
+	renameRetryTimeout = 2 * time.Second
 )
 
 // WriteFile replaces path with data through a temp file in the same directory
@@ -39,9 +47,22 @@ func WriteFile(path string, data []byte) error {
 	if err := temp.Close(); err != nil {
 		return fail("closing temp file: %w", err)
 	}
-	if err := os.Rename(tempPath, path); err != nil { //nolint:gosec // callers pass a path under a trusted work dir
+	if err := rename(tempPath, path); err != nil {
 		_ = os.Remove(tempPath) //nolint:gosec // tempPath is from os.CreateTemp
 		return fmt.Errorf("renaming temp file: %w", err)
 	}
 	return nil
+}
+
+// rename renames from to to, retrying while another process has to open (see
+// IsSharingError).
+func rename(from, to string) error {
+	deadline := time.Now().Add(renameRetryTimeout)
+	for {
+		err := os.Rename(from, to) //nolint:gosec // callers pass a path under a trusted work dir
+		if !IsSharingError(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(renameRetryDelay)
+	}
 }
