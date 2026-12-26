@@ -48,15 +48,7 @@ func spawnProcess(ctx context.Context, cfg Config, isResume bool) (*Process, err
 	}
 
 	args := buildArgs(cfg, isResume)
-
-	// Build environment variables for MCP config
-	// OPENCODE_CONFIG_CONTENT allows per-process MCP config without file conflicts
-	var env []string
-	if cfg.MCPConfig != "" {
-		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfg.MCPConfig)
-	}
-	// Append common environment variables (BEADS_DIR if set)
-	env = append(env, client.BuildEnvVars(client.Config{BeadsDir: cfg.BeadsDir})...)
+	env := buildEnv(cfg)
 
 	base, err := client.NewSpawnBuilder(ctx).
 		WithExecutable(execPath, args).
@@ -73,6 +65,17 @@ func spawnProcess(ctx context.Context, cfg Config, isResume bool) (*Process, err
 	}
 
 	return &Process{BaseProcess: base}, nil
+}
+
+// buildEnv returns the extra environment variables for an opencode process.
+// OPENCODE_CONFIG_CONTENT carries the MCP config, so each process gets its own
+// config without file conflicts; BEADS_DIR is added when set.
+func buildEnv(cfg Config) []string {
+	var env []string
+	if cfg.MCPConfig != "" {
+		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfg.MCPConfig)
+	}
+	return append(env, client.BuildEnvVars(client.Config{BeadsDir: cfg.BeadsDir})...)
 }
 
 // SessionID returns the session ID (may be empty until first event with sessionID is received).

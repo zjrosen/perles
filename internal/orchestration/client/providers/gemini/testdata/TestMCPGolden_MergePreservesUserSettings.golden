@@ -1,0 +1,18 @@
+{
+  "general": {
+    "vimMode": true
+  },
+  "mcpServers": {
+    "perles-worker": {
+      "httpUrl": "http://localhost:8467/worker/worker-7"
+    },
+    "user-server": {
+      "args": [
+        "-y",
+        "user-mcp"
+      ],
+      "command": "npx"
+    }
+  },
+  "theme": "Dracula"
+}

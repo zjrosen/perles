@@ -84,6 +84,12 @@ test-update:
 		./internal/mode/dashboard/... \
 		./internal/mode/search/... \
 		./internal/mode/playground/... \
+		./internal/orchestration/client/providers/amp/... \
+		./internal/orchestration/client/providers/claude/... \
+		./internal/orchestration/client/providers/codex/... \
+		./internal/orchestration/client/providers/cursor/... \
+		./internal/orchestration/client/providers/gemini/... \
+		./internal/orchestration/client/providers/opencode/... \
 		-update
 
 # Run linter (requires golangci-lint)

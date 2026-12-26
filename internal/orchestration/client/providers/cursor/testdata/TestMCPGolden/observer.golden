@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "perles-observer": {
+      "url": "http://localhost:8467/observer"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+OPENCODE_CONFIG_CONTENT={"mcp":{"perles-observer":{"type":"remote","url":"http://localhost:8467/observer"}},"permission":{"*":{"*":"allow"}}}

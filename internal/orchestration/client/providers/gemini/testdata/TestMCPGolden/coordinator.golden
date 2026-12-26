@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "perles-orchestrator": {
+      "httpUrl": "http://localhost:8467/mcp"
+    }
+  }
+}
