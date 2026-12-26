@@ -51,6 +51,10 @@ type StopOptions struct {
 
 // Supervisor handles workflow lifecycle operations.
 // It manages starting, pausing, resuming, and stopping workflow instances.
+//
+// Each method checks the workflow's state and then acts on it, so callers serialize the calls
+// for one workflow by holding its lifecycle lock (lockWorkflow) across them, as the control
+// plane and the recovery executor do.
 type Supervisor interface {
 	// AllocateResources prepares a workflow for execution.
 	// Creates infrastructure, MCP server, session, and stores resources on the instance.

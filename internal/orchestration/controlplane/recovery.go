@@ -161,8 +161,7 @@ func (e *defaultRecoveryExecutor) ExecuteRecovery(ctx context.Context, id Workfl
 	}
 
 	// Get the workflow instance
-	inst, ok := e.workflowProvider.Get(id)
-	if !ok {
+	if _, ok := e.workflowProvider.Get(id); !ok {
 		return fmt.Errorf("workflow not found: %s", id)
 	}
 
@@ -171,20 +170,10 @@ func (e *defaultRecoveryExecutor) ExecuteRecovery(ctx context.Context, id Workfl
 		WithRecoveryAction(action.String()).
 		WithDetails(fmt.Sprintf("Starting %s recovery", action)))
 
-	// Execute the recovery action
-	var err error
-	switch action {
-	case RecoveryNudge:
-		err = e.executeNudge(ctx, inst)
-	case RecoveryReplace:
-		err = e.executeReplace(ctx, inst)
-	case RecoveryPause:
-		err = e.executePause(ctx, inst)
-	case RecoveryFail:
-		err = e.executeFail(ctx, inst)
-	default:
-		err = fmt.Errorf("unhandled recovery action: %s", action)
-	}
+	// Execute the recovery action under the workflow's lifecycle lock, so it cannot interleave
+	// with a user pause, resume or stop (or another recovery). Events are emitted outside it:
+	// their callback must not run under the lock.
+	err := e.executeLocked(ctx, id, action)
 
 	// Emit success or failure event
 	if err != nil {
@@ -201,11 +190,40 @@ func (e *defaultRecoveryExecutor) ExecuteRecovery(ctx context.Context, id Workfl
 	return nil
 }
 
+// executeLocked runs a recovery action holding the workflow's lifecycle lock. The instance
+// is fetched again once the lock is held, and each action checks the state it requires then:
+// an operation that ran while this one waited (a stop, a pause) may have changed it.
+func (e *defaultRecoveryExecutor) executeLocked(ctx context.Context, id WorkflowID, action RecoveryAction) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	inst, ok := e.workflowProvider.Get(id)
+	if !ok {
+		return fmt.Errorf("workflow not found: %s", id)
+	}
+
+	switch action {
+	case RecoveryNudge:
+		return e.executeNudge(ctx, inst)
+	case RecoveryReplace:
+		return e.executeReplace(ctx, inst)
+	case RecoveryPause:
+		return e.executePause(ctx, inst)
+	case RecoveryFail:
+		return e.executeFail(ctx, inst)
+	default:
+		return fmt.Errorf("unhandled recovery action: %s", action)
+	}
+}
+
 // executeNudge sends a gentle reminder message to the coordinator.
 func (e *defaultRecoveryExecutor) executeNudge(ctx context.Context, inst *WorkflowInstance) error {
 	// Workflow must be running to nudge
 	if state := inst.CurrentState(); state != WorkflowRunning {
-		return fmt.Errorf("cannot nudge workflow in state %s", state)
+		return fmt.Errorf("%w: cannot nudge workflow in state %s", ErrInvalidState, state)
 	}
 
 	// Get command submitter
@@ -253,7 +271,7 @@ If you are still unsure how to proceed then you MUST call the notify_user tool a
 func (e *defaultRecoveryExecutor) executeReplace(ctx context.Context, inst *WorkflowInstance) error {
 	// Workflow must be running to replace coordinator
 	if state := inst.CurrentState(); state != WorkflowRunning {
-		return fmt.Errorf("cannot replace coordinator in workflow state %s", state)
+		return fmt.Errorf("%w: cannot replace coordinator in workflow state %s", ErrInvalidState, state)
 	}
 
 	// Get command submitter
@@ -286,7 +304,7 @@ func (e *defaultRecoveryExecutor) executePause(ctx context.Context, inst *Workfl
 	if e.supervisor == nil {
 		// Legacy behavior for backward compatibility
 		if state := inst.CurrentState(); state != WorkflowRunning {
-			return fmt.Errorf("cannot pause workflow in state %s", state)
+			return fmt.Errorf("%w: cannot pause workflow in state %s", ErrInvalidState, state)
 		}
 		if err := inst.TransitionTo(WorkflowPaused); err != nil {
 			return fmt.Errorf("transitioning to paused: %w", err)
@@ -307,7 +325,7 @@ func (e *defaultRecoveryExecutor) executePause(ctx context.Context, inst *Workfl
 func (e *defaultRecoveryExecutor) executeFail(_ context.Context, inst *WorkflowInstance) error {
 	// Workflow must be in a non-terminal state
 	if state := inst.CurrentState(); state.IsTerminal() {
-		return fmt.Errorf("cannot fail workflow already in terminal state %s", state)
+		return fmt.Errorf("%w: cannot fail workflow already in terminal state %s", ErrInvalidState, state)
 	}
 
 	// Transition to failed state

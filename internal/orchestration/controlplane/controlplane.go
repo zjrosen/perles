@@ -192,6 +192,12 @@ func (cp *defaultControlPlane) Create(ctx context.Context, spec WorkflowSpec) (W
 
 // Start transitions a pending workflow to running.
 func (cp *defaultControlPlane) Start(ctx context.Context, id WorkflowID) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	// Get workflow from registry
 	inst, ok := cp.registry.Get(id)
 	if !ok {
@@ -255,6 +261,16 @@ func (cp *defaultControlPlane) Start(ctx context.Context, id WorkflowID) error {
 // Pause suspends a running workflow, stopping all processes and clearing queues.
 // The infrastructure remains allocated for potential resumption.
 func (cp *defaultControlPlane) Pause(ctx context.Context, id WorkflowID) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return cp.pauseLocked(ctx, id)
+}
+
+// pauseLocked is Pause for a caller that holds the workflow's lifecycle lock.
+func (cp *defaultControlPlane) pauseLocked(ctx context.Context, id WorkflowID) error {
 	// Get workflow from registry
 	inst, ok := cp.registry.Get(id)
 	if !ok {
@@ -302,7 +318,14 @@ func (cp *defaultControlPlane) Pause(ctx context.Context, id WorkflowID) error {
 // For "cold resume" (workflow loaded from SQLite without runtime infrastructure),
 // this method first allocates resources before resuming the coordinator.
 func (cp *defaultControlPlane) Resume(ctx context.Context, id WorkflowID) error {
-	// Get workflow from registry
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	// Get workflow from registry. Under the lifecycle lock this is the instance a Resume that
+	// ran before this one attached, so a second cold resume sees the running workflow.
 	inst, ok := cp.registry.Get(id)
 	if !ok {
 		return ErrWorkflowNotFound
@@ -361,6 +384,16 @@ func (cp *defaultControlPlane) Resume(ctx context.Context, id WorkflowID) error 
 
 // Complete marks a workflow as completed and persists the final state.
 func (cp *defaultControlPlane) Complete(ctx context.Context, id WorkflowID) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return cp.completeLocked(id)
+}
+
+// completeLocked is Complete for a caller that holds the workflow's lifecycle lock.
+func (cp *defaultControlPlane) completeLocked(id WorkflowID) error {
 	// Get workflow from registry
 	inst, ok := cp.registry.Get(id)
 	if !ok {
@@ -400,6 +433,16 @@ func (cp *defaultControlPlane) Complete(ctx context.Context, id WorkflowID) erro
 
 // Fail marks a workflow as failed and persists the final state.
 func (cp *defaultControlPlane) Fail(ctx context.Context, id WorkflowID) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return cp.failLocked(id)
+}
+
+// failLocked is Fail for a caller that holds the workflow's lifecycle lock.
+func (cp *defaultControlPlane) failLocked(id WorkflowID) error {
 	// Get workflow from registry
 	inst, ok := cp.registry.Get(id)
 	if !ok {
@@ -441,17 +484,34 @@ func (cp *defaultControlPlane) Fail(ctx context.Context, id WorkflowID) error {
 // This transitions the workflow to Failed state, which is a terminal state.
 // For running workflows, it first pauses them to persist state for cold resume,
 // then proceeds with full shutdown.
+//
+// A workflow that reached a terminal state while the stop waited for the lifecycle lock
+// (completed, or failed by recovery) is left alone: there is nothing to stop.
 func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, opts StopOptions) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	// Get workflow from registry
 	inst, ok := cp.registry.Get(id)
 	if !ok {
 		return ErrWorkflowNotFound
 	}
 
+	state := inst.CurrentState()
+	if state.IsTerminal() {
+		log.Debug(log.CatOrch, "Workflow already stopped", "workflowID", id, "state", state)
+		// A completion or recovery failure leaves the forwarder attached; stop it here.
+		cp.eventBus.DetachWorkflow(id)
+		return nil
+	}
+
 	// For running workflows, pause first to persist state for potential cold resume
 	// This updates the registry with runtime metrics and paused state
-	if inst.CurrentState() == WorkflowRunning {
-		if pauseErr := cp.Pause(ctx, id); pauseErr != nil {
+	if state == WorkflowRunning {
+		if pauseErr := cp.pauseLocked(ctx, id); pauseErr != nil {
 			// Log but continue with shutdown - we still want to release resources
 			log.Debug(log.CatOrch, "Failed to pause workflow before shutdown",
 				"workflowID", id, "error", pauseErr)
@@ -489,14 +549,39 @@ func copyFromInstance(inst *WorkflowInstance, apply func(w *WorkflowInstance, sn
 	}
 }
 
-// handleLifecycleEvent handles lifecycle events from the event bus.
-// This is called synchronously when a lifecycle event is detected.
+// handleLifecycleEvent handles lifecycle events from the event bus. It is called on the
+// workflow's event forwarding goroutine, which must keep draining the workflow's events (a
+// full subscription drops them), so it does not wait for the lifecycle lock there: the
+// completion or failure runs on its own goroutine once the lock is free. The state is checked
+// under the lock, so a completion signalled while a stop or pause ran sees the state that
+// operation left (a stopped workflow is not completed afterwards).
 func (cp *defaultControlPlane) handleLifecycleEvent(inst *WorkflowInstance, event ControlPlaneEvent) {
 	switch event.Type {
+	case EventWorkflowCompleted, EventWorkflowFailed:
+	default:
+		return
+	}
+	log.SafeGo(fmt.Sprintf("controlplane.lifecycleEvent[%s]", inst.ID), func() {
+		cp.applyLifecycleEvent(inst, event.Type)
+	})
+}
+
+// applyLifecycleEvent completes or fails the workflow for a lifecycle event, holding its
+// lifecycle lock.
+func (cp *defaultControlPlane) applyLifecycleEvent(inst *WorkflowInstance, eventType EventType) {
+	release, err := lockWorkflow(context.Background(), inst.ID)
+	if err != nil {
+		log.Error(log.CatOrch, "Failed to lock workflow for lifecycle event",
+			"workflowID", inst.ID, "event", eventType, "error", err)
+		return
+	}
+	defer release()
+
+	switch eventType {
 	case EventWorkflowCompleted:
-		// Complete the workflow via the standard Complete() method
+		// Complete the workflow via the standard Complete() path
 		if inst.CurrentState().CanTransitionTo(WorkflowCompleted) {
-			if err := cp.Complete(context.Background(), inst.ID); err != nil {
+			if err := cp.completeLocked(inst.ID); err != nil {
 				log.Error(log.CatOrch, "Failed to complete workflow",
 					"workflowID", inst.ID, "error", err)
 			} else {
@@ -506,9 +591,9 @@ func (cp *defaultControlPlane) handleLifecycleEvent(inst *WorkflowInstance, even
 		}
 
 	case EventWorkflowFailed:
-		// Fail the workflow via the standard Fail() method
+		// Fail the workflow via the standard Fail() path
 		if inst.CurrentState().CanTransitionTo(WorkflowFailed) {
-			if err := cp.Fail(context.Background(), inst.ID); err != nil {
+			if err := cp.failLocked(inst.ID); err != nil {
 				log.Error(log.CatOrch, "Failed to fail workflow",
 					"workflowID", inst.ID, "error", err)
 			} else {
@@ -538,8 +623,14 @@ func (cp *defaultControlPlane) Registry() Registry {
 	return cp.registry
 }
 
-// Archive marks a workflow as archived.
+// Archive marks a workflow as archived. It takes the workflow's lifecycle lock so it cannot
+// drop the runtime of a workflow that a concurrent cold Resume is attaching.
 func (cp *defaultControlPlane) Archive(ctx context.Context, id WorkflowID) error {
+	release, err := lockWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return cp.registry.Archive(id)
 }
 

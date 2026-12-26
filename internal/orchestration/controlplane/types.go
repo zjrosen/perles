@@ -226,7 +226,9 @@ func (s *WorkflowSpec) Validate() error {
 //
 // Lock ordering: mu is a leaf lock. Nothing is called while it is held, so it may be taken
 // under a registry's lock (Registry.Update, List, Count) but no other lock is ever taken
-// under it.
+// under it. Lifecycle operations are serialized separately, by the per-workflow lifecycle
+// lock (see workflowLifecycles), which is held across their I/O and taken before the others:
+// lifecycle lock -> registry lock -> mu.
 type WorkflowInstance struct {
 	// mu guards the status fields listed above.
 	mu sync.RWMutex
@@ -486,7 +488,8 @@ func (w *WorkflowInstance) setLocked(locked bool) {
 }
 
 // TransitionTo attempts to transition the workflow to the target state.
-// Returns an error if the transition is not valid from the current state.
+// Returns an error wrapping ErrInvalidState if the transition is not valid from the current
+// state.
 func (w *WorkflowInstance) TransitionTo(target WorkflowState) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -496,7 +499,7 @@ func (w *WorkflowInstance) TransitionTo(target WorkflowState) error {
 // transitionLocked is TransitionTo for a caller that holds mu.
 func (w *WorkflowInstance) transitionLocked(target WorkflowState) error {
 	if !w.State.CanTransitionTo(target) {
-		return fmt.Errorf("invalid state transition from %s to %s", w.State, target)
+		return fmt.Errorf("%w: invalid state transition from %s to %s", ErrInvalidState, w.State, target)
 	}
 	w.State = target
 	w.UpdatedAt = time.Now()
