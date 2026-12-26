@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -230,20 +231,17 @@ func (b *SpawnBuilder) Build() (*BaseProcess, error) {
 		}
 	}
 
-	// Create stdout pipe
-	var err error
-	stdout, err = cmd.StdoutPipe()
+	// Create the stdout and stderr pipes. They are os.Pipes the process
+	// owns rather than cmd.StdoutPipe/StderrPipe: cmd.Wait closes those as soon
+	// as the CLI exits, which can drop the last lines it wrote before exiting.
+	// waitForCompletion closes these once the readers reach EOF.
+	stdoutW, stderrW, err := b.outputPipes(&stdout, &stderr)
 	if err != nil {
 		cleanup()
-		return nil, fmt.Errorf("spawn builder: failed to create stdout pipe: %w", err)
+		return nil, err
 	}
-
-	// Create stderr pipe
-	stderr, err = cmd.StderrPipe()
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("spawn builder: failed to create stderr pipe: %w", err)
-	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	// Build BaseProcess options
 	opts := []BaseProcessOption{
@@ -288,10 +286,16 @@ func (b *SpawnBuilder) Build() (*BaseProcess, error) {
 		"env", strings.Join(b.env, " "),
 		"workDir", b.workDir)
 
-	// Start the process
-	if err := cmd.Start(); err != nil {
+	// Start the process. The child has its own copies of the write ends;
+	// the parent's must be closed so the readers see EOF once it exits.
+	startErr := cmd.Start()
+	if closeErr := closeWriteEnds(stdoutW, stderrW); closeErr != nil {
+		log.Debug(log.CatOrch, "closing parent pipe write ends failed",
+			"subsystem", b.providerName, "error", closeErr)
+	}
+	if startErr != nil {
 		cleanup()
-		return nil, fmt.Errorf("spawn builder: failed to start %s process: %w", b.providerName, err)
+		return nil, fmt.Errorf("spawn builder: failed to start %s process: %w", b.providerName, startErr)
 	}
 
 	t, err := proctree.Attach(cmd)
@@ -316,4 +320,35 @@ func (b *SpawnBuilder) Build() (*BaseProcess, error) {
 	bp.StartGoroutines()
 
 	return bp, nil
+}
+
+// outputPipes creates the stdout and stderr pipes, storing the read ends in
+// stdout and stderr (so Build's cleanup closes them) and returning the write
+// ends for the child.
+func (b *SpawnBuilder) outputPipes(stdout, stderr *io.ReadCloser) (stdoutW, stderrW *os.File, err error) {
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("spawn builder: failed to create stdout pipe: %w", err)
+	}
+	*stdout = stdoutR
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		if closeErr := stdoutW.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+		return nil, nil, fmt.Errorf("spawn builder: failed to create stderr pipe: %w", err)
+	}
+	*stderr = stderrR
+	return stdoutW, stderrW, nil
+}
+
+// closeWriteEnds closes the parent's copies of the pipe write ends.
+func closeWriteEnds(files ...*os.File) error {
+	var errs []error
+	for _, f := range files {
+		if err := f.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

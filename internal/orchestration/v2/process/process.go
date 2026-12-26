@@ -118,6 +118,9 @@ func NewDormant(id string, role repository.ProcessRole, sessionID string, submit
 // Start launches the event loop goroutine.
 // The goroutine processes AI events and submits a ProcessTurnCompleteCommand when done.
 func (p *Process) Start() {
+	p.mu.Lock()
+	p.resetTurnStateLocked()
+	p.mu.Unlock()
 	go p.eventLoop()
 }
 
@@ -154,9 +157,7 @@ func (p *Process) Resume(proc client.HeadlessProcess) {
 
 	p.mu.Lock()
 	p.proc = proc
-	// Errors belong to a single turn: without this, an error from the previous turn
-	// would mark every later turn as failed.
-	p.lastError = nil
+	p.resetTurnStateLocked()
 	// Create fresh context and done channel for the new event loop
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 	p.eventDone = make(chan struct{})
@@ -174,13 +175,9 @@ func (p *Process) Resume(proc client.HeadlessProcess) {
 func (p *Process) eventLoop() {
 	defer close(p.eventDone)
 
-	p.mu.Lock()
+	p.mu.RLock()
 	proc := p.proc
-	// Capture session ID at turn start for rollback on failure.
-	// If Claude can't find the session, it emits init with a new session ID
-	// then exits with error. We need to rollback to the previous valid session.
-	p.sessionIDAtTurnStart = p.sessionID
-	p.mu.Unlock()
+	p.mu.RUnlock()
 
 	if proc == nil {
 		return
@@ -217,6 +214,19 @@ func (p *Process) eventLoop() {
 	}
 
 	p.handleProcessComplete()
+}
+
+// resetTurnStateLocked resets the per-turn state when a turn starts (D4): in
+// Start for the first turn and in Resume for every later one, before the event
+// loop runs. p.mu must be held.
+func (p *Process) resetTurnStateLocked() {
+	// Errors belong to a single turn: without this, an error from the previous
+	// turn would mark every later turn as failed.
+	p.lastError = nil
+	// Capture session ID at turn start for rollback on failure.
+	// If Claude can't find the session, it emits init with a new session ID
+	// then exits with error. We need to rollback to the previous valid session.
+	p.sessionIDAtTurnStart = p.sessionID
 }
 
 // handleOutputEvent processes a single output event from the AI process.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -17,6 +18,22 @@ import (
 
 // ErrTimeout is returned when a process exceeds its configured timeout.
 var ErrTimeout = fmt.Errorf("process timed out")
+
+// MaxOutputLineBytes is the longest stdout line a CLI may write, not counting
+// its "\n" or "\r\n" terminator. A line of exactly MaxOutputLineBytes is
+// accepted; one byte more fails the turn with ErrOutputLineTooLarge.
+const MaxOutputLineBytes = 1024 * 1024
+
+// ErrOutputLineTooLarge fails a turn whose CLI wrote a stdout line longer than
+// MaxOutputLineBytes. The CLI's process tree is stopped: the rest of the turn's
+// output cannot be read, so the turn fails instead of being silently truncated.
+var ErrOutputLineTooLarge = errors.New("output line too large")
+
+// outputDrainTimeout bounds how long waitForCompletion waits for stdout and
+// stderr to reach EOF once the CLI has exited and its tree was released. A
+// descendant that escaped the tree could hold the pipes open forever; after
+// this the read ends are closed.
+const outputDrainTimeout = 5 * time.Second
 
 // ParseEventFunc parses a JSON line from stdout into an OutputEvent.
 // Each provider implements this to handle their specific JSON format.
@@ -118,6 +135,17 @@ type BaseProcess struct {
 	// releaseTree ends whatever the CLI left running in its process tree once
 	// the CLI has exited. Set by SpawnBuilder; nil for a bare NewBaseProcess.
 	releaseTree func() error
+
+	// outputErr is set (under mu) when parseOutput must fail the turn, e.g.
+	// on ErrOutputLineTooLarge. It takes precedence over the exit status.
+	outputErr error
+
+	// lastEventAt is when the last stdout line was read (zero if none yet),
+	// guarded by mu. A time.Time keeps its monotonic reading; see LastEventTime.
+	lastEventAt time.Time
+
+	// drainTimeout is outputDrainTimeout, shortened by tests.
+	drainTimeout time.Duration
 }
 
 // NewBaseProcess creates a new BaseProcess with the given configuration.
@@ -144,6 +172,7 @@ func NewBaseProcess(
 		providerName: "base", // default, should be overridden
 		stderrDone:   make(chan struct{}),
 		stdoutDone:   make(chan struct{}),
+		drainTimeout: outputDrainTimeout,
 	}
 
 	// Apply functional options
@@ -211,6 +240,17 @@ func (bp *BaseProcess) SessionRef() string {
 	bp.mu.RLock()
 	defer bp.mu.RUnlock()
 	return bp.sessionRef
+}
+
+// LastEventTime returns when the CLI last wrote a stdout line, or the zero
+// time if it has written none. Every line counts, including empty lines and
+// ones the parser skips or cannot parse: it is a liveness signal for an
+// idle-turn watchdog. The time carries its monotonic clock reading, so
+// time.Since(LastEventTime()) is safe against wall-clock changes. Thread-safe.
+func (bp *BaseProcess) LastEventTime() time.Time {
+	bp.mu.RLock()
+	defer bp.mu.RUnlock()
+	return bp.lastEventAt
 }
 
 // Stdin returns the stdin writer, or nil if not configured.
@@ -349,18 +389,29 @@ func (bp *BaseProcess) StartGoroutines() {
 // parseOutput reads stdout and parses stream-json events.
 // It calls parseEventFn for each line and extractSessionFn for EVERY event
 // to support OpenCode's pattern of capturing session ID from any event.
+// A line longer than MaxOutputLineBytes fails the turn (failOutput).
 func (bp *BaseProcess) parseOutput() {
 	defer bp.wg.Done()
 	defer close(bp.stdoutDone)
 	defer close(bp.events)
 
 	scanner := bufio.NewScanner(bp.stdout)
-	// Increase buffer size for large outputs (64KB initial, 1MB max)
+	// 64KB initial buffer. The maximum leaves room for a "\r\n" terminator
+	// after a MaxOutputLineBytes line; anything longer is caught below, either
+	// by the length check or as bufio.ErrTooLong.
 	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, 1024*1024)
+	scanner.Buffer(buf, MaxOutputLineBytes+2)
 
 	for scanner.Scan() {
 		line := scanner.Bytes()
+		if len(line) > MaxOutputLineBytes {
+			bp.failOutput(fmt.Errorf("%s: %w: a stdout line of %d bytes exceeds the %d-byte limit",
+				bp.providerName, ErrOutputLineTooLarge, len(line), MaxOutputLineBytes))
+			return
+		}
+		bp.mu.Lock()
+		bp.lastEventAt = time.Now()
+		bp.mu.Unlock()
 		if len(line) == 0 {
 			continue
 		}
@@ -416,6 +467,11 @@ func (bp *BaseProcess) parseOutput() {
 	if err := scanner.Err(); err != nil {
 		log.Debug(log.CatOrch, "scanner error",
 			"subsystem", bp.providerName, "error", err)
+		if errors.Is(err, bufio.ErrTooLong) {
+			bp.failOutput(fmt.Errorf("%s: %w: a stdout line exceeds the %d-byte limit",
+				bp.providerName, ErrOutputLineTooLarge, MaxOutputLineBytes))
+			return
+		}
 		// Don't send scanner errors for expected conditions:
 		// - Context done (timeout/cancellation killed the process)
 		// - Pipe closed errors (process exited normally)
@@ -425,6 +481,23 @@ func (bp *BaseProcess) parseOutput() {
 			bp.SendError(fmt.Errorf("stdout scanner error: %w", err))
 		}
 	}
+}
+
+// failOutput fails the turn with err: stdout can no longer be read, so the
+// CLI's process tree is stopped (it would otherwise block on a full pipe) and
+// waitForCompletion reports err instead of the exit status. A Cancel takes
+// precedence whenever it comes, before failOutput or after it while the tree
+// is still stopping: the process ends StatusCancelled and err is not sent,
+// as for any cancelled turn.
+func (bp *BaseProcess) failOutput(err error) {
+	log.Debug(log.CatOrch, "failing turn on output error",
+		"subsystem", bp.providerName, "error", err)
+	bp.mu.Lock()
+	if bp.outputErr == nil {
+		bp.outputErr = err
+	}
+	bp.mu.Unlock()
+	bp.cancelFunc()
 }
 
 // isPipeClosedError checks if the error is due to the pipe being closed,
@@ -480,10 +553,11 @@ func (bp *BaseProcess) waitForCompletion() {
 
 	// Wait for both output parsers to complete before accessing shared state
 	// or closing the errors channel. This prevents:
-	// 1. Reading stderrLines before parseStderr has captured all output
-	// 2. Closing errors channel while parseOutput might still call SendError
-	<-bp.stderrDone
-	<-bp.stdoutDone
+	// 1. Losing the last output lines: the pipes are ours, not cmd's, so Wait
+	//    does not close them under the readers; they read to EOF
+	// 2. Reading stderrLines before parseStderr has captured all output
+	// 3. Closing errors channel while parseOutput might still call SendError
+	bp.drainOutput()
 
 	// Determine status and error to send (if any) while holding lock
 	bp.mu.Lock()
@@ -496,6 +570,16 @@ func (bp *BaseProcess) waitForCompletion() {
 	}
 
 	var errToSend error
+
+	// An output failure (ErrOutputLineTooLarge) cancelled the context and
+	// killed the CLI; report it, not the timeout or kill status it caused.
+	if bp.outputErr != nil {
+		bp.status = StatusFailed
+		errToSend = bp.outputErr
+		bp.mu.Unlock()
+		bp.SendError(errToSend)
+		return
+	}
 
 	// Check for timeout using errors.Is()
 	if errors.Is(bp.ctx.Err(), context.DeadlineExceeded) {
@@ -523,5 +607,50 @@ func (bp *BaseProcess) waitForCompletion() {
 	// Send error outside of lock to avoid deadlock with SendError's RLock
 	if errToSend != nil {
 		bp.SendError(errToSend)
+	}
+}
+
+// drainOutput waits for parseOutput and parseStderr to reach EOF, then closes
+// the read ends. The writers are all gone once the CLI has exited and its tree
+// was released, so EOF comes as soon as the buffered output is read; if a
+// process outside the tree still holds a pipe after drainTimeout, the read
+// ends are closed to unblock the readers.
+func (bp *BaseProcess) drainOutput() {
+	timer := time.NewTimer(bp.drainTimeout)
+	defer timer.Stop()
+	stdoutDone, stderrDone := bp.stdoutDone, bp.stderrDone
+	for stdoutDone != nil || stderrDone != nil {
+		select {
+		case <-stdoutDone:
+			stdoutDone = nil
+		case <-stderrDone:
+			stderrDone = nil
+		case <-timer.C:
+			// Output still unread in the pipes is discarded; its size is not
+			// known without reading it, which is what timed out.
+			log.Warn(log.CatOrch, "CLI output still open after the CLI exited; closing it and discarding any unread output",
+				"subsystem", bp.providerName, "timeout", bp.drainTimeout,
+				"stdoutOpen", stdoutDone != nil, "stderrOpen", stderrDone != nil)
+			bp.closeOutput()
+			<-bp.stdoutDone
+			<-bp.stderrDone
+			return
+		}
+	}
+	bp.closeOutput()
+}
+
+// closeOutput closes the stdout and stderr read ends. Closing one twice (or
+// one cmd.Wait already closed, for a bare NewBaseProcess on cmd's pipes) is
+// not an error.
+func (bp *BaseProcess) closeOutput() {
+	for _, r := range []io.Closer{bp.stdout, bp.stderr} {
+		if r == nil {
+			continue
+		}
+		if err := r.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Debug(log.CatOrch, "closing CLI output failed",
+				"subsystem", bp.providerName, "error", err)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -2175,4 +2176,99 @@ func TestResume_DoesNotCarryErrorIntoNextTurn(t *testing.T) {
 	second := cmds[1].(*command.ProcessTurnCompleteCommand)
 	assert.True(t, second.Succeeded, "a clean turn should succeed after a failed one")
 	assert.NoError(t, second.Error)
+}
+
+// runTurn runs one turn of p on a mock process that emits events (and errs on
+// its Errors channel) and then exits with status, and returns its
+// turn-complete command.
+func runTurn(t *testing.T, p *Process, submitter *mockCommandSubmitter, first bool, status client.ProcessStatus, errs []error, evs ...client.OutputEvent) *command.ProcessTurnCompleteCommand {
+	t.Helper()
+	proc := newMockHeadlessProcess()
+	proc.status = status
+	for _, ev := range evs {
+		proc.events <- ev
+	}
+	for _, err := range errs {
+		proc.errors <- err
+	}
+	proc.Complete()
+	before := len(submitter.getSubmitted())
+	if first {
+		p.proc = proc
+		p.Start()
+	} else {
+		p.Resume(proc)
+	}
+	<-p.eventDone
+	cmds := submitter.getSubmitted()
+	require.Len(t, cmds, before+1)
+	cmd, ok := cmds[before].(*command.ProcessTurnCompleteCommand)
+	require.True(t, ok)
+	return cmd
+}
+
+func initEvent(sessionID string) client.OutputEvent {
+	return client.OutputEvent{Type: client.EventSystem, SubType: "init", SessionID: sessionID}
+}
+
+// D4: lastError and the session ID at turn start are reset when every turn
+// starts, not only once. Turn 3 fails after an init with a new session ID, so
+// it must roll back to the session the turn started with (turn 2's), not to a
+// value captured at an earlier turn start; and turn 4 must not inherit turn 3's
+// error.
+func TestEventLoop_ResetsPerTurnStateAtTurnStart(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	p := New("worker-1", repository.RoleWorker, nil, submitter, nil)
+
+	turn1 := runTurn(t, p, submitter, true, client.StatusCompleted, nil, initEvent("session-1"))
+	require.True(t, turn1.Succeeded)
+	require.Equal(t, "session-1", p.SessionID())
+
+	turn2 := runTurn(t, p, submitter, false, client.StatusCompleted, nil, initEvent("session-2"))
+	require.True(t, turn2.Succeeded)
+	require.Equal(t, "session-2", p.SessionID())
+
+	turnErr := errors.New("turn 3 failed")
+	turn3 := runTurn(t, p, submitter, false, client.StatusFailed, []error{turnErr}, initEvent("session-3"))
+	require.False(t, turn3.Succeeded)
+	require.ErrorIs(t, turn3.Error, turnErr)
+	require.Equal(t, "session-2", p.SessionID(), "rolls back to the session turn 3 started with")
+
+	turn4 := runTurn(t, p, submitter, false, client.StatusCompleted, nil)
+	require.True(t, turn4.Succeeded, "turn 3's error must not carry into turn 4")
+	require.NoError(t, turn4.Error)
+	require.Equal(t, "session-2", p.SessionID())
+}
+
+// D15: an oversize-line error from the client reaches the turn-complete
+// result, so the turn fails with ErrOutputLineTooLarge rather than as a crash.
+func TestEventLoop_OutputLineTooLargeReachesTurnComplete(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	p := New("worker-1", repository.RoleWorker, nil, submitter, nil)
+
+	lineErr := fmt.Errorf("claude: %w", client.ErrOutputLineTooLarge)
+	turn := runTurn(t, p, submitter, true, client.StatusFailed, []error{lineErr})
+	require.False(t, turn.Succeeded)
+	require.ErrorIs(t, turn.Error, client.ErrOutputLineTooLarge)
+}
+
+// D4: Start resets the per-turn state too, not only Resume, so the first turn
+// of a Process never starts with an error or a rollback target left from
+// before it. Before the fix, only Resume cleared lastError, so a stale error
+// failed the first turn.
+func TestStart_ResetsPerTurnState(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	p := New("worker-1", repository.RoleWorker, nil, submitter, nil)
+	p.lastError = errors.New("stale error from before the turn")
+	p.sessionIDAtTurnStart = "stale-session"
+	p.setSessionID("session-1")
+
+	turn := runTurn(t, p, submitter, true, client.StatusCompleted, nil)
+	require.True(t, turn.Succeeded, "a stale error must not fail the first turn")
+	require.NoError(t, turn.Error)
+
+	p.mu.RLock()
+	atStart := p.sessionIDAtTurnStart
+	p.mu.RUnlock()
+	require.Equal(t, "session-1", atStart, "the rollback target is the session the turn started with")
 }

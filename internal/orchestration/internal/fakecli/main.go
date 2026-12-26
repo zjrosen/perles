@@ -11,7 +11,12 @@
 //	-pid-log F    also append the ready line to F (the child too), and a
 //	              {"type":"forked","role":"child",...} line as soon as the
 //	              child is started
-//	-exit         exit 0 right after the ready line (a forked child stays)
+//	-lines N      after the ready line, print N lines {"type":"line","n":<i>}
+//	              (i from 1 to N)
+//	-line-bytes N after those, print one {"type":"big","pad":"xx..."} line of
+//	              exactly N bytes, not counting its "\n"
+//	-exit         exit 0 right after the ready line (a forked child stays),
+//	              or after the -lines/-line-bytes output
 //	-owner        act as a perles owner: start "fakecli -fork" (role "agent")
 //	              in its own process tree, marked with the owner's PID, the
 //	              way client.SpawnBuilder starts a CLI; on SIGHUP or SIGTERM
@@ -21,6 +26,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -28,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +50,8 @@ type options struct {
 	exit       bool
 	pidLog     string
 	detach     bool
+	lines      int
+	lineBytes  int
 }
 
 func main() {
@@ -55,6 +64,8 @@ func main() {
 	flag.StringVar(&o.pidLog, "pid-log", "", "file to append the ready line to")
 	flag.BoolVar(&o.exit, "exit", false, "exit right after the ready line")
 	flag.BoolVar(&o.detach, "detach", false, "drop an inherited owner marker first")
+	flag.IntVar(&o.lines, "lines", 0, "number of numbered lines to print after the ready line")
+	flag.IntVar(&o.lineBytes, "line-bytes", 0, "print one line of exactly this many bytes")
 	flag.Parse()
 
 	if o.detach {
@@ -110,6 +121,9 @@ func run(o options) error {
 	if err := appendLine(o.pidLog, string(ready)); err != nil {
 		return err
 	}
+	if err := writeOutput(o); err != nil {
+		return err
+	}
 	if o.exit {
 		return nil
 	}
@@ -126,6 +140,27 @@ func run(o options) error {
 		case <-time.After(time.Hour):
 		}
 	}
+}
+
+// writeOutput prints the -lines and -line-bytes output.
+func writeOutput(o options) error {
+	w := bufio.NewWriter(os.Stdout)
+	for i := 1; i <= o.lines; i++ {
+		if _, err := fmt.Fprintf(w, "{\"type\":\"line\",\"n\":%d}\n", i); err != nil {
+			return err
+		}
+	}
+	if o.lineBytes > 0 {
+		const head, tail = `{"type":"big","pad":"`, `"}`
+		pad := o.lineBytes - len(head) - len(tail)
+		if pad < 0 {
+			return fmt.Errorf("-line-bytes %d is shorter than an empty big line", o.lineBytes)
+		}
+		if _, err := fmt.Fprintf(w, "%s%s%s\n", head, strings.Repeat("x", pad), tail); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
 }
 
 func startChild(o options) (int, error) {
