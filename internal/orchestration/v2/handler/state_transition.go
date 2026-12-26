@@ -370,8 +370,17 @@ func (h *ReportVerdictHandler) handleVerdict(_ context.Context, verdictCmd *comm
 	var followUps []command.Command
 
 	// 4. Handle verdict
-	// The reviewer goes Idle on either verdict. Validate that before mutating the task (the
-	// task repository hands out its stored pointer) or saving either process.
+	// Validate both processes before mutating either of them or the task (the repositories
+	// hand out their stored pointers) and before any Save. A DENIED verdict moves the
+	// implementer to AddressingFeedback, which it may only enter from AwaitingReview or
+	// AddressingFeedback: an Idle (e.g. stopped) or Implementing implementer is left alone (D19).
+	if verdictCmd.Verdict == command.VerdictDenied {
+		if err := requirePhase(implementer, types.ErrProcessNotAwaitingReview,
+			events.ProcessPhaseAwaitingReview, events.ProcessPhaseAddressingFeedback); err != nil {
+			return nil, fmt.Errorf("implementer %s: %w", implementer.ID, err)
+		}
+	}
+	// The reviewer goes Idle on either verdict.
 	if err := setPhase(reviewer, events.ProcessPhaseIdle); err != nil {
 		return nil, err
 	}
@@ -386,9 +395,11 @@ func (h *ReportVerdictHandler) handleVerdict(_ context.Context, verdictCmd *comm
 		h.soundService.Play("deny", "review_verdict_deny")
 		task.Reviewer = "" // Clear reviewer so a new one can be assigned for re-review
 
-		// Update implementer to AddressingFeedback. This write has never been guarded (D19), so
-		// it stays unconditional and only logs a ValidTransitions violation.
-		setPhaseUnguarded(implementer, events.ProcessPhaseAddressingFeedback)
+		// Update implementer to AddressingFeedback. Its phase was checked above, and both
+		// allowed phases have this edge, so setPhase only fails if the table changes.
+		if err := setPhase(implementer, events.ProcessPhaseAddressingFeedback); err != nil {
+			return nil, err
+		}
 		// Implementer stays Working status since they need to address feedback
 
 		// Save implementer

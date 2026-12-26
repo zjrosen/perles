@@ -277,6 +277,7 @@ func guardCases() []guardCase {
 				processRepo.AddProcess(&repository.Process{
 					ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusReady, Phase: phase,
 				})
+				addAwaitingReviewImplementer(processRepo)
 				require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
 					TaskID: "perles-abc1.2", Implementer: "worker-1", Status: repository.TaskImplementing,
 				}))
@@ -457,66 +458,178 @@ func TestReportVerdict_TableViolationSavesNothing(t *testing.T) {
 	}
 }
 
-// TEMPORARY (deleted by perles-4qy.6, which guards this write): the DENIED verdict's
-// implementer write has never been guarded (D19). A2a keeps today's unconditional write and
-// only logs the ValidTransitions violation.
-func TestReportVerdict_DeniedUnguardedImplementerWriteLogsViolation(t *testing.T) {
-	processRepo := repository.NewMemoryProcessRepository()
-	taskRepo := repository.NewMemoryTaskRepository()
-	processRepo.AddProcess(&repository.Process{
-		ID: "worker-1", Role: repository.RoleWorker, Status: repository.StatusWorking,
-		Phase: phasePtr(events.ProcessPhaseImplementing), TaskID: "perles-abc1.2",
-	})
+// verdictFixture is an implementer (worker-1) and a reviewer (worker-2, Reviewing) on
+// perles-abc1.2, behind spy repositories that count saves.
+func verdictFixture(t *testing.T, implPhase *events.ProcessPhase, implStatus repository.ProcessStatus) (*spyProcessRepo, *spyTaskRepo) {
+	t.Helper()
+	processRepo := &spyProcessRepo{MemoryProcessRepository: repository.NewMemoryProcessRepository()}
+	taskRepo := &spyTaskRepo{MemoryTaskRepository: repository.NewMemoryTaskRepository()}
+	impl := &repository.Process{ID: "worker-1", Role: repository.RoleWorker, Status: implStatus, Phase: implPhase}
+	if implPhase != nil && *implPhase != events.ProcessPhaseIdle {
+		impl.TaskID = "perles-abc1.2"
+	}
+	processRepo.AddProcess(impl)
 	processRepo.AddProcess(&repository.Process{
 		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
 		Phase: phasePtr(events.ProcessPhaseReviewing), TaskID: "perles-abc1.2",
 	})
-	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+	require.NoError(t, taskRepo.MemoryTaskRepository.Save(&repository.TaskAssignment{
 		TaskID: "perles-abc1.2", Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
 	}))
-	bdExecutor := mocks.NewMockTaskExecutor(t)
-	bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Review DENIED by worker-2: needs work").Return(nil)
-	h := NewReportVerdictHandler(processRepo, taskRepo, repository.NewMemoryQueueRepository(0),
-		WithReportVerdictBDExecutor(bdExecutor))
-
-	var err error
-	entries := collectLogUntil(t, func() {
-		_, err = h.Handle(context.Background(),
-			command.NewReportVerdictCommand(command.SourceMCPTool, "worker-2", command.VerdictDenied, "needs work"))
-	})
-	require.NoError(t, err)
-
-	var violation string
-	for _, e := range entries {
-		if strings.Contains(e, "Phase transition violates ValidTransitions") && strings.Contains(e, "processID=worker-1") {
-			violation = e
-		}
-	}
-	require.NotEmpty(t, violation, "expected a logged violation, got %q", entries)
-	require.Contains(t, violation, "[WARN]")
-	require.Contains(t, violation, "from=implementing to=addressing_feedback")
-
-	// Today's behavior is kept: the write happens anyway and the implementer keeps its task.
-	implementer, err := processRepo.Get("worker-1")
-	require.NoError(t, err)
-	require.Equal(t, events.ProcessPhaseAddressingFeedback, *implementer.Phase)
-	require.Equal(t, "perles-abc1.2", implementer.TaskID)
-	require.Equal(t, repository.StatusWorking, implementer.Status)
-	reviewer, err := processRepo.Get("worker-2")
-	require.NoError(t, err)
-	require.Equal(t, events.ProcessPhaseIdle, *reviewer.Phase)
-	require.Empty(t, reviewer.TaskID)
+	return processRepo, taskRepo
 }
 
-func TestSetPhaseUnguarded_ValidEdgeLogsNothing(t *testing.T) {
-	proc := &repository.Process{ID: "worker-valid-edge", Phase: phasePtr(events.ProcessPhaseAwaitingReview), TaskID: "perles-abc1.2"}
-	entries := collectLogUntil(t, func() {
-		setPhaseUnguarded(proc, events.ProcessPhaseAddressingFeedback)
-	})
-	for _, e := range entries {
-		require.NotContains(t, e, "processID=worker-valid-edge")
+// D19: a DENIED verdict may only move an implementer that is AwaitingReview or
+// AddressingFeedback. An Idle, Implementing or Stopped implementer is left unchanged, and
+// neither process, the task nor the bd comment is written.
+func TestReportVerdict_DeniedRejectsImplementerNotAwaitingReview(t *testing.T) {
+	cases := []struct {
+		name   string
+		phase  *events.ProcessPhase
+		status repository.ProcessStatus
+	}{
+		{"idle", phasePtr(events.ProcessPhaseIdle), repository.StatusReady},
+		{"nil phase", nil, repository.StatusReady},
+		{"implementing", phasePtr(events.ProcessPhaseImplementing), repository.StatusWorking},
+		// stop_process forces the worker Idle, so a stopped implementer is Idle with no task.
+		{"stopped", phasePtr(events.ProcessPhaseIdle), repository.StatusStopped},
 	}
-	require.Equal(t, events.ProcessPhaseAddressingFeedback, *proc.Phase)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			processRepo, taskRepo := verdictFixture(t, tc.phase, tc.status)
+			before, err := processRepo.Get("worker-1")
+			require.NoError(t, err)
+			wantTaskID := before.TaskID
+
+			// No AddComment expectation: the bd comment must not be written either.
+			h := NewReportVerdictHandler(processRepo, taskRepo, repository.NewMemoryQueueRepository(0),
+				WithReportVerdictBDExecutor(mocks.NewMockTaskExecutor(t)))
+			_, err = h.Handle(context.Background(),
+				command.NewReportVerdictCommand(command.SourceMCPTool, "worker-2", command.VerdictDenied, "needs work"))
+			require.ErrorIs(t, err, types.ErrProcessNotAwaitingReview)
+			require.Contains(t, err.Error(), "worker-1")
+
+			require.Zero(t, processRepo.saves, "no process may be saved")
+			require.Zero(t, taskRepo.saves, "the task may not be saved")
+
+			implementer, err := processRepo.Get("worker-1")
+			require.NoError(t, err)
+			require.Equal(t, phaseName(tc.phase), phaseName(implementer.Phase), "implementer phase unchanged")
+			require.Equal(t, tc.status, implementer.Status, "implementer status unchanged (a stopped worker is not revived)")
+			require.Equal(t, wantTaskID, implementer.TaskID)
+
+			reviewer, err := processRepo.Get("worker-2")
+			require.NoError(t, err)
+			require.Equal(t, events.ProcessPhaseReviewing, *reviewer.Phase, "reviewer may not be mutated")
+			require.Equal(t, repository.StatusWorking, reviewer.Status)
+			require.Equal(t, "perles-abc1.2", reviewer.TaskID)
+
+			task, err := taskRepo.Get("perles-abc1.2")
+			require.NoError(t, err)
+			require.Equal(t, repository.TaskInReview, task.Status, "the task may not be mutated")
+			require.Equal(t, "worker-2", task.Reviewer)
+		})
+	}
+}
+
+// The D2 path is intact: DENIED still moves an AwaitingReview or AddressingFeedback
+// implementer to AddressingFeedback, keeping its task and Working status.
+func TestReportVerdict_DeniedMovesImplementerToAddressingFeedback(t *testing.T) {
+	for _, phase := range []events.ProcessPhase{events.ProcessPhaseAwaitingReview, events.ProcessPhaseAddressingFeedback} {
+		t.Run(string(phase), func(t *testing.T) {
+			processRepo, taskRepo := verdictFixture(t, phasePtr(phase), repository.StatusWorking)
+			bdExecutor := mocks.NewMockTaskExecutor(t)
+			bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Review DENIED by worker-2: needs work").Return(nil)
+			h := NewReportVerdictHandler(processRepo, taskRepo, repository.NewMemoryQueueRepository(0),
+				WithReportVerdictBDExecutor(bdExecutor))
+
+			entries := collectLogUntil(t, func() {
+				_, err := h.Handle(context.Background(),
+					command.NewReportVerdictCommand(command.SourceMCPTool, "worker-2", command.VerdictDenied, "needs work"))
+				require.NoError(t, err)
+			})
+			for _, e := range entries {
+				require.NotContains(t, e, "violates ValidTransitions")
+			}
+
+			implementer, err := processRepo.Get("worker-1")
+			require.NoError(t, err)
+			require.Equal(t, events.ProcessPhaseAddressingFeedback, *implementer.Phase)
+			require.Equal(t, "perles-abc1.2", implementer.TaskID)
+			require.Equal(t, repository.StatusWorking, implementer.Status)
+			reviewer, err := processRepo.Get("worker-2")
+			require.NoError(t, err)
+			require.Equal(t, events.ProcessPhaseIdle, *reviewer.Phase)
+			require.Empty(t, reviewer.TaskID)
+			task, err := taskRepo.Get("perles-abc1.2")
+			require.NoError(t, err)
+			require.Equal(t, repository.TaskDenied, task.Status)
+			require.Empty(t, task.Reviewer)
+		})
+	}
+}
+
+// D19: assign_task_review requires the implementer to be AwaitingReview. A review assigned
+// early (Implementing), to an unassigned or released implementer (Idle, nil) or after a stop
+// is rejected with ErrProcessNotAwaitingReview, and nothing is saved.
+func TestAssignReview_RejectsImplementerNotAwaitingReview(t *testing.T) {
+	cases := []struct {
+		name   string
+		phase  *events.ProcessPhase
+		status repository.ProcessStatus
+	}{
+		{"implementing", phasePtr(events.ProcessPhaseImplementing), repository.StatusWorking},
+		{"idle", phasePtr(events.ProcessPhaseIdle), repository.StatusReady},
+		{"nil phase", nil, repository.StatusReady},
+		{"stopped", phasePtr(events.ProcessPhaseIdle), repository.StatusStopped},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			processRepo := &spyProcessRepo{MemoryProcessRepository: repository.NewMemoryProcessRepository()}
+			taskRepo := &spyTaskRepo{MemoryTaskRepository: repository.NewMemoryTaskRepository()}
+			processRepo.AddProcess(&repository.Process{ID: "worker-1", Role: repository.RoleWorker, Status: tc.status, Phase: tc.phase})
+			processRepo.AddProcess(&repository.Process{
+				ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusReady, Phase: phasePtr(events.ProcessPhaseIdle),
+			})
+			require.NoError(t, taskRepo.MemoryTaskRepository.Save(&repository.TaskAssignment{
+				TaskID: "perles-abc1.2", Implementer: "worker-1", Status: repository.TaskImplementing,
+			}))
+			queueRepo := repository.NewMemoryQueueRepository(0)
+
+			h := NewAssignReviewHandler(processRepo, taskRepo, queueRepo)
+			_, err := h.Handle(context.Background(), command.NewAssignReviewCommand(
+				command.SourceMCPTool, "worker-2", "perles-abc1.2", "worker-1", command.ReviewTypeSimple))
+			require.ErrorIs(t, err, types.ErrProcessNotAwaitingReview)
+
+			require.Zero(t, processRepo.saves)
+			require.Zero(t, taskRepo.saves)
+			reviewer, err := processRepo.Get("worker-2")
+			require.NoError(t, err)
+			require.Equal(t, events.ProcessPhaseIdle, *reviewer.Phase)
+			require.Empty(t, reviewer.TaskID)
+			task, err := taskRepo.Get("perles-abc1.2")
+			require.NoError(t, err)
+			require.Empty(t, task.Reviewer)
+			require.Equal(t, repository.TaskImplementing, task.Status)
+			require.True(t, queueRepo.GetOrCreate("worker-2").IsEmpty(), "no review prompt may be queued")
+		})
+	}
+}
+
+// assign_task_review reports a missing implementer process as ErrProcessNotFound.
+func TestAssignReview_UnknownImplementer(t *testing.T) {
+	processRepo := repository.NewMemoryProcessRepository()
+	taskRepo := repository.NewMemoryTaskRepository()
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusReady, Phase: phasePtr(events.ProcessPhaseIdle),
+	})
+	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+		TaskID: "perles-abc1.2", Implementer: "worker-1", Status: repository.TaskImplementing,
+	}))
+	h := NewAssignReviewHandler(processRepo, taskRepo, repository.NewMemoryQueueRepository(0))
+	_, err := h.Handle(context.Background(), command.NewAssignReviewCommand(
+		command.SourceMCPTool, "worker-2", "perles-abc1.2", "worker-1", command.ReviewTypeSimple))
+	require.ErrorIs(t, err, ErrProcessNotFound)
 }
 
 // ===========================================================================

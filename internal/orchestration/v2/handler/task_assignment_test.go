@@ -360,6 +360,19 @@ func TestAssignTaskHandler_ReturnsAssignTaskResult(t *testing.T) {
 // AssignReviewHandler Tests
 // ===========================================================================
 
+// addAwaitingReviewImplementer adds worker-1 as the AwaitingReview implementer of
+// perles-abc1.2, which assign_task_review requires (D19).
+func addAwaitingReviewImplementer(processRepo *repository.MemoryProcessRepository) {
+	processRepo.AddProcess(&repository.Process{
+		ID:        "worker-1",
+		Role:      repository.RoleWorker,
+		Status:    repository.StatusWorking,
+		Phase:     phasePtr(events.ProcessPhaseAwaitingReview),
+		TaskID:    "perles-abc1.2",
+		CreatedAt: time.Now(),
+	})
+}
+
 func TestAssignReviewHandler_AssignsReviewer(t *testing.T) {
 	processRepo := repository.NewMemoryProcessRepository()
 	taskRepo := repository.NewMemoryTaskRepository()
@@ -500,6 +513,7 @@ func TestAssignReviewHandler_UpdatesReviewerPhaseToReviewing(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",
@@ -602,6 +616,7 @@ func TestAssignReviewHandler_EmitsStatusChangeEvent(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",
@@ -643,6 +658,7 @@ func TestAssignReviewHandler_ReturnsAssignReviewResult(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",
@@ -680,6 +696,7 @@ func TestAssignReviewHandler_UsesSimplePromptForSimpleReviewType(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",
@@ -718,6 +735,7 @@ func TestAssignReviewHandler_UsesComplexPromptForComplexReviewType(t *testing.T)
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",
@@ -757,6 +775,7 @@ func TestAssignReviewHandler_UsesComplexPromptWhenReviewTypeEmpty(t *testing.T) 
 		CreatedAt: time.Now(),
 	}
 	processRepo.AddProcess(reviewer)
+	addAwaitingReviewImplementer(processRepo)
 
 	task := &repository.TaskAssignment{
 		TaskID:      "perles-abc1.2",

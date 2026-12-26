@@ -29,7 +29,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/orchestration/v2/types"
@@ -54,8 +53,8 @@ func requirePhase(proc *repository.Process, sentinel error, allowed ...events.Pr
 	return sentinel
 }
 
-// setPhase moves proc to phase to. It is the only writer of Process.Phase besides forceIdle
-// (and the temporary setPhaseUnguarded). It checks ValidTransitions first and, on a
+// setPhase moves proc to phase to. It is the only writer of Process.Phase besides forceIdle.
+// It checks ValidTransitions first and, on a
 // violation, returns a wrapped ErrInvalidPhaseTransition without touching proc. When the
 // target is Idle it also clears TaskID. A nil phase counts as Idle, and there is no generic
 // from == to short-circuit: the only self-edge is the explicit one in ValidTransitions.
@@ -66,19 +65,6 @@ func setPhase(proc *repository.Process, to events.ProcessPhase) error {
 	}
 	writePhase(proc, to)
 	return nil
-}
-
-// setPhaseUnguarded writes phase to unconditionally, logging a warning when the move is not
-// a ValidTransitions edge. It exists only for the DENIED verdict's implementer write, which
-// has never been guarded (a review assigned early or after a stop can deny an implementer
-// that is Implementing or Idle, D19). Keeping today's unconditional write keeps this change a
-// pure refactor; A2b adds the missing guard and replaces this with setPhase.
-func setPhaseUnguarded(proc *repository.Process, to events.ProcessPhase) {
-	if from := currentPhase(proc); !IsValidTransition(from, to) {
-		log.Warn(log.CatOrch, "Phase transition violates ValidTransitions",
-			"processID", proc.ID, "from", from, "to", to, "taskID", proc.TaskID)
-	}
-	writePhase(proc, to)
 }
 
 // forceIdle resets proc to Idle with no task, regardless of ValidTransitions. It is for

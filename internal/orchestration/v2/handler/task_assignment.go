@@ -331,6 +331,19 @@ func (h *AssignReviewHandler) Handle(ctx context.Context, cmd command.Command) (
 		return nil, types.ErrProcessNotImplementer
 	}
 
+	// The implementer must be AwaitingReview: a review assigned before it reports, or after it
+	// was stopped, would later let a DENIED verdict move it out of Implementing or Idle (D19).
+	implementer, err := h.processRepo.Get(reviewCmd.ImplementerID)
+	if err != nil {
+		if errors.Is(err, repository.ErrProcessNotFound) {
+			return nil, ErrProcessNotFound
+		}
+		return nil, fmt.Errorf("failed to get implementer: %w", err)
+	}
+	if err := requirePhase(implementer, types.ErrProcessNotAwaitingReview, events.ProcessPhaseAwaitingReview); err != nil {
+		return nil, err
+	}
+
 	// 4. Update reviewer: Phase = PhaseReviewing, TaskID. Validated before the task is
 	// mutated, since the task repository hands out its stored pointer.
 	// NOTE: We do NOT set StatusWorking here - that happens in DeliverProcessQueuedHandler
