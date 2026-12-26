@@ -524,6 +524,10 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			if err := h.processRepo.Save(proc); err != nil {
 				return nil, fmt.Errorf("failed to save process: %w", err)
 			}
+			reviewEvents, reviewNotice, err := releaseReview(h.processRepo, h.taskRepo, oldTaskID, proc.ID, "out of context")
+			if err != nil {
+				return nil, err
+			}
 			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 				return nil, err
 			}
@@ -549,7 +553,11 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 				statusEvent = statusEvent.WithPhase(*proc.Phase)
 			}
 
-			return SuccessWithEventsAndFollowUp(result, []any{statusEvent}, []command.Command{deliverCmd}), nil
+			followUp := []command.Command{deliverCmd}
+			if reviewNotice != nil {
+				followUp = append(followUp, reviewNotice)
+			}
+			return SuccessWithEventsAndFollowUp(result, append([]any{statusEvent}, reviewEvents...), followUp), nil
 		}
 	}
 
@@ -724,7 +732,17 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 		if err := h.processRepo.Save(proc); err != nil {
 			return nil, fmt.Errorf("failed to save process: %w", err)
 		}
+		var reviewEvents []any
+		var followUp []command.Command
 		if proc.Role == repository.RoleWorker {
+			var reviewNotice command.Command
+			reviewEvents, reviewNotice, err = releaseReview(h.processRepo, h.taskRepo, oldTaskID, proc.ID, "lost at startup")
+			if err != nil {
+				return nil, err
+			}
+			if reviewNotice != nil {
+				followUp = append(followUp, reviewNotice)
+			}
 			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 				return nil, err
 			}
@@ -746,7 +764,7 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			WasNoOp:   false,
 		}
 
-		return SuccessWithEvents(result, errorEvent), nil
+		return SuccessWithEventsAndFollowUp(result, append([]any{errorEvent}, reviewEvents...), followUp), nil
 	}
 	// ===========================================================================
 	// End of startup failure handling
@@ -811,7 +829,15 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			return nil, fmt.Errorf("failed to save process: %w", err)
 		}
 		var evs []any
+		var followUps []command.Command
 		if releaseTimedOut {
+			reviewEvents, reviewNotice, err := releaseReview(h.processRepo, h.taskRepo, oldTaskID, proc.ID, "stopped by a turn limit")
+			if err != nil {
+				return nil, err
+			}
+			if reviewNotice != nil {
+				followUps = append(followUps, reviewNotice)
+			}
 			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 				return nil, err
 			}
@@ -823,6 +849,7 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 				statusEvent = statusEvent.WithPhase(*proc.Phase)
 			}
 			evs = append(evs, statusEvent)
+			evs = append(evs, reviewEvents...)
 		}
 
 		// Build error event for consumers
@@ -844,9 +871,9 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 		// is created, so the messages sit in the queue indefinitely. When recovery
 		// triggers a new send_to_process, it only delivers one new message per cycle
 		// while the backlog never shrinks.
-		var followUps []command.Command
 		queue := h.queueRepo.GetOrCreate(proc.ID)
-		if !queue.IsEmpty() {
+		queuedDelivery := !queue.IsEmpty()
+		if queuedDelivery {
 			deliverCmd := command.NewDeliverProcessQueuedCommand(command.SourceInternal, proc.ID)
 			if turnCmd.TraceID() != "" {
 				deliverCmd.SetTraceID(turnCmd.TraceID())
@@ -857,7 +884,7 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 		result := &ProcessTurnCompleteResult{
 			ProcessID:      proc.ID,
 			NewStatus:      repository.StatusFailed,
-			QueuedDelivery: len(followUps) > 0,
+			QueuedDelivery: queuedDelivery,
 			WasNoOp:        false,
 		}
 
@@ -922,6 +949,7 @@ type ProcessTurnCompleteResult struct {
 // It gracefully retires a process. Same logic for coordinator and workers.
 type RetireProcessHandler struct {
 	processRepo repository.ProcessRepository
+	taskRepo    repository.TaskRepository
 	registry    *process.ProcessRegistry
 	enforcer    TurnCompletionEnforcer
 }
@@ -934,6 +962,14 @@ type RetireProcessHandlerOption func(*RetireProcessHandler)
 func WithRetireTurnEnforcer(enforcer TurnCompletionEnforcer) RetireProcessHandlerOption {
 	return func(h *RetireProcessHandler) {
 		h.enforcer = enforcer
+	}
+}
+
+// WithRetireTaskRepository sets the task repository, so retiring an implementer also releases
+// the review of its task (perles-68x). Without it, retire leaves task state alone.
+func WithRetireTaskRepository(taskRepo repository.TaskRepository) RetireProcessHandlerOption {
+	return func(h *RetireProcessHandler) {
+		h.taskRepo = taskRepo
 	}
 }
 
@@ -998,6 +1034,25 @@ func (h *RetireProcessHandler) Handle(ctx context.Context, cmd command.Command) 
 		h.enforcer.CleanupProcess(retireCmd.ProcessID)
 	}
 
+	// A retired implementer can no longer receive a verdict, so its review is released, once
+	// the retire itself is done. Best effort: the process is already retired and stopped, and
+	// assign_task releases any review still left on the entry it overwrites. The implementer
+	// keeps its TaskID (for the retired event); assign_task treats a Retired implementer as
+	// released (D20).
+	var reviewEvents []any
+	var followUp []command.Command
+	if proc.Role == repository.RoleWorker {
+		var notify command.Command
+		reviewEvents, notify, err = releaseReview(h.processRepo, h.taskRepo, proc.TaskID, proc.ID, "retired")
+		if err != nil {
+			log.Warn(log.CatOrch, "Failed to release the retired implementer's review",
+				"processID", proc.ID, "taskID", proc.TaskID, "error", err)
+		}
+		if notify != nil {
+			followUp = append(followUp, notify)
+		}
+	}
+
 	// Emit ProcessStatusChange event
 	event := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
 		WithStatus(events.ProcessStatusRetired).
@@ -1008,7 +1063,7 @@ func (h *RetireProcessHandler) Handle(ctx context.Context, cmd command.Command) 
 		WasNoOp:   false,
 	}
 
-	return SuccessWithEvents(result, event), nil
+	return SuccessWithEventsAndFollowUp(result, append([]any{event}, reviewEvents...), followUp), nil
 }
 
 // RetireProcessResult contains the result of retiring a process.
@@ -1609,6 +1664,10 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	if err := h.processRepo.Save(proc); err != nil {
 		return nil, fmt.Errorf("failed to retire old worker: %w", err)
 	}
+	reviewEvents, reviewNotice, err := releaseReview(h.processRepo, h.taskRepo, oldTaskID, proc.ID, "replaced")
+	if err != nil {
+		return nil, fmt.Errorf("failed to release old worker's review: %w", err)
+	}
 	if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 		return nil, fmt.Errorf("failed to release old worker's task: %w", err)
 	}
@@ -1664,7 +1723,11 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	// worktree. The coordinator sees the warning in the replace_worker tool result; a replace
 	// from elsewhere (the dashboard's /replace) also queues it for the coordinator.
 	warning := uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "replaced")
+	resultEvents = append(resultEvents, reviewEvents...)
 	var followUp []command.Command
+	if reviewNotice != nil {
+		followUp = append(followUp, reviewNotice)
+	}
 	event, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, source != command.SourceMCPTool)
 	if event != nil {
 		resultEvents = append(resultEvents, event)

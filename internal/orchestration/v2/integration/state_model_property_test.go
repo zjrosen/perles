@@ -27,7 +27,7 @@ import (
 //
 // Random sequences of the real handlers run over the in-memory repositories: assign, report,
 // review, verdict, review feedback, approve, mark complete/failed, stop, retire, replace,
-// context-exceeded and restore (a cold resume through session.RestoreProcessRepository).
+// context-exceeded, a failed or timed-out turn, and restore (a cold resume through session.RestoreProcessRepository).
 // After every step these invariants must hold:
 //
 //  1. No live worker is rejected by both assign_task and report_implementation_complete when
@@ -40,9 +40,13 @@ import (
 //  3. No handler returns ErrInvalidPhaseTransition, and every phase change a step makes is a
 //     ValidTransitions edge. Restore is checked separately: it rehydrates every restored
 //     non-retired worker to Idle with no task.
+//  4. Reviewer ownership: every live Reviewing worker is named as Reviewer by the TaskRepo entry
+//     of the task it holds, so its verdict can land and no second review of the task can be
+//     assigned behind its back (perles-68x). It is checked on the state and, like invariant 2's
+//     probe, on a copy right after assign_task gives each task to a new idle worker.
 
 // minStateModelChecks is the minimum number of rapid runs per execution.
-const minStateModelChecks = 1000
+const minStateModelChecks = 2000
 
 var (
 	stateModelTasks   = []string{"perles-t1", "perles-t2", "perles-t3"}
@@ -59,8 +63,9 @@ func TestStateModel_Property(t *testing.T) {
 }
 
 // stateModelActions is the alphabet. rapid picks an action uniformly, so the steps of the
-// review and commit path are listed happyPathWeight times each. Otherwise the releasing
-// actions (stop, retire, replace, context-exceeded, mark failed, restore) end most
+// review and commit path, and the generic failed turn, are listed happyPathWeight times each. Otherwise the releasing
+// actions (stop, retire, replace, context-exceeded, failed and timed-out turns, mark failed,
+// restore) end most
 // assignments before they reach review or commit. The "" entry is the invariant check rapid
 // runs after every action.
 func stateModelActions(m *stateModel) map[string]func(*rapid.T) {
@@ -71,6 +76,7 @@ func stateModelActions(m *stateModel) map[string]func(*rapid.T) {
 		"retire":         m.retire,
 		"replace":        m.replace,
 		"context exceed": m.contextExceeded,
+		"turn timeout":   m.turnTimeout,
 		"restore":        m.restore,
 		"":               m.checkInvariants,
 	}
@@ -82,6 +88,9 @@ func stateModelActions(m *stateModel) map[string]func(*rapid.T) {
 		"feedback":      m.feedback,
 		"approve":       m.approve,
 		"mark complete": m.markComplete,
+		// The only action that leaves a Failed worker holding its task (and its review), the
+		// state D20 overwrites, so it needs the same weight to reach a reassignment.
+		"turn failed": m.turnFailed,
 	}
 	for name, action := range happyPath {
 		for i := 1; i <= happyPathWeight; i++ {
@@ -198,8 +207,30 @@ func (m *stateModel) drawWorkerIn(rt *rapid.T, label string, phases ...events.Pr
 	return m.drawWorker(rt, label)
 }
 
+// drawBusyWorker is the worker a releasing action (stop, retire, replace, context-exceeded)
+// acts on: mostly one holding a task in any non-idle phase, so releases land mid-assignment and
+// mid-review, where they can orphan the other worker on the task.
+func (m *stateModel) drawBusyWorker(rt *rapid.T) string {
+	return m.drawWorkerIn(rt, "worker", append(slices.Clone(implementerPhases), events.ProcessPhaseReviewing)...)
+}
+
 func (m *stateModel) drawTask(rt *rapid.T) string {
 	return rapid.SampledFrom(stateModelTasks).Draw(rt, "task")
+}
+
+// drawEntryTask mostly returns a task that already has a TaskRepo entry, so assign_task often
+// meets an earlier assignment (released, stale or active) and the D20 overwrite is exercised.
+// Otherwise (or when there is none) it returns any task.
+func (m *stateModel) drawEntryTask(rt *rapid.T) string {
+	var withEntry []string
+	for _, task := range m.taskRepo.All() {
+		withEntry = append(withEntry, task.TaskID)
+	}
+	slices.Sort(withEntry)
+	if len(withEntry) > 0 && rapid.Bool().Draw(rt, "task with entry") {
+		return rapid.SampledFrom(withEntry).Draw(rt, "task")
+	}
+	return m.drawTask(rt)
 }
 
 // drawHeldTask returns the task a drawn worker holds or, half the time, any task, so commands
@@ -266,7 +297,7 @@ func (m *stateModel) reportHandler() *handler.ReportCompleteHandler {
 func (m *stateModel) assign(rt *rapid.T) {
 	workerID := m.drawWorkerIn(rt, "worker", events.ProcessPhaseIdle)
 	m.run(rt, m.assignHandler(),
-		command.NewAssignTaskCommand(command.SourceMCPTool, workerID, m.drawTask(rt), "Implement it", ""))
+		command.NewAssignTaskCommand(command.SourceMCPTool, workerID, m.drawEntryTask(rt), "Implement it", ""))
 }
 
 func (m *stateModel) report(rt *rapid.T) {
@@ -317,24 +348,40 @@ func (m *stateModel) markFailed(rt *rapid.T) {
 func (m *stateModel) stop(rt *rapid.T) {
 	force := rapid.Bool().Draw(rt, "force")
 	m.run(rt, handler.NewStopWorkerHandler(m.processRepo, m.taskRepo, m.queueRepo, nil),
-		command.NewStopProcessCommand(command.SourceMCPTool, m.drawWorker(rt, "worker"), force, "stop"))
+		command.NewStopProcessCommand(command.SourceMCPTool, m.drawBusyWorker(rt), force, "stop"))
 }
 
 func (m *stateModel) retire(rt *rapid.T) {
-	m.run(rt, handler.NewRetireProcessHandler(m.processRepo, nil),
-		command.NewRetireProcessCommand(command.SourceMCPTool, m.drawWorker(rt, "worker"), "retire"))
+	m.run(rt, handler.NewRetireProcessHandler(m.processRepo, nil, handler.WithRetireTaskRepository(m.taskRepo)),
+		command.NewRetireProcessCommand(command.SourceMCPTool, m.drawBusyWorker(rt), "retire"))
 }
 
 func (m *stateModel) replace(rt *rapid.T) {
 	m.run(rt, handler.NewReplaceProcessHandler(m.processRepo, process.NewProcessRegistry(),
 		handler.WithReplaceTaskRepository(m.taskRepo)),
-		command.NewReplaceProcessCommand(command.SourceMCPTool, m.drawWorker(rt, "worker"), "replace"))
+		command.NewReplaceProcessCommand(command.SourceMCPTool, m.drawBusyWorker(rt), "replace"))
 }
 
 func (m *stateModel) contextExceeded(rt *rapid.T) {
 	m.run(rt, handler.NewProcessTurnCompleteHandler(m.processRepo, m.queueRepo,
 		handler.WithTurnCompleteTaskRepository(m.taskRepo)),
-		command.NewProcessTurnCompleteCommand(m.drawWorker(rt, "worker"), false, nil, &process.ContextExceededError{}))
+		command.NewProcessTurnCompleteCommand(m.drawBusyWorker(rt), false, nil, &process.ContextExceededError{}))
+}
+
+// turnFailed is a turn that fails for another reason after the worker's first success: the
+// worker is Failed but keeps its phase and task.
+func (m *stateModel) turnFailed(rt *rapid.T) {
+	m.run(rt, handler.NewProcessTurnCompleteHandler(m.processRepo, m.queueRepo,
+		handler.WithTurnCompleteTaskRepository(m.taskRepo)),
+		command.NewProcessTurnCompleteCommand(m.drawBusyWorker(rt), false, nil, errors.New("exit status 1")))
+}
+
+// turnTimeout is a turn ended by a turn limit (D14), which releases the worker's task.
+func (m *stateModel) turnTimeout(rt *rapid.T) {
+	m.run(rt, handler.NewProcessTurnCompleteHandler(m.processRepo, m.queueRepo,
+		handler.WithTurnCompleteTaskRepository(m.taskRepo)),
+		command.NewProcessTurnCompleteCommand(m.drawBusyWorker(rt), false, nil,
+			fmt.Errorf("%w for 15m0s (orchestration.turn_idle_timeout)", process.ErrTurnIdleTimeout)))
 }
 
 // restore is a cold resume: the workers are snapshotted the way metadata.json records them,
@@ -394,6 +441,24 @@ var implementerPhases = []events.ProcessPhase{
 func (m *stateModel) checkInvariants(rt *rapid.T) {
 	m.checkProgress(rt)
 	m.checkOwnership(rt)
+	m.checkReviewerOwnership(rt, "")
+}
+
+// checkReviewerOwnership is invariant 4. context prefixes the failure message.
+func (m *stateModel) checkReviewerOwnership(rt *rapid.T, context string) {
+	for _, proc := range m.processRepo.Workers() {
+		if !isLive(proc) || phaseOf(proc) != events.ProcessPhaseReviewing {
+			continue
+		}
+		task, err := m.taskRepo.Get(proc.TaskID)
+		if err != nil {
+			rt.Fatalf("%sreviewer %s is Reviewing task %q, which has no entry: %v", context, proc.ID, proc.TaskID, err)
+		}
+		if task.Reviewer != proc.ID {
+			rt.Fatalf("%sreviewer %s is Reviewing task %s, but the entry names reviewer %q (implementer %q, status %s)",
+				context, proc.ID, proc.TaskID, task.Reviewer, task.Implementer, task.Status)
+		}
+	}
 }
 
 // checkProgress is invariant 1, on a copy of the state for each worker.
@@ -446,6 +511,9 @@ func (m *stateModel) checkOwnership(rt *rapid.T) {
 			if err != nil {
 				rt.Fatalf("assign_task of %s to an idle worker failed: %v", taskID, err)
 			}
+			// Invariant 4 must also hold right after the reassignment, so a reviewer orphaned
+			// by assign_task overwriting its entry is caught without drawing that assign.
+			c.checkReviewerOwnership(rt, "after assign_task of "+taskID+" to worker-probe: ")
 			if len(owners) == 1 {
 				rt.Fatalf("task %s can be assigned away from its live owner %s", taskID, owners[0].ID)
 			}

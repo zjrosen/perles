@@ -189,6 +189,16 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 		)
 	}
 
+	// The entry overwritten below may still name a reviewer, whose implementer was released by
+	// a path that leaves the review (a generic failed turn, or a best-effort release that
+	// failed). Release that review first, or the reviewer would be left Reviewing a task whose
+	// new entry does not name it (perles-68x). This covers every path that frees a task while
+	// its review is in progress.
+	reviewEvents, reviewNotice, err := h.releaseOverwrittenReview(assignCmd.TaskID, assignCmd.WorkerID)
+	if err != nil {
+		return nil, err
+	}
+
 	// 5. Create TaskAssignment with Implementer = workerID
 	task := &repository.TaskAssignment{
 		TaskID:      assignCmd.TaskID,
@@ -259,7 +269,29 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 		Summary:  assignCmd.Summary,
 	}
 
-	return SuccessWithEventsAndFollowUp(result, []any{event}, []command.Command{deliverCmd}), nil
+	followUp := []command.Command{deliverCmd}
+	if reviewNotice != nil {
+		followUp = append(followUp, reviewNotice)
+	}
+	return SuccessWithEventsAndFollowUp(result, append([]any{event}, reviewEvents...), followUp), nil
+}
+
+// releaseOverwrittenReview releases the review still named by taskID's existing entry, which
+// assign_task is about to overwrite for newWorkerID (see releaseReview). There is nothing to
+// release when the task has no entry or the entry names no reviewer.
+func (h *AssignTaskHandler) releaseOverwrittenReview(taskID, newWorkerID string) ([]any, command.Command, error) {
+	existing, err := h.taskRepo.Get(taskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get task assignment: %w", err)
+	}
+	if existing.Reviewer == "" {
+		return nil, nil, nil
+	}
+	return releaseReview(h.processRepo, h.taskRepo, taskID, existing.Implementer,
+		"released and the task was reassigned to "+newWorkerID)
 }
 
 // activeImplementer returns the worker that actively holds taskID, or "" when the task may be
@@ -295,6 +327,27 @@ func activeImplementer(taskRepo repository.TaskRepository, processRepo repositor
 		return "", nil
 	}
 	return implementer.ID, nil
+}
+
+// activeReviewer returns the reviewer that actively holds task's review, or "" when a review
+// may be assigned. A review is active when the entry names a reviewer that exists, is not
+// Retired, Failed or Stopped, is Reviewing, and still holds this TaskID. Get errors other than
+// not-found are returned.
+func activeReviewer(processRepo repository.ProcessRepository, task *repository.TaskAssignment) (string, error) {
+	if task.Reviewer == "" {
+		return "", nil
+	}
+	reviewer, err := processRepo.Get(task.Reviewer)
+	if errors.Is(err, repository.ErrProcessNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to get reviewer: %w", err)
+	}
+	if !holdsReview(reviewer, task.TaskID) {
+		return "", nil
+	}
+	return reviewer.ID, nil
 }
 
 // AssignTaskResult contains the result of assigning a task to a worker.
@@ -388,6 +441,17 @@ func (h *AssignReviewHandler) Handle(ctx context.Context, cmd command.Command) (
 	}
 	if err := requirePhase(implementer, types.ErrProcessNotAwaitingReview, events.ProcessPhaseAwaitingReview); err != nil {
 		return nil, err
+	}
+
+	// A review still held by a live reviewer is not taken from it: the first reviewer would be
+	// left Reviewing a task whose entry no longer names it (perles-68x). A stopped, replaced
+	// or retired reviewer, or one that moved on, has released it.
+	reviewerID, err := activeReviewer(h.processRepo, task)
+	if err != nil {
+		return nil, err
+	}
+	if reviewerID != "" {
+		return nil, fmt.Errorf("%w by %s", types.ErrTaskAlreadyInReview, reviewerID)
 	}
 
 	// 4. Update reviewer: Phase = PhaseReviewing, TaskID. Validated before the task is

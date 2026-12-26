@@ -29,7 +29,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/events"
+	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/orchestration/v2/types"
 )
@@ -124,4 +126,102 @@ func releaseTask(taskRepo repository.TaskRepository, taskID, workerID string) er
 		return fmt.Errorf("failed to release task %s: %w", taskID, err)
 	}
 	return nil
+}
+
+// releaseReview ends the review of taskID when its implementer, implementerID, is released
+// (stopped, retired, replaced, out of context, timed out or failed at startup) or its entry is
+// about to be overwritten by assign_task, because the reviewer can no longer complete it: a
+// verdict needs an AwaitingReview implementer, and an entry assign_task writes for a new
+// implementer would not name the reviewer, so a second review could be assigned (perles-68x).
+// Release paths call it before releaseTask, while the entry still names implementerID.
+//
+// The entry's Reviewer is cleared, and the reviewer, if it still holds the review (holdsReview:
+// live, Reviewing, on this task), goes back to Idle with no task (its status is left alone: a
+// reviewer mid-turn stays Working until the turn ends). The coordinator is told with a queued message, as the D13 uncommitted-changes notice
+// is, since the release happens in a command it did not issue for the reviewer. action
+// completes "its implementer worker-1 was ..." ("stopped", "retired", ...).
+//
+// It returns the reviewer's ProcessStatusChange event and the coordinator notice (nil when
+// nothing was released, or there is no coordinator). It is a no-op for an empty taskID, a nil
+// taskRepo, a task with no entry, an entry that names another implementer or no reviewer.
+// Both lookups run before anything is changed, so a Get error leaves state untouched; Get and
+// Save errors are returned.
+func releaseReview(processRepo repository.ProcessRepository, taskRepo repository.TaskRepository,
+	taskID, implementerID, action string) ([]any, command.Command, error) {
+	if taskID == "" || taskRepo == nil {
+		return nil, nil, nil
+	}
+	task, err := taskRepo.Get(taskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get task %s: %w", taskID, err)
+	}
+	if task.Implementer != implementerID || task.Reviewer == "" {
+		return nil, nil, nil
+	}
+	reviewerID := task.Reviewer
+
+	// A missing reviewer, one that is no longer live (Retired, Failed or Stopped), or one that
+	// already left the task holds nothing: only the stale Reviewer is cleared, with no event
+	// or notice.
+	reviewer, err := processRepo.Get(reviewerID)
+	if errors.Is(err, repository.ErrProcessNotFound) {
+		reviewer = nil
+	} else if err != nil {
+		return nil, nil, fmt.Errorf("failed to get reviewer %s: %w", reviewerID, err)
+	}
+	if reviewer == nil || !holdsReview(reviewer, taskID) {
+		task.Reviewer = ""
+		if err := taskRepo.Save(task); err != nil {
+			return nil, nil, fmt.Errorf("failed to release review of task %s: %w", taskID, err)
+		}
+		return nil, nil, nil
+	}
+
+	// The reviewer is saved before the entry, so if its save fails the entry still names it
+	// and a later release (assign_task's backstop) can find it again.
+	forceIdle(reviewer)
+	if err := processRepo.Save(reviewer); err != nil {
+		return nil, nil, fmt.Errorf("failed to save reviewer %s: %w", reviewerID, err)
+	}
+	task.Reviewer = ""
+	if err := taskRepo.Save(task); err != nil {
+		return nil, nil, fmt.Errorf("failed to release review of task %s: %w", taskID, err)
+	}
+	event := events.NewProcessEvent(events.ProcessStatusChange, reviewer.ID, reviewer.Role).
+		WithStatus(reviewer.Status).
+		WithTaskID(taskID)
+	if reviewer.Phase != nil {
+		event = event.WithPhase(*reviewer.Phase)
+	}
+
+	coordinator, err := processRepo.GetCoordinator()
+	if err != nil {
+		log.Debug(log.CatOrch, "No coordinator to notify of a released review",
+			"taskID", taskID, "reviewerID", reviewerID, "error", err)
+		return []any{event}, nil, nil
+	}
+	// An entry whose implementer was already cleared (a stop whose best-effort release failed)
+	// has no ID to name.
+	implementer := "its implementer " + implementerID
+	if implementerID == "" {
+		implementer = "the task's implementer"
+	}
+	notice := fmt.Sprintf("Review of task %s by %s was cancelled because %s was %s. "+
+		"%s is idle again and its verdict for %s will be rejected. Request a new review once the task's implementer reports again.",
+		taskID, reviewerID, implementer, action, reviewerID, taskID)
+	return []any{event}, command.NewSendToProcessCommand(command.SourceInternal, coordinator.ID, notice), nil
+}
+
+// holdsReview reports whether reviewer is actively reviewing taskID: it is live (not Retired,
+// Failed or Stopped), Reviewing, and still holds the task. A reviewer the entry names that fails
+// this has already let go of the review.
+func holdsReview(reviewer *repository.Process, taskID string) bool {
+	switch reviewer.Status {
+	case repository.StatusRetired, repository.StatusFailed, repository.StatusStopped:
+		return false
+	}
+	return reviewer.TaskID == taskID && currentPhase(reviewer) == events.ProcessPhaseReviewing
 }

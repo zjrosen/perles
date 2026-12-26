@@ -145,6 +145,7 @@ func RegisterOrchestrationHandlers(r HandlerRegistrar, d HandlerDeps) {
 	// Process lifecycle
 	r.RegisterHandler(command.CmdRetireProcess,
 		NewRetireProcessHandler(d.ProcessRepo, d.Registry,
+			WithRetireTaskRepository(d.TaskRepo),
 			WithRetireTurnEnforcer(d.TurnEnforcer)))
 	r.RegisterHandler(command.CmdStopProcess,
 		NewStopWorkerHandler(d.ProcessRepo, d.TaskRepo, d.QueueRepo, d.Registry,

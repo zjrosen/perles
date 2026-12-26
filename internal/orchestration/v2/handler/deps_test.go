@@ -10,6 +10,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/mocks"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -189,4 +190,41 @@ func TestNewRoleClients(t *testing.T) {
 			require.ErrorContains(t, err, "failed to get "+name+" client: boom")
 		})
 	}
+}
+
+// The registered retire handler gets the task repository (WithRetireTaskRepository), so
+// retiring an implementer mid-review releases the review (perles-68x).
+func TestRegisterOrchestrationHandlers_RetireReleasesTheReview(t *testing.T) {
+	deps := fullHandlerDeps(t)
+	processRepo := deps.ProcessRepo.(*repository.MemoryProcessRepository)
+	reviewing := events.ProcessPhaseReviewing
+	awaiting := events.ProcessPhaseAwaitingReview
+	processRepo.AddProcess(&repository.Process{
+		ID: repository.CoordinatorID, Role: repository.RoleCoordinator, Status: repository.StatusReady,
+	})
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-1", Role: repository.RoleWorker, Status: repository.StatusReady,
+		Phase: &awaiting, TaskID: "perles-t1", HasCompletedTurn: true,
+	})
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
+		Phase: &reviewing, TaskID: "perles-t1", HasCompletedTurn: true,
+	})
+	require.NoError(t, deps.TaskRepo.Save(&repository.TaskAssignment{
+		TaskID: "perles-t1", Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
+	}))
+
+	r := &recordingRegistrar{}
+	handler.RegisterOrchestrationHandlers(r, deps)
+	_, err := r.handlers[command.CmdRetireProcess].Handle(context.Background(),
+		command.NewRetireProcessCommand(command.SourceMCPTool, "worker-1", "retire"))
+	require.NoError(t, err)
+
+	reviewer, err := processRepo.Get("worker-2")
+	require.NoError(t, err)
+	require.Equal(t, events.ProcessPhaseIdle, *reviewer.Phase, "the registered retire handler has no task repository")
+	require.Empty(t, reviewer.TaskID)
+	task, err := deps.TaskRepo.Get("perles-t1")
+	require.NoError(t, err)
+	require.Empty(t, task.Reviewer)
 }

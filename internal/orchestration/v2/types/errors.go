@@ -55,6 +55,12 @@ var ErrTaskNotApproved = errors.New("task has not been approved")
 // message reads "task is already assigned to worker-3".
 var ErrTaskAlreadyAssigned = errors.New("task is already assigned")
 
+// ErrTaskAlreadyInReview is returned by assign_task_review when a live reviewer is still
+// reviewing the task, so a second review can't be assigned behind its back (perles-68x). It is
+// wrapped with the reviewer's ID, so the message reads "task is already being reviewed by
+// worker-2".
+var ErrTaskAlreadyInReview = errors.New("task is already being reviewed")
+
 // ErrNoTaskAssigned is returned when trying to transition a process with no assigned task.
 var ErrNoTaskAssigned = errors.New("process has no task assigned")
 

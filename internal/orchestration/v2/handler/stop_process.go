@@ -211,6 +211,25 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 		}
 	}
 
+	// A stopped implementer can no longer receive a verdict, so its review is released first,
+	// while the entry still names it (perles-68x). Best effort, so a repository error can't
+	// stop the stop halfway: assign_task releases any review still left on the entry it
+	// overwrites.
+	var reviewEvents []any
+	var followUp []command.Command
+	if proc.Role == repository.RoleWorker {
+		var notify command.Command
+		var err error
+		reviewEvents, notify, err = releaseReview(h.processRepo, h.taskRepo, proc.TaskID, proc.ID, "stopped")
+		if err != nil {
+			log.Warn(log.CatOrch, "Failed to release the stopped implementer's review",
+				"processID", proc.ID, "taskID", proc.TaskID, "error", err)
+		}
+		if notify != nil {
+			followUp = append(followUp, notify)
+		}
+	}
+
 	// Clean up task assignment if worker had a task
 	if proc.TaskID != "" && h.taskRepo != nil {
 		task, err := h.taskRepo.Get(proc.TaskID)
@@ -252,9 +271,6 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 		return nil, fmt.Errorf("failed to save process: %w", err)
 	}
 
-	// Build events to emit
-	var resultEvents []any
-
 	// Emit ProcessStatusChange event
 	statusEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
 		WithStatus(events.ProcessStatusStopped).
@@ -262,13 +278,13 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 	if proc.Phase != nil {
 		statusEvent = statusEvent.WithPhase(*proc.Phase)
 	}
-	resultEvents = append(resultEvents, statusEvent)
+	resultEvents := []any{statusEvent}
+	resultEvents = append(resultEvents, reviewEvents...)
 
 	// Warn, don't refuse (D13): a stopped worker may leave partial edits in the shared worktree.
 	// stop_worker returns before the stop runs, so the coordinator gets the warning as a queued
 	// message rather than in the tool result.
 	var warning string
-	var followUp []command.Command
 	if proc.Role == repository.RoleWorker {
 		warning = uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "stopped")
 		event, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, true)

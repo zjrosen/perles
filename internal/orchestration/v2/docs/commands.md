@@ -80,9 +80,9 @@ flowchart LR
 | Command | Handler | Purpose |
 |---------|---------|---------|
 | `CmdSpawnProcess` | `SpawnProcessHandler` | Creates new coordinator, worker, or observer process |
-| `CmdRetireProcess` | `RetireProcessHandler` | Gracefully terminates a process (terminal state) |
+| `CmdRetireProcess` | `RetireProcessHandler` | Gracefully terminates a process (terminal state). With `WithRetireTaskRepository`, retiring an implementer also releases its task's review |
 | `CmdStopProcess` | `StopWorkerHandler` | Stops process with tiered graceful→force escalation (resumable) |
-| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` (always the generic agent type; the old worker's task and queued messages are not carried over: the old worker is reset to `Idle` with no task; if it was the implementer, its task entry is marked `TaskInterrupted` so the task can be reassigned, and if it was the reviewer, the entry's reviewer is cleared so a new review can be assigned) |
+| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` (always the generic agent type; the old worker's task and queued messages are not carried over: the old worker is reset to `Idle` with no task; if it was the implementer, its task entry is marked `TaskInterrupted` so the task can be reassigned, and if it was the reviewer, the entry's reviewer is cleared so a new review can be assigned; replacing an implementer mid-review also releases its review, see Releasing an implementer mid-review) |
 | `CmdPauseProcess` | `PauseProcessHandler` | Pauses process (Ready/Working → Paused) |
 | `CmdResumeProcess` | `ResumeProcessHandler` | Resumes paused or stopped process (triggers queue drain) |
 
@@ -132,7 +132,7 @@ Each of these sets the phase, queues a prompt as `SenderCoordinator`, and return
 | Command | Handler | Purpose |
 |---------|---------|---------|
 | `CmdAssignTask` | `AssignTaskHandler` | Assign BD task to idle worker |
-| `CmdAssignReview` | `AssignReviewHandler` | Assign reviewer to completed task |
+| `CmdAssignReview` | `AssignReviewHandler` | Assign reviewer to completed task. Requires an `AwaitingReview` implementer (D19), and returns `ErrTaskAlreadyInReview` (`task is already being reviewed by worker-2`) while a live reviewer is still `Reviewing` the task |
 | `CmdApproveCommit` | `ApproveCommitHandler` | Approve implementation for commit |
 | `CmdAssignReviewFeedback` | `AssignReviewFeedbackHandler` | Send denial feedback to implementer. Requires a denied task and an implementer in `AddressingFeedback` (where the DENIED verdict puts it) or `AwaitingReview` |
 
@@ -212,10 +212,25 @@ type StopProcessCommand struct {
 4. Attempts graceful shutdown via `Cancel()` with a `GracefulStopTimeout` of 7s (`client.KillGracePeriod` + 2s; skipped when `Force=true`; if the process is not in the live registry, termination is skipped and it goes straight to steps 6-10). `Cancel()` stops the CLI's whole process tree: SIGTERM to its process group, then SIGKILL after the 5s grace period (on Windows its job object is terminated at once)
 5. If the graceful timeout expires (or `Force=true`), kills the CLI's process tree with `proctree.KillPID`: SIGKILL to its process group (its job object is terminated on Windows). Only a tree that is still attached is killed; once the CLI has been waited for (an idle worker), its PID may belong to an unrelated process and nothing is signalled. After a graceful or forced stop, the live process's event loop is stopped
 6. For observers, unsubscribes from all Fabric channels (best effort)
-7. Cleans up task assignment (clears implementer/reviewer)
+7. Cleans up task assignment (clears implementer/reviewer). A stopped implementer first releases its task's review, as every implementer release does (see Releasing an implementer mid-review below)
 8. Drains any queued messages for the process
 9. Clears the process `TaskID`, resets a worker's `Phase` to `Idle`, and updates status to `Stopped` (can be resumed later)
 10. Emits `ProcessStatusChange` event (and `ProcessQueueChanged` if messages were drained)
+
+**Releasing an implementer mid-review (perles-68x):**
+Every path that releases an implementer (stop, retire, replace, context-exceeded, a turn timeout,
+a failed startup turn) also releases the review of its task, through `releaseReview` in
+`handler/phase.go`: the entry's `Reviewer` is cleared, the reviewer (if still on the task) is reset
+to `Idle` with no task (its status is unchanged, so a reviewer mid-turn stays `Working`), a
+`ProcessStatusChange` is emitted for it, and the coordinator gets a queued `SendToProcess` notice
+naming the task, reviewer and implementer. The reviewer's later verdict is rejected
+(`ErrNoTaskAssigned`). `mark_task_failed` already resets both workers.
+
+Stop and retire release the review best effort: an error is logged and the stop or retire still
+completes. `assign_task` is the backstop for those and for the paths that keep the task (a
+generic failed turn leaves a `Failed` implementer holding it, which D20 overwrites): before it
+overwrites an entry that still names a reviewer, it releases that review the same way, and returns
+the reviewer's event and the coordinator notice with its own result.
 
 **Phase-Aware Protection:**
 Workers in the `Committing` phase are protected from accidental termination. Use `Force=true` to override.
@@ -322,7 +337,7 @@ Assigns a BD task to an idle worker.
 
 **Actions:**
 1. Validate worker state, that the BD issue exists and that the task is not actively assigned
-2. Create TaskAssignment in repository (overwriting a released or stale entry)
+2. Create TaskAssignment in repository (overwriting a released or stale entry; a review the old entry still names is released first, see Releasing an implementer mid-review)
 3. Transition phase Idle → Implementing (status stays Ready until delivery)
 4. Call `TaskExecutor.UpdateStatus(taskID, task.StatusInProgress)`
 5. Queue task prompt to worker
@@ -387,6 +402,7 @@ var (
     ErrProcessNotIdle           = errors.New("process is not in idle phase")
     ErrProcessAlreadyAssigned   = errors.New("process already has a task assigned")
     ErrTaskAlreadyAssigned      = errors.New("task is already assigned") // wrapped: "... to worker-3"
+    ErrTaskAlreadyInReview      = errors.New("task is already being reviewed") // wrapped: "... by worker-2"
     ErrProcessNotAwaitingReview = errors.New("process is not awaiting review")
     ErrProcessNotImplementer    = errors.New("process is not the implementer of the task")
     ErrReviewerIsImplementer    = errors.New("reviewer cannot be the same as implementer")
