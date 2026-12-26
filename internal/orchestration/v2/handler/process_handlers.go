@@ -487,9 +487,12 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 	// ===========================================================================
 	// Context Exceeded Error Handling
 	// ===========================================================================
-	// Only after the worker's first successful turn: a context-exceeded error on the startup
-	// turn means the worker never established a session (and holds no task), so it takes the
-	// startup-failure branch below instead.
+	// Only after the worker's first successful turn. Before it, the worker has no session to
+	// resume, so a context-exceeded startup turn is a startup failure and takes the
+	// startup-failure branch below instead. A spawned worker holds no task then (it is
+	// Working until its startup turn completes, and assign_task needs Ready), but a
+	// replacement worker is saved Ready while its first turn runs and can be assigned early,
+	// so the startup-failure branch releases any task the worker holds.
 	if turnCmd.Error != nil && proc.Role == repository.RoleWorker && proc.HasCompletedTurn {
 		if _, ok := errors.AsType[*process.ContextExceededError](turnCmd.Error); ok {
 			coordinator, err := h.processRepo.GetCoordinator()
@@ -508,8 +511,8 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			}
 
 			// Transition the worker to Failed since it cannot respond, with no phase or task,
-			// and release its task as interrupted so it can be reassigned (D9). The prompt
-			// above already captured the task ID for the coordinator.
+			// and release its task (D9; see releaseTask for implementer vs reviewer). The
+			// prompt above already captured the task ID for the coordinator.
 			oldTaskID := proc.TaskID
 			forceIdle(proc)
 			proc.Status = repository.StatusFailed
@@ -521,7 +524,7 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 			if err := h.processRepo.Save(proc); err != nil {
 				return nil, fmt.Errorf("failed to save process: %w", err)
 			}
-			if err := releaseTask(h.taskRepo, oldTaskID); err != nil {
+			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 				return nil, err
 			}
 
@@ -699,12 +702,24 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 	// First turn failed before any success → terminal failure
 	// This prevents continuing when a process never established a session.
 	if !proc.HasCompletedTurn && !turnCmd.Succeeded {
+		// A replacement worker can be assigned a task while its first turn is still running
+		// (it is saved Ready right after spawning), so release that task as on the
+		// context-exceeded path. A spawned worker, the coordinator and the observer hold none.
+		oldTaskID := proc.TaskID
+		if proc.Role == repository.RoleWorker && oldTaskID != "" {
+			forceIdle(proc)
+		}
 		proc.Status = repository.StatusFailed
 		proc.LastActivityAt = time.Now()
 		// Keep HasCompletedTurn=false since we never succeeded
 
 		if err := h.processRepo.Save(proc); err != nil {
 			return nil, fmt.Errorf("failed to save process: %w", err)
+		}
+		if proc.Role == repository.RoleWorker {
+			if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
+				return nil, err
+			}
 		}
 
 		// Build error event for consumers (Initializer, etc.)
@@ -1539,8 +1554,9 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 		}
 	}
 
-	// Mark old as retired, with no phase or task, and release its task as interrupted so the
-	// task can be assigned to the replacement (D8). The task ID is kept for the retired event.
+	// Mark old as retired, with no phase or task, and release its task (D8): an implemented
+	// task becomes interrupted so it can be assigned to the replacement, a review goes back
+	// to awaiting a reviewer. The task ID is kept for the retired event.
 	oldTaskID := proc.TaskID
 	forceIdle(proc)
 	proc.Status = repository.StatusRetired
@@ -1548,7 +1564,7 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	if err := h.processRepo.Save(proc); err != nil {
 		return nil, fmt.Errorf("failed to retire old worker: %w", err)
 	}
-	if err := releaseTask(h.taskRepo, oldTaskID); err != nil {
+	if err := releaseTask(h.taskRepo, oldTaskID, proc.ID); err != nil {
 		return nil, fmt.Errorf("failed to release old worker's task: %w", err)
 	}
 

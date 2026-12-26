@@ -100,14 +100,21 @@ func writePhase(proc *repository.Process, to events.ProcessPhase) {
 	}
 }
 
-// releaseTask marks taskID's assignment TaskInterrupted, so the task is no longer held by the
-// worker that was released (replaced, or out of context) and can be assigned again. Release
-// paths call it together with forceIdle on that worker, passing the TaskID read before
-// forceIdle cleared it.
+// releaseTask releases the hold workerID has on taskID, because the worker can no longer
+// work on it (it was replaced, or ran out of context). Release paths call it together with
+// forceIdle on that worker, passing the TaskID read before forceIdle cleared it.
+//
+// What is released depends on the worker's role in the assignment:
+//   - Implementer: the entry becomes TaskInterrupted, so the task can be assigned again.
+//   - Reviewer: only the review is released. Reviewer is cleared and the entry stays (or goes
+//     back to) TaskInReview, so assign_task_review can give it to a new reviewer. The
+//     implementer, still AwaitingReview with its TaskID, keeps the task (the same shape as
+//     stop_process.go).
+//   - Neither (a stale TaskID): nothing changes.
 //
 // It is a no-op when there is nothing to release: an empty taskID, a nil taskRepo (handlers
 // built without one) or a task with no entry. Any other Get or Save error is returned.
-func releaseTask(taskRepo repository.TaskRepository, taskID string) error {
+func releaseTask(taskRepo repository.TaskRepository, taskID, workerID string) error {
 	if taskID == "" || taskRepo == nil {
 		return nil
 	}
@@ -118,7 +125,15 @@ func releaseTask(taskRepo repository.TaskRepository, taskID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get task %s: %w", taskID, err)
 	}
-	task.Status = repository.TaskInterrupted
+	switch workerID {
+	case task.Implementer:
+		task.Status = repository.TaskInterrupted
+	case task.Reviewer:
+		task.Reviewer = ""
+		task.Status = repository.TaskInReview
+	default:
+		return nil
+	}
 	if err := taskRepo.Save(task); err != nil {
 		return fmt.Errorf("failed to release task %s: %w", taskID, err)
 	}

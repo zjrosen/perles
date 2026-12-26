@@ -103,10 +103,13 @@ stateDiagram-v2
 
 ### Releasing a task
 
-When a worker is replaced (`ReplaceProcess`) or runs out of context, it can no longer finish its task. Both paths release it:
+When a worker is replaced (`ReplaceProcess`) or runs out of context, it can no longer finish its task. Both paths release it, and so does a worker's startup failure when the worker holds a task (a replacement worker is saved `Ready` while its first turn runs, so it can be assigned before that turn fails):
 
-1. `forceIdle` resets the worker's phase to `Idle` (a nil phase stays nil) and clears its `TaskID`. The worker is then `Retired` (replace) or `Failed` (context exhausted).
-2. `releaseTask` marks the task's `TaskAssignment` as `TaskInterrupted`, keeping its implementer and reviewer. It is a no-op when the worker held no task or the task has no entry.
+1. `forceIdle` resets the worker's phase to `Idle` (a nil phase stays nil) and clears its `TaskID`. The worker is then `Retired` (replace) or `Failed` (context exhausted, startup failure).
+2. `releaseTask` updates the task's `TaskAssignment` according to the worker's role in it:
+   - **Implementer:** the entry becomes `TaskInterrupted` (implementer and reviewer kept).
+   - **Reviewer:** only the review is released. `Reviewer` is cleared and the entry stays `TaskInReview`; the implementer stays `AwaitingReview` with its `TaskID`, so `AssignReview` can give the review to a new reviewer (the same shape as `StopProcess`).
+   - **Neither** (a stale `TaskID`): nothing changes. It is also a no-op when the worker held no task or the task has no entry.
 
 An interrupted task can be given to another worker with `AssignTask`, which overwrites the entry with a new `TaskImplementing` assignment. The bd issue is not changed by a release; it stays `in_progress`. The retired event of a replaced worker and the coordinator's out-of-context message still name the released task.
 

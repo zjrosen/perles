@@ -216,12 +216,167 @@ func TestProcessTurnCompleteHandler_StartupTurnContextExceeded_TakesStartupFailu
 	require.False(t, worker.HasCompletedTurn)
 }
 
+// A replacement worker is saved Ready while its first turn is still running, so it can be
+// assigned a task before that turn completes. If that turn then exceeds context, it takes the
+// startup-failure path, which must release the task too.
+func TestStartupFailure_ReplacementWorkerReleasesTask(t *testing.T) {
+	processRepo, taskRepo := setupImplementingWorker(t)
+	ctx := context.Background()
+
+	replace := NewReplaceProcessHandler(processRepo, process.NewProcessRegistry(), WithReplaceTaskRepository(taskRepo))
+	result, err := replace.Handle(ctx, command.NewReplaceProcessCommand(command.SourceMCPTool, "worker-1", "stuck"))
+	require.NoError(t, err)
+	newID := result.Data.(*ReplaceProcessResult).NewProcessID
+	replacement, err := processRepo.Get(newID)
+	require.NoError(t, err)
+	require.False(t, replacement.HasCompletedTurn, "the replacement's first turn is still running")
+
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	bdExecutor.EXPECT().ShowIssue(releaseTestTaskID).
+		Return(&taskpkg.Issue{ID: releaseTestTaskID, Status: taskpkg.StatusInProgress}, nil).Maybe()
+	bdExecutor.EXPECT().UpdateStatus(releaseTestTaskID, mock.Anything).Return(nil).Maybe()
+	assign := NewAssignTaskHandler(processRepo, taskRepo, WithBDExecutor(bdExecutor),
+		WithQueueRepository(repository.NewMemoryQueueRepository(0)))
+	_, err = assign.Handle(ctx,
+		command.NewAssignTaskCommand(command.SourceMCPTool, newID, releaseTestTaskID, "Implement it", ""))
+	require.NoError(t, err)
+
+	turn := NewProcessTurnCompleteHandler(processRepo, repository.NewMemoryQueueRepository(0),
+		WithTurnCompleteTaskRepository(taskRepo))
+	ctxErr := &process.ContextExceededError{}
+	result, err = turn.Handle(ctx, command.NewProcessTurnCompleteCommand(newID, false, nil, ctxErr))
+	require.NoError(t, err)
+
+	// The existing startup-failure behavior is kept: Failed and one ProcessError event.
+	require.Equal(t, repository.StatusFailed, result.Data.(*ProcessTurnCompleteResult).NewStatus)
+	require.Len(t, result.Events, 1)
+	ev := result.Events[0].(events.ProcessEvent)
+	require.Equal(t, events.ProcessError, ev.Type)
+	require.ErrorIs(t, ev.Error, ctxErr)
+
+	requireReleased(t, processRepo, taskRepo, newID, repository.StatusFailed)
+	task, err := taskRepo.Get(releaseTestTaskID)
+	require.NoError(t, err)
+	require.Equal(t, newID, task.Implementer)
+}
+
+func TestStartupFailure_ReturnsReleaseError(t *testing.T) {
+	processRepo := repository.NewMemoryProcessRepository()
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
+		Phase: phasePtr(events.ProcessPhaseImplementing), TaskID: releaseTestTaskID,
+	})
+	memTaskRepo := repository.NewMemoryTaskRepository()
+	require.NoError(t, memTaskRepo.Save(&repository.TaskAssignment{
+		TaskID: releaseTestTaskID, Implementer: "worker-2", Status: repository.TaskImplementing,
+	}))
+	saveErr := errors.New("task store down")
+
+	h := NewProcessTurnCompleteHandler(processRepo, repository.NewMemoryQueueRepository(0),
+		WithTurnCompleteTaskRepository(&failingSaveTaskRepo{MemoryTaskRepository: memTaskRepo, err: saveErr}))
+	_, err := h.Handle(context.Background(),
+		command.NewProcessTurnCompleteCommand("worker-2", false, nil, errors.New("crashed")))
+	require.ErrorIs(t, err, saveErr)
+}
+
 type recordingSoundService struct {
 	useCases []string
 }
 
 func (s *recordingSoundService) Play(_, useCase string) {
 	s.useCases = append(s.useCases, useCase)
+}
+
+// ===========================================================================
+// Releasing a reviewer
+// ===========================================================================
+
+// setupReviewInProgress adds worker-1 AwaitingReview and worker-2 Reviewing the same task
+// (both past their startup turn), with a TaskInReview entry, plus a coordinator.
+func setupReviewInProgress(t *testing.T) (*repository.MemoryProcessRepository, *repository.MemoryTaskRepository) {
+	t.Helper()
+	processRepo := repository.NewMemoryProcessRepository()
+	taskRepo := repository.NewMemoryTaskRepository()
+	processRepo.AddProcess(&repository.Process{
+		ID: repository.CoordinatorID, Role: repository.RoleCoordinator, Status: repository.StatusReady,
+	})
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-1", Role: repository.RoleWorker, Status: repository.StatusReady,
+		Phase: phasePtr(events.ProcessPhaseAwaitingReview), TaskID: releaseTestTaskID, HasCompletedTurn: true,
+	})
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
+		Phase: phasePtr(events.ProcessPhaseReviewing), TaskID: releaseTestTaskID, HasCompletedTurn: true,
+	})
+	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+		TaskID: releaseTestTaskID, Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
+	}))
+	return processRepo, taskRepo
+}
+
+// requireReviewReleased asserts that the released reviewer has no phase work or task, the
+// entry still belongs to the implementer and awaits a reviewer, the implementer is untouched,
+// and assign_task_review can give the review to newReviewerID.
+func requireReviewReleased(t *testing.T, processRepo repository.ProcessRepository, taskRepo repository.TaskRepository,
+	reviewerID string, reviewerStatus repository.ProcessStatus, newReviewerID string) {
+	t.Helper()
+	reviewer, err := processRepo.Get(reviewerID)
+	require.NoError(t, err)
+	require.Equal(t, reviewerStatus, reviewer.Status)
+	require.Equal(t, events.ProcessPhaseIdle, *reviewer.Phase)
+	require.Empty(t, reviewer.TaskID)
+
+	task, err := taskRepo.Get(releaseTestTaskID)
+	require.NoError(t, err)
+	require.Equal(t, repository.TaskInReview, task.Status, "a released review does not interrupt the task")
+	require.Empty(t, task.Reviewer)
+	require.Equal(t, "worker-1", task.Implementer)
+
+	implementer, err := processRepo.Get("worker-1")
+	require.NoError(t, err)
+	require.Equal(t, events.ProcessPhaseAwaitingReview, *implementer.Phase)
+	require.Equal(t, releaseTestTaskID, implementer.TaskID)
+
+	assignReview := NewAssignReviewHandler(processRepo, taskRepo, repository.NewMemoryQueueRepository(0))
+	_, err = assignReview.Handle(context.Background(), command.NewAssignReviewCommand(
+		command.SourceMCPTool, newReviewerID, releaseTestTaskID, "worker-1", command.ReviewTypeComplex))
+	require.NoError(t, err)
+	task, err = taskRepo.Get(releaseTestTaskID)
+	require.NoError(t, err)
+	require.Equal(t, newReviewerID, task.Reviewer)
+	require.Equal(t, repository.TaskInReview, task.Status)
+	newReviewer, err := processRepo.Get(newReviewerID)
+	require.NoError(t, err)
+	require.Equal(t, events.ProcessPhaseReviewing, *newReviewer.Phase)
+	require.Equal(t, releaseTestTaskID, newReviewer.TaskID)
+}
+
+func TestReplaceWorker_ReviewerReleasesOnlyTheReview(t *testing.T) {
+	processRepo, taskRepo := setupReviewInProgress(t)
+
+	h := NewReplaceProcessHandler(processRepo, process.NewProcessRegistry(), WithReplaceTaskRepository(taskRepo))
+	result, err := h.Handle(context.Background(),
+		command.NewReplaceProcessCommand(command.SourceMCPTool, "worker-2", "stuck"))
+	require.NoError(t, err)
+	newID := result.Data.(*ReplaceProcessResult).NewProcessID
+	require.Equal(t, "worker-3", newID)
+
+	requireReviewReleased(t, processRepo, taskRepo, "worker-2", repository.StatusRetired, newID)
+}
+
+func TestContextExceeded_ReviewerReleasesOnlyTheReview(t *testing.T) {
+	processRepo, taskRepo := setupReviewInProgress(t)
+	processRepo.AddProcess(&repository.Process{
+		ID: "worker-3", Role: repository.RoleWorker, Status: repository.StatusReady, HasCompletedTurn: true,
+	})
+
+	h := NewProcessTurnCompleteHandler(processRepo, repository.NewMemoryQueueRepository(0),
+		WithTurnCompleteTaskRepository(taskRepo))
+	_, err := h.Handle(context.Background(),
+		command.NewProcessTurnCompleteCommand("worker-2", false, nil, &process.ContextExceededError{}))
+	require.NoError(t, err)
+
+	requireReviewReleased(t, processRepo, taskRepo, "worker-2", repository.StatusFailed, "worker-3")
 }
 
 // ===========================================================================
@@ -232,9 +387,9 @@ func TestReleaseTask_NothingToReleaseIsNoOp(t *testing.T) {
 	taskRepo := &spyTaskRepo{MemoryTaskRepository: repository.NewMemoryTaskRepository()}
 
 	require.NotPanics(t, func() {
-		require.NoError(t, releaseTask(taskRepo, "perles-missing"), "missing task")
-		require.NoError(t, releaseTask(taskRepo, ""), "empty task ID")
-		require.NoError(t, releaseTask(nil, releaseTestTaskID), "nil repository")
+		require.NoError(t, releaseTask(taskRepo, "perles-missing", "worker-1"), "missing task")
+		require.NoError(t, releaseTask(taskRepo, "", "worker-1"), "empty task ID")
+		require.NoError(t, releaseTask(nil, releaseTestTaskID, "worker-1"), "nil repository")
 	})
 	require.Zero(t, taskRepo.saves)
 	require.Empty(t, taskRepo.All(), "no entry is created")
@@ -251,23 +406,39 @@ func (r *failingGetTaskRepo) Get(string) (*repository.TaskAssignment, error) { r
 func TestReleaseTask_ReturnsGetError(t *testing.T) {
 	getErr := errors.New("store down")
 	err := releaseTask(&failingGetTaskRepo{MemoryTaskRepository: repository.NewMemoryTaskRepository(), err: getErr},
-		releaseTestTaskID)
+		releaseTestTaskID, "worker-1")
 	require.ErrorIs(t, err, getErr)
 }
 
-func TestReleaseTask_MarksInterruptedAndKeepsAssignment(t *testing.T) {
-	taskRepo := repository.NewMemoryTaskRepository()
-	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
-		TaskID: releaseTestTaskID, Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
-	}))
+func TestReleaseTask_ByRole(t *testing.T) {
+	tests := []struct {
+		name         string
+		workerID     string
+		wantStatus   repository.TaskStatus
+		wantReviewer string
+		wantSaves    int
+	}{
+		{"implementer interrupts the task", "worker-1", repository.TaskInterrupted, "worker-2", 1},
+		{"reviewer releases only the review", "worker-2", repository.TaskInReview, "", 1},
+		{"neither role changes nothing", "worker-3", repository.TaskInReview, "worker-2", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			taskRepo := &spyTaskRepo{MemoryTaskRepository: repository.NewMemoryTaskRepository()}
+			require.NoError(t, taskRepo.MemoryTaskRepository.Save(&repository.TaskAssignment{
+				TaskID: releaseTestTaskID, Implementer: "worker-1", Reviewer: "worker-2", Status: repository.TaskInReview,
+			}))
 
-	require.NoError(t, releaseTask(taskRepo, releaseTestTaskID))
+			require.NoError(t, releaseTask(taskRepo, releaseTestTaskID, tc.workerID))
 
-	task, err := taskRepo.Get(releaseTestTaskID)
-	require.NoError(t, err)
-	require.Equal(t, repository.TaskInterrupted, task.Status)
-	require.Equal(t, "worker-1", task.Implementer)
-	require.Equal(t, "worker-2", task.Reviewer)
+			task, err := taskRepo.Get(releaseTestTaskID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantStatus, task.Status)
+			require.Equal(t, "worker-1", task.Implementer, "the implementer is never cleared")
+			require.Equal(t, tc.wantReviewer, task.Reviewer)
+			require.Equal(t, tc.wantSaves, taskRepo.saves)
+		})
+	}
 }
 
 // ===========================================================================

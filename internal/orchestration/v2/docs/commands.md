@@ -82,7 +82,7 @@ flowchart LR
 | `CmdSpawnProcess` | `SpawnProcessHandler` | Creates new coordinator, worker, or observer process |
 | `CmdRetireProcess` | `RetireProcessHandler` | Gracefully terminates a process (terminal state) |
 | `CmdStopProcess` | `StopWorkerHandler` | Stops process with tiered graceful→force escalation (resumable) |
-| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` (always the generic agent type; the old worker's task and queued messages are not carried over: the old worker is reset to `Idle` with no task and its task entry is marked `TaskInterrupted`, so the task can be reassigned) |
+| `CmdReplaceProcess` | `ReplaceProcessHandler` | Replaces a process with fresh context: coordinator/observer use spawn-before-retire with a handoff/resume prompt; workers are retired and replaced by a new `worker-N` (always the generic agent type; the old worker's task and queued messages are not carried over: the old worker is reset to `Idle` with no task; if it was the implementer, its task entry is marked `TaskInterrupted` so the task can be reassigned, and if it was the reviewer, the entry's reviewer is cleared so a new review can be assigned) |
 | `CmdPauseProcess` | `PauseProcessHandler` | Pauses process (Ready/Working → Paused) |
 | `CmdResumeProcess` | `ResumeProcessHandler` | Resumes paused or stopped process (triggers queue drain) |
 
@@ -259,9 +259,9 @@ Called when AI process completes a turn.
 1. If the process is already Retired → no-op success
 2. **Context exhausted** (`ContextExceededError`):
    - Coordinator/observer → `Failed`, emit `ProcessAutoRefreshRequired`, return a `ReplaceProcess` follow-up (reason `context_exceeded_auto_refresh`)
-   - Worker, after its first successful turn → `Failed`, reset to `Idle` with no task, its task entry marked `TaskInterrupted`; queue an out-of-context notice (naming the task) to the coordinator and return a `DeliverProcessQueued` follow-up for the coordinator. On the startup turn the error takes the failed-turn path (step 4) instead
+   - Worker, after its first successful turn → `Failed`, reset to `Idle` with no task, its task released as on replace (implementer: `TaskInterrupted`; reviewer: reviewer cleared); queue an out-of-context notice (naming the task) to the coordinator and return a `DeliverProcessQueued` follow-up for the coordinator. On the startup turn the error takes the failed-turn path (step 4) instead
 3. **[Workers only] Turn completion enforcement** (see below). When a reminder is sent, the process goes to `Ready` (metrics updated) with a `DeliverProcessQueued` follow-up, and the handler returns without emitting `ProcessReady`
-4. **Failed turn** → `Failed` + `ProcessError` event. A failure on the first turn is terminal; a failure after an earlier successful turn still returns a `DeliverProcessQueued` follow-up if messages are queued
+4. **Failed turn** → `Failed` + `ProcessError` event. A failure on the first turn is terminal, and a worker that already holds a task (a replacement assigned during its first turn) is reset to `Idle` and its task released as on replace; a failure after an earlier successful turn still returns a `DeliverProcessQueued` follow-up if messages are queued
 5. On the first successful turn, capture the session ref for resumption
 6. → `Ready`, update token metrics, emit `ProcessReady`, and return a `DeliverProcessQueued` follow-up if the queue is not empty
 

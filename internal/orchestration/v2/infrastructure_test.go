@@ -12,7 +12,10 @@ import (
 
 	"github.com/zjrosen/perles/internal/mocks"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/events"
+	orchmock "github.com/zjrosen/perles/internal/orchestration/mock"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
+	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/orchestration/workflow"
 )
@@ -528,4 +531,56 @@ func TestInfrastructure_Observer(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, subs)
 	})
+}
+
+// TestNewInfrastructure_WiresTaskRepoIntoReleasePaths checks that NewInfrastructure gives the
+// replace and turn-complete handlers the shared task repository, so replacing a worker and a
+// worker running out of context both release the worker's task (D8, D9).
+func TestNewInfrastructure_WiresTaskRepoIntoReleasePaths(t *testing.T) {
+	mockProvider := mocks.NewMockAgentProvider(t)
+	mockProvider.EXPECT().Client().Return(orchmock.NewClient(), nil).Maybe()
+	mockProvider.EXPECT().Extensions().Return(map[string]any{}).Maybe()
+	mockProvider.EXPECT().Type().Return(client.ClientMock).Maybe()
+
+	infra, err := NewInfrastructure(InfrastructureConfig{
+		Port:           8080,
+		AgentProviders: client.AgentProviders{client.RoleCoordinator: mockProvider},
+		WorkDir:        t.TempDir(),
+		TaskExecutor:   createTestTaskExecutor(t),
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, infra.Start(ctx))
+	defer infra.Shutdown()
+
+	processRepo := infra.Repositories.ProcessRepo
+	taskRepo := infra.Repositories.TaskRepo
+	implementing := events.ProcessPhaseImplementing
+	require.NoError(t, processRepo.Save(&repository.Process{
+		ID: repository.CoordinatorID, Role: repository.RoleCoordinator, Status: repository.StatusReady,
+	}))
+	for _, w := range []struct{ workerID, taskID string }{{"worker-1", "perles-t.1"}, {"worker-2", "perles-t.2"}} {
+		require.NoError(t, processRepo.Save(&repository.Process{
+			ID: w.workerID, Role: repository.RoleWorker, Status: repository.StatusWorking,
+			Phase: &implementing, TaskID: w.taskID, HasCompletedTurn: true,
+		}))
+		require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+			TaskID: w.taskID, Implementer: w.workerID, Status: repository.TaskImplementing,
+		}))
+	}
+
+	_, err = infra.Core.Processor.SubmitAndWait(ctx,
+		command.NewReplaceProcessCommand(command.SourceMCPTool, "worker-1", "stuck"))
+	require.NoError(t, err)
+	task, err := taskRepo.Get("perles-t.1")
+	require.NoError(t, err)
+	require.Equal(t, repository.TaskInterrupted, task.Status, "replace releases the task")
+
+	_, err = infra.Core.Processor.SubmitAndWait(ctx,
+		command.NewProcessTurnCompleteCommand("worker-2", false, nil, &process.ContextExceededError{}))
+	require.NoError(t, err)
+	task, err = taskRepo.Get("perles-t.2")
+	require.NoError(t, err)
+	require.Equal(t, repository.TaskInterrupted, task.Status, "context exceeded releases the task")
 }
