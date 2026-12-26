@@ -139,10 +139,8 @@ func (h *MarkTaskCompleteHandler) resetProcessToIdle(processID, completedTaskID 
 	}
 
 	// Reset to idle
-	idle := events.ProcessPhaseIdle
-	proc.Phase = &idle
+	forceIdle(proc)
 	proc.Status = repository.StatusReady
-	proc.TaskID = ""
 
 	if err := h.processRepo.Save(proc); err != nil {
 		// Save failed - log but don't fail the task completion

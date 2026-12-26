@@ -31,12 +31,18 @@ import (
 
 // ValidTransitions defines the allowed state machine transitions.
 // Map key is the "from" phase, value is a slice of valid "to" phases.
+// setPhase (phase.go) checks every guarded phase write against this table.
+//
+// AddressingFeedback -> AddressingFeedback is the only self-edge, and it is explicit on
+// purpose: a DENIED verdict already moves the implementer to AddressingFeedback, and the
+// coordinator then calls assign_review_feedback, which moves it there again (D2, 5d3188a).
+// There is no generic from == to rule, so any other repeated transition is still rejected.
 var ValidTransitions = map[events.ProcessPhase][]events.ProcessPhase{
 	events.ProcessPhaseIdle:               {events.ProcessPhaseImplementing, events.ProcessPhaseReviewing},
 	events.ProcessPhaseImplementing:       {events.ProcessPhaseAwaitingReview, events.ProcessPhaseIdle}, // idle on cancel/error
 	events.ProcessPhaseAwaitingReview:     {events.ProcessPhaseCommitting, events.ProcessPhaseAddressingFeedback, events.ProcessPhaseIdle},
 	events.ProcessPhaseReviewing:          {events.ProcessPhaseIdle},
-	events.ProcessPhaseAddressingFeedback: {events.ProcessPhaseAwaitingReview, events.ProcessPhaseIdle},
+	events.ProcessPhaseAddressingFeedback: {events.ProcessPhaseAwaitingReview, events.ProcessPhaseAddressingFeedback, events.ProcessPhaseIdle},
 	events.ProcessPhaseCommitting:         {events.ProcessPhaseIdle},
 }
 
@@ -119,8 +125,9 @@ func (h *ReportCompleteHandler) Handle(ctx context.Context, cmd command.Command)
 		return nil, types.ErrProcessRetired
 	}
 
-	if proc.Phase == nil || (*proc.Phase != events.ProcessPhaseImplementing && *proc.Phase != events.ProcessPhaseAddressingFeedback) {
-		return nil, types.ErrProcessNotImplementing
+	if err := requirePhase(proc, types.ErrProcessNotImplementing,
+		events.ProcessPhaseImplementing, events.ProcessPhaseAddressingFeedback); err != nil {
+		return nil, err
 	}
 
 	// 2. Get task assigned to process
@@ -142,8 +149,9 @@ func (h *ReportCompleteHandler) Handle(ctx context.Context, cmd command.Command)
 	}
 
 	// 3. Update process: Phase = PhaseAwaitingReview, Status = StatusReady
-	awaitingReview := events.ProcessPhaseAwaitingReview
-	proc.Phase = &awaitingReview
+	if err := setPhase(proc, events.ProcessPhaseAwaitingReview); err != nil {
+		return nil, err
+	}
 	proc.Status = repository.StatusReady
 
 	// 4. Update task: Status = TaskInReview
@@ -362,26 +370,25 @@ func (h *ReportVerdictHandler) handleVerdict(_ context.Context, verdictCmd *comm
 	var followUps []command.Command
 
 	// 4. Handle verdict
-	idle := events.ProcessPhaseIdle
+	// The reviewer goes Idle on either verdict. Validate that before mutating the task (the
+	// task repository hands out its stored pointer) or saving either process.
+	if err := setPhase(reviewer, events.ProcessPhaseIdle); err != nil {
+		return nil, err
+	}
+	reviewer.Status = repository.StatusReady
 	if verdictCmd.Verdict == command.VerdictApproved {
 		// APPROVED: task -> Approved, reviewer -> Idle/Ready
 		task.Status = repository.TaskApproved
 		h.soundService.Play("approve", "review_verdict_approve")
-		reviewer.Phase = &idle
-		reviewer.Status = repository.StatusReady
-		reviewer.TaskID = ""
 	} else {
 		// DENIED: task -> Denied, reviewer -> Idle/Ready, implementer -> AddressingFeedback
 		task.Status = repository.TaskDenied
 		h.soundService.Play("deny", "review_verdict_deny")
 		task.Reviewer = "" // Clear reviewer so a new one can be assigned for re-review
-		reviewer.Phase = &idle
-		reviewer.Status = repository.StatusReady
-		reviewer.TaskID = ""
 
-		// Update implementer to AddressingFeedback
-		addressingFeedback := events.ProcessPhaseAddressingFeedback
-		implementer.Phase = &addressingFeedback
+		// Update implementer to AddressingFeedback. This write has never been guarded (D19), so
+		// it stays unconditional and only logs a ValidTransitions violation.
+		setPhaseUnguarded(implementer, events.ProcessPhaseAddressingFeedback)
 		// Implementer stays Working status since they need to address feedback
 
 		// Save implementer

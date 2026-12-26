@@ -214,15 +214,10 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 		drainedCount = len(drainedEntries)
 	}
 
-	// Clear TaskID from process
+	// Clear the task and reset the worker's phase along with it, so it can be assigned work
+	// after a resume (a nil phase, as on the coordinator and observer, stays nil)
 	oldTaskID := proc.TaskID
-	proc.TaskID = ""
-
-	// Reset the worker's phase along with its task, so it can be assigned work after a resume
-	if proc.Phase != nil {
-		idle := events.ProcessPhaseIdle
-		proc.Phase = &idle
-	}
+	forceIdle(proc)
 
 	// Update process status to stopped (can be resumed later)
 	proc.Status = repository.StatusStopped

@@ -145,8 +145,8 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	}
 
 	// 3. Validate process.Phase == PhaseIdle (nil or Idle)
-	if proc.Phase != nil && *proc.Phase != events.ProcessPhaseIdle {
-		return nil, types.ErrProcessNotIdle
+	if err := requirePhase(proc, types.ErrProcessNotIdle, events.ProcessPhaseIdle); err != nil {
+		return nil, err
 	}
 
 	// 4. Validate no existing task assigned to process
@@ -190,8 +190,9 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	// 6. Update process: Phase = PhaseImplementing, TaskID = taskID
 	// NOTE: We do NOT set StatusWorking here - that happens in DeliverProcessQueuedHandler
 	// when the message is actually delivered to the worker
-	implementing := events.ProcessPhaseImplementing
-	proc.Phase = &implementing
+	if err := setPhase(proc, events.ProcessPhaseImplementing); err != nil {
+		return nil, err
+	}
 	proc.TaskID = assignCmd.TaskID
 
 	// 7. Save both to repositories
@@ -312,8 +313,8 @@ func (h *AssignReviewHandler) Handle(ctx context.Context, cmd command.Command) (
 		return nil, types.ErrProcessNotReady
 	}
 
-	if reviewer.Phase != nil && *reviewer.Phase != events.ProcessPhaseIdle {
-		return nil, types.ErrProcessNotIdle
+	if err := requirePhase(reviewer, types.ErrProcessNotIdle, events.ProcessPhaseIdle); err != nil {
+		return nil, err
 	}
 
 	// 3. Get existing TaskAssignment
@@ -330,16 +331,18 @@ func (h *AssignReviewHandler) Handle(ctx context.Context, cmd command.Command) (
 		return nil, types.ErrProcessNotImplementer
 	}
 
-	// 4. Update task with Reviewer = reviewerID
+	// 4. Update reviewer: Phase = PhaseReviewing, TaskID. Validated before the task is
+	// mutated, since the task repository hands out its stored pointer.
+	// NOTE: We do NOT set StatusWorking here - that happens in DeliverProcessQueuedHandler
+	if err := setPhase(reviewer, events.ProcessPhaseReviewing); err != nil {
+		return nil, err
+	}
+	reviewer.TaskID = reviewCmd.TaskID
+
+	// 5. Update task with Reviewer = reviewerID
 	task.Reviewer = reviewCmd.ReviewerID
 	task.Status = repository.TaskInReview
 	task.ReviewStartedAt = time.Now()
-
-	// 5. Update reviewer: Phase = PhaseReviewing, TaskID
-	// NOTE: We do NOT set StatusWorking here - that happens in DeliverProcessQueuedHandler
-	reviewing := events.ProcessPhaseReviewing
-	reviewer.Phase = &reviewing
-	reviewer.TaskID = reviewCmd.TaskID
 
 	// 6. Save to repositories
 	if err := h.taskRepo.Save(task); err != nil {
@@ -459,13 +462,14 @@ func (h *ApproveCommitHandler) Handle(ctx context.Context, cmd command.Command) 
 		return nil, fmt.Errorf("failed to get implementer: %w", err)
 	}
 
-	if implementer.Phase == nil || *implementer.Phase != events.ProcessPhaseAwaitingReview {
-		return nil, types.ErrProcessNotAwaitingReview
+	if err := requirePhase(implementer, types.ErrProcessNotAwaitingReview, events.ProcessPhaseAwaitingReview); err != nil {
+		return nil, err
 	}
 
 	// 3. Update implementer: Phase = PhaseCommitting
-	committing := events.ProcessPhaseCommitting
-	implementer.Phase = &committing
+	if err := setPhase(implementer, events.ProcessPhaseCommitting); err != nil {
+		return nil, err
+	}
 
 	// 4. Update task: Status = TaskCommitting
 	task.Status = repository.TaskCommitting
@@ -579,14 +583,16 @@ func (h *AssignReviewFeedbackHandler) Handle(ctx context.Context, cmd command.Co
 		return nil, fmt.Errorf("failed to get implementer: %w", err)
 	}
 
-	if implementer.Phase == nil ||
-		(*implementer.Phase != events.ProcessPhaseAwaitingReview && *implementer.Phase != events.ProcessPhaseAddressingFeedback) {
-		return nil, types.ErrProcessNotAwaitingReview
+	if err := requirePhase(implementer, types.ErrProcessNotAwaitingReview,
+		events.ProcessPhaseAwaitingReview, events.ProcessPhaseAddressingFeedback); err != nil {
+		return nil, err
 	}
 
-	// 3. Update implementer: Phase = PhaseAddressingFeedback
-	addressing := events.ProcessPhaseAddressingFeedback
-	implementer.Phase = &addressing
+	// 3. Update implementer: Phase = PhaseAddressingFeedback (from AddressingFeedback after a
+	// DENIED verdict, the explicit self-edge in ValidTransitions, D2)
+	if err := setPhase(implementer, events.ProcessPhaseAddressingFeedback); err != nil {
+		return nil, err
+	}
 
 	// 4. Update task: Status = TaskImplementing (back to implementing to address feedback)
 	task.Status = repository.TaskImplementing
