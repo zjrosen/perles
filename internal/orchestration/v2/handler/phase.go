@@ -203,16 +203,22 @@ func releaseReview(processRepo repository.ProcessRepository, taskRepo repository
 			"taskID", taskID, "reviewerID", reviewerID, "error", err)
 		return []any{event}, nil, nil
 	}
+	notice := reviewCancelledNotice(taskID, reviewerID, implementerID, action)
+	return []any{event}, command.NewSendToProcessCommand(command.SourceInternal, coordinator.ID, notice), nil
+}
+
+// reviewCancelledNotice is the coordinator notice for a review of taskID by reviewerID that
+// was released because its implementer "was <action>".
+func reviewCancelledNotice(taskID, reviewerID, implementerID, action string) string {
 	// An entry whose implementer was already cleared (a stop whose best-effort release failed)
 	// has no ID to name.
 	implementer := "its implementer " + implementerID
 	if implementerID == "" {
 		implementer = "the task's implementer"
 	}
-	notice := fmt.Sprintf("Review of task %s by %s was cancelled because %s was %s. "+
+	return fmt.Sprintf("Review of task %s by %s was cancelled because %s was %s. "+
 		"%s is idle again and its verdict for %s will be rejected. Request a new review once the task's implementer reports again.",
 		taskID, reviewerID, implementer, action, reviewerID, taskID)
-	return []any{event}, command.NewSendToProcessCommand(command.SourceInternal, coordinator.ID, notice), nil
 }
 
 // holdsReview reports whether reviewer is actively reviewing taskID: it is live (not Retired,

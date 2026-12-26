@@ -346,36 +346,43 @@ func (p *CommandProcessor) processCommand(cmd command.Command) *command.CommandR
 	// Step 3: Execute handler
 	result, err := handler.Handle(p.ctx, cmd)
 	if err != nil {
-		// Handler returned an error - wrap it in a result
-		result = &command.CommandResult{
+		// A handler may return a partial result alongside its error when it changed state
+		// before a later step failed. Its events describe state that really changed, so they
+		// are published; its follow-ups run only if it opted in with FollowUpOnError.
+		if result != nil {
+			p.emitEvents(result.Events)
+			if result.FollowUpOnError {
+				p.enqueueFollowUps(result.FollowUp)
+			}
+		}
+		// Callers always see a bare error result for a handler error.
+		p.emitErrorEvent(cmd, err)
+		return &command.CommandResult{
 			Success: false,
 			Error:   err,
 		}
-		p.emitErrorEvent(cmd, err)
-		return result
 	}
 
 	// Step 4: Emit events from result
-	if result != nil && len(result.Events) > 0 {
-		p.emitEvents(result.Events)
-	}
-
 	// Step 5: Enqueue follow-up commands
-	if result != nil && len(result.FollowUp) > 0 {
-		for _, followUp := range result.FollowUp {
-			// Submit follow-ups - they go to the end of the queue (FIFO)
-			// Use non-blocking submit to avoid deadlock
-			select {
-			case p.queue <- queueItem{cmd: followUp}:
-				// Submitted
-			default:
-				// Queue full - log but don't fail
-				// This shouldn't happen in normal operation
-			}
-		}
+	if result != nil {
+		p.emitEvents(result.Events)
+		p.enqueueFollowUps(result.FollowUp)
 	}
 
 	return result
+}
+
+// enqueueFollowUps submits follow-up commands to the end of the queue (FIFO). The submit is
+// non-blocking to avoid deadlocking the processor on its own queue; a follow-up is dropped
+// when the queue is full, which shouldn't happen in normal operation.
+func (p *CommandProcessor) enqueueFollowUps(followUps []command.Command) {
+	for _, followUp := range followUps {
+		select {
+		case p.queue <- queueItem{cmd: followUp}:
+		default:
+		}
+	}
 }
 
 // emitEvents publishes events to the event bus.

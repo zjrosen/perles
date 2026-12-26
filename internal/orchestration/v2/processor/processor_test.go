@@ -387,6 +387,75 @@ func TestProcessor_UnknownCommandType(t *testing.T) {
 	}
 }
 
+// A handler that changed state before a later step failed returns a partial result with its
+// error: its events are published (ahead of the error event), the caller still gets a bare
+// error result, and its follow-ups run only when it opts in with FollowUpOnError (perles-gp5).
+func TestProcessor_HandlerErrorWithPartialResult(t *testing.T) {
+	for _, optIn := range []bool{false, true} {
+		t.Run(map[bool]string{false: "follow-ups dropped", true: "follow-ups opted in"}[optIn], func(t *testing.T) {
+			eventBus := pubsub.NewBroker[any]()
+			defer eventBus.Close()
+
+			p, handler, cleanup := startProcessor(t, WithEventBus(eventBus))
+			defer cleanup()
+
+			handlerErr := errors.New("later step failed")
+			p.handlers["test_command"] = HandlerFunc(func(ctx context.Context, cmd command.Command) (*command.CommandResult, error) {
+				tc := cmd.(*testCommand)
+				if tc.value == 1 {
+					return &command.CommandResult{
+						Success:         true, // ignored: the error decides the outcome
+						Data:            "partial",
+						Events:          []any{"released"},
+						FollowUp:        []command.Command{newTestCommand(2)},
+						FollowUpOnError: optIn,
+					}, handlerErr
+				}
+				handler.mu.Lock()
+				handler.processed = append(handler.processed, tc.value)
+				handler.mu.Unlock()
+				return &command.CommandResult{Success: true, Data: tc.value}, nil
+			})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			events := eventBus.Subscribe(ctx)
+
+			result, err := p.SubmitAndWait(context.Background(), newTestCommand(1))
+
+			// The caller sees the same bare error result as for a handler with no result.
+			require.NoError(t, err)
+			require.Equal(t, &command.CommandResult{Success: false, Error: handlerErr}, result)
+			assert.Equal(t, int64(1), p.ErrorCount())
+
+			// The partial result's event is published, then the error event.
+			var payloads []any
+			for len(payloads) < 2 {
+				select {
+				case event := <-events:
+					payloads = append(payloads, event.Payload)
+				case <-time.After(time.Second):
+					require.FailNow(t, "timeout waiting for events", "got %v", payloads)
+				}
+			}
+			require.Equal(t, "released", payloads[0])
+			errorEvent, ok := payloads[1].(CommandErrorEvent)
+			require.True(t, ok, "second event is %T", payloads[1])
+			assert.ErrorIs(t, errorEvent.Error, handlerErr)
+
+			// A marker submitted after the failed command runs after any follow-up it enqueued
+			// (FIFO), so once the marker is processed the follow-up has run or never will.
+			_, err = p.SubmitAndWait(context.Background(), newTestCommand(3))
+			require.NoError(t, err)
+			if optIn {
+				require.Equal(t, []int{2, 3}, handler.getProcessed(), "an opted-in follow-up runs")
+			} else {
+				require.Equal(t, []int{3}, handler.getProcessed(), "a failed handler's follow-ups do not run unless it opts in")
+			}
+		})
+	}
+}
+
 // ===========================================================================
 // Follow-up Commands Tests
 // ===========================================================================

@@ -194,9 +194,14 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	// failed). Release that review first, or the reviewer would be left Reviewing a task whose
 	// new entry does not name it (perles-68x). This covers every path that frees a task while
 	// its review is in progress.
-	reviewEvents, reviewNotice, err := h.releaseOverwrittenReview(assignCmd.TaskID, assignCmd.WorkerID)
+	released, err := h.releaseOverwrittenReview(assignCmd.TaskID, assignCmd.WorkerID)
 	if err != nil {
 		return nil, err
+	}
+	// The release stands even if a step below fails, so a failure still reports it: its
+	// events are published and the coordinator is told the reassignment failed (perles-gp5).
+	fail := func(err error) (*command.CommandResult, error) {
+		return released.failureResult(assignCmd.WorkerID, err), err
 	}
 
 	// 5. Create TaskAssignment with Implementer = workerID
@@ -212,24 +217,24 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	// NOTE: We do NOT set StatusWorking here - that happens in DeliverProcessQueuedHandler
 	// when the message is actually delivered to the worker
 	if err := setPhase(proc, events.ProcessPhaseImplementing); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	proc.TaskID = assignCmd.TaskID
 
 	// 7. Save both to repositories
 	if err := h.taskRepo.Save(task); err != nil {
-		return nil, fmt.Errorf("failed to save task assignment: %w", err)
+		return fail(fmt.Errorf("failed to save task assignment: %w", err))
 	}
 
 	if err := h.processRepo.Save(proc); err != nil {
 		// Attempt to clean up task on process save failure
 		_ = h.taskRepo.Delete(assignCmd.TaskID)
-		return nil, fmt.Errorf("failed to save process: %w", err)
+		return fail(fmt.Errorf("failed to save process: %w", err))
 	}
 
 	// 8. Update bd task status to in_progress synchronously
 	if err := h.bdExecutor.UpdateStatus(assignCmd.TaskID, taskpkg.StatusInProgress); err != nil {
-		return nil, fmt.Errorf("failed to update BD task status: %w", err)
+		return fail(fmt.Errorf("failed to update BD task status: %w", err))
 	}
 
 	// Record task assigned event
@@ -247,7 +252,7 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	taskPrompt := prompt.TaskAssignmentPrompt(assignCmd.TaskID, assignCmd.TaskID, assignCmd.Summary, assignCmd.ThreadID)
 	queue := h.queueRepo.GetOrCreate(assignCmd.WorkerID)
 	if err := queue.Enqueue(taskPrompt, repository.SenderCoordinator); err != nil {
-		return nil, fmt.Errorf("failed to queue task prompt: %w", err)
+		return fail(fmt.Errorf("failed to queue task prompt: %w", err))
 	}
 
 	// 10. Create follow-up command to deliver the queued message
@@ -270,28 +275,67 @@ func (h *AssignTaskHandler) handleAssign(_ context.Context, assignCmd *command.A
 	}
 
 	followUp := []command.Command{deliverCmd}
-	if reviewNotice != nil {
-		followUp = append(followUp, reviewNotice)
+	if released.notice != nil {
+		followUp = append(followUp, released.notice)
 	}
-	return SuccessWithEventsAndFollowUp(result, append([]any{event}, reviewEvents...), followUp), nil
+	return SuccessWithEventsAndFollowUp(result, append([]any{event}, released.events...), followUp), nil
+}
+
+// overwrittenReview is the review releaseOverwrittenReview released: its events and the
+// coordinator notice for a successful reassignment. Both are empty when nothing was released.
+type overwrittenReview struct {
+	events        []any
+	notice        *command.SendToProcessCommand
+	taskID        string
+	reviewerID    string
+	implementerID string
 }
 
 // releaseOverwrittenReview releases the review still named by taskID's existing entry, which
 // assign_task is about to overwrite for newWorkerID (see releaseReview). There is nothing to
 // release when the task has no entry or the entry names no reviewer.
-func (h *AssignTaskHandler) releaseOverwrittenReview(taskID, newWorkerID string) ([]any, command.Command, error) {
+func (h *AssignTaskHandler) releaseOverwrittenReview(taskID, newWorkerID string) (overwrittenReview, error) {
 	existing, err := h.taskRepo.Get(taskID)
 	if errors.Is(err, repository.ErrTaskNotFound) {
-		return nil, nil, nil
+		return overwrittenReview{}, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get task assignment: %w", err)
+		return overwrittenReview{}, fmt.Errorf("failed to get task assignment: %w", err)
 	}
 	if existing.Reviewer == "" {
-		return nil, nil, nil
+		return overwrittenReview{}, nil
 	}
-	return releaseReview(h.processRepo, h.taskRepo, taskID, existing.Implementer,
+	// Read before releaseReview, which clears the entry's Reviewer.
+	released := overwrittenReview{taskID: taskID, reviewerID: existing.Reviewer, implementerID: existing.Implementer}
+	evs, notice, err := releaseReview(h.processRepo, h.taskRepo, taskID, existing.Implementer,
 		"released and the task was reassigned to "+newWorkerID)
+	if err != nil {
+		return overwrittenReview{}, err
+	}
+	released.events = evs
+	if send, ok := notice.(*command.SendToProcessCommand); ok {
+		released.notice = send
+	}
+	return released, nil
+}
+
+// failureResult is the partial result assign_task returns with err, a failure after the
+// release: the release's events, and a coordinator notice saying the reassignment to
+// newWorkerID failed, as a follow-up enqueued despite the error (FollowUpOnError). It is nil
+// when nothing was released.
+func (r overwrittenReview) failureResult(newWorkerID string, err error) *command.CommandResult {
+	if len(r.events) == 0 && r.notice == nil {
+		return nil
+	}
+	result := &command.CommandResult{Events: r.events, FollowUpOnError: true}
+	if r.notice != nil {
+		content := reviewCancelledNotice(r.taskID, r.reviewerID, r.implementerID,
+			"released, and reassigning the task to "+newWorkerID+" failed: "+err.Error())
+		result.FollowUp = []command.Command{
+			command.NewSendToProcessCommand(command.SourceInternal, r.notice.ProcessID, content),
+		}
+	}
+	return result
 }
 
 // activeImplementer returns the worker that actively holds taskID, or "" when the task may be

@@ -218,6 +218,13 @@ type CommandResult struct {
 	Error error
 	// Data contains optional result data for the caller.
 	Data any
+	// FollowUpOnError lets a handler that returns this result together with an error have
+	// FollowUp enqueued anyway. A handler returns a partial result with its error when it
+	// changed state before a later step failed: the processor always publishes that result's
+	// Events, but enqueues its FollowUp only when this is set, so a failed handler's follow-ups
+	// never run by accident. Ignored when the handler returns no error. The caller still gets a
+	// bare error result either way.
+	FollowUpOnError bool
 }
 
 // ErrQueueFull is returned when the command queue has reached capacity.
