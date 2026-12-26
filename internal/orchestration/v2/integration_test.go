@@ -171,7 +171,7 @@ func (s *testV2Stack) registerHandlers(
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskComplete,
 		handler.NewMarkTaskCompleteHandler(bdExecutor, taskRepo))
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskFailed,
-		handler.NewMarkTaskFailedHandler(bdExecutor))
+		handler.NewMarkTaskFailedHandler(bdExecutor, processRepo, taskRepo))
 }
 
 // cleanup stops the processor and releases resources.
@@ -961,7 +961,7 @@ func registerHandlersWithWiring(
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskComplete,
 		handler.NewMarkTaskCompleteHandler(bdExec, taskRepo))
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskFailed,
-		handler.NewMarkTaskFailedHandler(bdExec))
+		handler.NewMarkTaskFailedHandler(bdExec, processRepo, taskRepo))
 }
 
 // ===========================================================================
@@ -1850,7 +1850,7 @@ func registerHandlersWithSessionRefNotifier(
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskComplete,
 		handler.NewMarkTaskCompleteHandler(bdExec, taskRepo))
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskFailed,
-		handler.NewMarkTaskFailedHandler(bdExec))
+		handler.NewMarkTaskFailedHandler(bdExec, processRepo, taskRepo))
 }
 
 // TestIntegration_SessionRefCapture_CoordinatorFirstSuccessfulTurn verifies that

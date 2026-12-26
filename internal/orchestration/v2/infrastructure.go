@@ -448,7 +448,7 @@ func registerHandlers(
 		handler.NewMarkTaskCompleteHandler(beadsExec, taskRepo,
 			handler.WithMarkTaskCompleteProcessRepo(processRepo)))
 	cmdProcessor.RegisterHandler(command.CmdMarkTaskFailed,
-		handler.NewMarkTaskFailedHandler(beadsExec))
+		handler.NewMarkTaskFailedHandler(beadsExec, processRepo, taskRepo))
 
 	// ============================================================
 	// Process Management handlers (8)

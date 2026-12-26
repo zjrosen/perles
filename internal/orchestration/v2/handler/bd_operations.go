@@ -5,8 +5,10 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
@@ -111,47 +113,60 @@ func (h *MarkTaskCompleteHandler) Handle(ctx context.Context, cmd command.Comman
 	return SuccessResult(result), nil
 }
 
-// resetProcessToIdle resets a worker process to idle phase, ready status, and clears its TaskID.
-// Returns a ProcessStatusChange event so TUI/observers see the transition, or nil if the
-// process was not reset (not found, terminal state, working on another task, or save failure).
+// resetProcessToIdle resets a worker to idle for mark_task_complete. A save error is logged
+// rather than returned: bd already closed the task, so failing the command would make the
+// coordinator retry a close that has happened.
 func (h *MarkTaskCompleteHandler) resetProcessToIdle(processID, completedTaskID string) []any {
-	proc, err := h.processRepo.Get(processID)
+	resultEvents, err := resetWorkerForTask(h.processRepo, processID, completedTaskID)
 	if err != nil {
-		// Process not found (may have been retired/stopped) - gracefully skip
-		return nil
+		log.Warn(log.CatOrch, "Failed to reset worker after task completion",
+			"processID", processID, "taskID", completedTaskID, "error", err)
+	}
+	return resultEvents
+}
+
+// resetWorkerForTask frees a worker that held taskID: forceIdle, status Ready, and a
+// ProcessStatusChange event so TUI/observers see the transition. It returns no event and no
+// error when there is nothing to reset: the process is missing or terminal, has moved on to
+// another task (a reviewer stays on the assignment after approving, but may take new work
+// before the task is closed), or is already idle with no task. A Get error other than
+// ErrProcessNotFound and a Save error are returned.
+func resetWorkerForTask(processRepo repository.ProcessRepository, processID, taskID string) ([]any, error) {
+	proc, err := processRepo.Get(processID)
+	if errors.Is(err, repository.ErrProcessNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get process %s: %w", processID, err)
 	}
 
 	// Skip if process is in a terminal state
 	if proc.Status == repository.StatusRetired || proc.Status == repository.StatusStopped || proc.Status == repository.StatusFailed {
-		return nil
+		return nil, nil
 	}
 
-	// Skip if process has moved on to another task. A reviewer stays on the task assignment
-	// after approving, but is free to take new work before the task is marked complete.
-	if proc.TaskID != "" && proc.TaskID != completedTaskID {
-		return nil
+	// Skip if process has moved on to another task.
+	if proc.TaskID != "" && proc.TaskID != taskID {
+		return nil, nil
 	}
 
 	// Skip if process is already idle with no task. Its status is left alone: it may be
 	// Working on a message unrelated to this task.
 	if proc.Phase != nil && *proc.Phase == events.ProcessPhaseIdle && proc.TaskID == "" {
-		return nil
+		return nil, nil
 	}
 
-	// Reset to idle
 	forceIdle(proc)
 	proc.Status = repository.StatusReady
 
-	if err := h.processRepo.Save(proc); err != nil {
-		// Save failed - log but don't fail the task completion
-		return nil
+	if err := processRepo.Save(proc); err != nil {
+		return nil, fmt.Errorf("failed to save process %s: %w", processID, err)
 	}
 
-	// Emit status change event so TUI/observers see the transition
 	event := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, proc.Role).
 		WithStatus(events.ProcessStatusReady).
 		WithPhase(events.ProcessPhaseIdle)
-	return []any{event}
+	return []any{event}, nil
 }
 
 // MarkTaskCompleteResult contains the result of marking a task as complete.
@@ -164,24 +179,38 @@ type MarkTaskCompleteResult struct {
 // ===========================================================================
 
 // MarkTaskFailedHandler handles CmdMarkTaskFailed commands.
-// It adds a failure comment to the BD task with the provided reason.
+// It adds a failure comment to the BD task with the provided reason, resets the implementer
+// and reviewer to idle, and deletes the in-memory task assignment, as mark_task_complete does
+// (D18). A failed task is not terminal: the coordinator may assign it again, to any worker.
 type MarkTaskFailedHandler struct {
-	bdExecutor taskpkg.TaskExecutor
+	bdExecutor  taskpkg.TaskExecutor
+	processRepo repository.ProcessRepository
+	taskRepo    repository.TaskRepository
 }
 
 // NewMarkTaskFailedHandler creates a new MarkTaskFailedHandler.
-// Panics if bdExecutor is nil.
-func NewMarkTaskFailedHandler(bdExecutor taskpkg.TaskExecutor) *MarkTaskFailedHandler {
+// Panics if any argument is nil.
+func NewMarkTaskFailedHandler(bdExecutor taskpkg.TaskExecutor, processRepo repository.ProcessRepository, taskRepo repository.TaskRepository) *MarkTaskFailedHandler {
 	if bdExecutor == nil {
 		panic("bdExecutor is required for MarkTaskFailedHandler")
 	}
+	if processRepo == nil {
+		panic("processRepo is required for MarkTaskFailedHandler")
+	}
+	if taskRepo == nil {
+		panic("taskRepo is required for MarkTaskFailedHandler")
+	}
 	return &MarkTaskFailedHandler{
-		bdExecutor: bdExecutor,
+		bdExecutor:  bdExecutor,
+		processRepo: processRepo,
+		taskRepo:    taskRepo,
 	}
 }
 
 // Handle processes a MarkTaskFailedCommand.
-// It adds a failure comment to the BD task with the provided reason.
+// It adds a failure comment to the BD task, then releases both workers and deletes the task
+// assignment. A task with no assignment entry (e.g. after a restart) only gets the comment.
+// Repository errors are returned.
 func (h *MarkTaskFailedHandler) Handle(ctx context.Context, cmd command.Command) (*command.CommandResult, error) {
 	markCmd := cmd.(*command.MarkTaskFailedCommand)
 
@@ -191,12 +220,39 @@ func (h *MarkTaskFailedHandler) Handle(ctx context.Context, cmd command.Command)
 		return nil, fmt.Errorf("failed to add BD comment: %w", err)
 	}
 
-	// 2. Return success result
 	result := &MarkTaskFailedResult{
 		TaskID: markCmd.TaskID,
 		Reason: markCmd.Reason,
 	}
 
+	// 2. Release the implementer and the reviewer (only one still holding this task).
+	task, err := h.taskRepo.Get(markCmd.TaskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		return SuccessResult(result), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get task %s: %w", markCmd.TaskID, err)
+	}
+	var resultEvents []any
+	for _, workerID := range []string{task.Implementer, task.Reviewer} {
+		if workerID == "" {
+			continue
+		}
+		workerEvents, err := resetWorkerForTask(h.processRepo, workerID, markCmd.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		resultEvents = append(resultEvents, workerEvents...)
+	}
+
+	// 3. Delete the entry: a failed task has no terminal status and can be assigned again.
+	if err := h.taskRepo.Delete(markCmd.TaskID); err != nil {
+		return nil, fmt.Errorf("failed to delete task %s: %w", markCmd.TaskID, err)
+	}
+
+	if len(resultEvents) > 0 {
+		return SuccessWithEvents(result, resultEvents...), nil
+	}
 	return SuccessResult(result), nil
 }
 

@@ -487,7 +487,7 @@ func TestMarkTaskFailedHandler_Success(t *testing.T) {
 	// MarkTaskFailed only calls AddComment, not UpdateStatus
 	bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Task failed: Build failed due to missing dependency").Return(nil)
 
-	handler := NewMarkTaskFailedHandler(bdExecutor)
+	handler := NewMarkTaskFailedHandler(bdExecutor, repository.NewMemoryProcessRepository(), repository.NewMemoryTaskRepository())
 
 	cmd := command.NewMarkTaskFailedCommand(command.SourceMCPTool, "perles-abc1.2", "Build failed due to missing dependency")
 	result, err := handler.Handle(context.Background(), cmd)
@@ -500,7 +500,7 @@ func TestMarkTaskFailedHandler_ReturnsResult(t *testing.T) {
 	bdExecutor := mocks.NewMockTaskExecutor(t)
 	bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Task failed: Tests failing").Return(nil)
 
-	handler := NewMarkTaskFailedHandler(bdExecutor)
+	handler := NewMarkTaskFailedHandler(bdExecutor, repository.NewMemoryProcessRepository(), repository.NewMemoryTaskRepository())
 
 	cmd := command.NewMarkTaskFailedCommand(command.SourceMCPTool, "perles-abc1.2", "Tests failing")
 	result, err := handler.Handle(context.Background(), cmd)
@@ -517,7 +517,7 @@ func TestMarkTaskFailedHandler_FailsOnAddCommentError(t *testing.T) {
 	bdExecutor := mocks.NewMockTaskExecutor(t)
 	bdExecutor.EXPECT().AddComment(mock.Anything, mock.Anything, mock.Anything).Return(errors.New("bd comment service unavailable"))
 
-	handler := NewMarkTaskFailedHandler(bdExecutor)
+	handler := NewMarkTaskFailedHandler(bdExecutor, repository.NewMemoryProcessRepository(), repository.NewMemoryTaskRepository())
 
 	cmd := command.NewMarkTaskFailedCommand(command.SourceMCPTool, "perles-abc1.2", "Some reason")
 	_, err := handler.Handle(context.Background(), cmd)
@@ -527,10 +527,213 @@ func TestMarkTaskFailedHandler_FailsOnAddCommentError(t *testing.T) {
 	require.Contains(t, err.Error(), "failed to add BD comment")
 }
 
-func TestMarkTaskFailedHandler_PanicsIfBDExecutorNil(t *testing.T) {
-	require.Panics(t, func() {
-		NewMarkTaskFailedHandler(nil)
-	}, "expected panic when bdExecutor is nil")
+func TestMarkTaskFailedHandler_PanicsIfDependencyNil(t *testing.T) {
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	processRepo := repository.NewMemoryProcessRepository()
+	taskRepo := repository.NewMemoryTaskRepository()
+	require.PanicsWithValue(t, "bdExecutor is required for MarkTaskFailedHandler", func() {
+		NewMarkTaskFailedHandler(nil, processRepo, taskRepo)
+	})
+	require.PanicsWithValue(t, "processRepo is required for MarkTaskFailedHandler", func() {
+		NewMarkTaskFailedHandler(bdExecutor, nil, taskRepo)
+	})
+	require.PanicsWithValue(t, "taskRepo is required for MarkTaskFailedHandler", func() {
+		NewMarkTaskFailedHandler(bdExecutor, processRepo, nil)
+	})
+}
+
+const failedTestTaskID = "perles-abc1.2"
+
+// setupFailedTaskInReview builds a task in review: worker-1 AwaitingReview (implementer),
+// worker-2 Reviewing (reviewer), and an idle worker-3.
+func setupFailedTaskInReview(t *testing.T) (*repository.MemoryProcessRepository, *repository.MemoryTaskRepository) {
+	t.Helper()
+	taskRepo := repository.NewMemoryTaskRepository()
+	require.NoError(t, taskRepo.Save(&repository.TaskAssignment{
+		TaskID:      failedTestTaskID,
+		Implementer: "worker-1",
+		Reviewer:    "worker-2",
+		Status:      repository.TaskInReview,
+	}))
+	processRepo := repository.NewMemoryProcessRepository()
+	awaitingReview := events.ProcessPhaseAwaitingReview
+	reviewing := events.ProcessPhaseReviewing
+	idle := events.ProcessPhaseIdle
+	for _, p := range []*repository.Process{
+		{ID: "worker-1", Role: repository.RoleWorker, Status: repository.StatusReady, Phase: &awaitingReview, TaskID: failedTestTaskID},
+		{ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking, Phase: &reviewing, TaskID: failedTestTaskID},
+		{ID: "worker-3", Role: repository.RoleWorker, Status: repository.StatusReady, Phase: &idle},
+	} {
+		require.NoError(t, processRepo.Save(p))
+	}
+	return processRepo, taskRepo
+}
+
+func expectFailedComment(t *testing.T) *mocks.MockTaskExecutor {
+	t.Helper()
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	bdExecutor.EXPECT().AddComment(failedTestTaskID, "coordinator", "Task failed: tests fail").Return(nil)
+	return bdExecutor
+}
+
+// D18: mark_task_failed used to only add a bd comment, leaving the implementer AwaitingReview
+// and the reviewer Reviewing with the TaskID, so assign_task rejected them with ErrProcessNotIdle.
+func TestMarkTaskFailed_ReleasesWorkers(t *testing.T) {
+	processRepo, taskRepo := setupFailedTaskInReview(t)
+
+	h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo, taskRepo)
+	result, err := h.Handle(context.Background(),
+		command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+
+	for _, workerID := range []string{"worker-1", "worker-2"} {
+		proc, err := processRepo.Get(workerID)
+		require.NoError(t, err)
+		require.Equal(t, events.ProcessPhaseIdle, *proc.Phase, "worker %s phase", workerID)
+		require.Equal(t, repository.StatusReady, proc.Status, "worker %s status", workerID)
+		require.Empty(t, proc.TaskID, "worker %s TaskID", workerID)
+	}
+	_, err = taskRepo.Get(failedTestTaskID)
+	require.ErrorIs(t, err, repository.ErrTaskNotFound)
+
+	require.Len(t, result.Events, 2)
+	for i, workerID := range []string{"worker-1", "worker-2"} {
+		event := result.Events[i].(events.ProcessEvent)
+		require.Equal(t, events.ProcessStatusChange, event.Type)
+		require.Equal(t, workerID, event.ProcessID)
+		require.Equal(t, events.ProcessStatusReady, event.Status)
+		require.Equal(t, events.ProcessPhaseIdle, *event.Phase)
+	}
+
+	// The failed task can be assigned again, here to its former reviewer.
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	bdExecutor.EXPECT().ShowIssue(failedTestTaskID).
+		Return(&taskpkg.Issue{ID: failedTestTaskID, Status: taskpkg.StatusInProgress}, nil).Maybe()
+	bdExecutor.EXPECT().UpdateStatus(failedTestTaskID, mock.Anything).Return(nil).Maybe()
+	assign := NewAssignTaskHandler(processRepo, taskRepo, WithBDExecutor(bdExecutor),
+		WithQueueRepository(repository.NewMemoryQueueRepository(0)))
+	_, err = assign.Handle(context.Background(),
+		command.NewAssignTaskCommand(command.SourceMCPTool, "worker-2", failedTestTaskID, "Try again", ""))
+	require.NoError(t, err)
+
+	task, err := taskRepo.Get(failedTestTaskID)
+	require.NoError(t, err)
+	require.Equal(t, "worker-2", task.Implementer)
+	require.Empty(t, task.Reviewer)
+	require.Equal(t, repository.TaskImplementing, task.Status)
+}
+
+// The ownership check mirrors mark_task_complete (D3): a reviewer that has moved on to other
+// work is left alone, while the implementer is still released.
+func TestMarkTaskFailed_LeavesReviewerOnOtherWorkAlone(t *testing.T) {
+	implementing := events.ProcessPhaseImplementing
+	idle := events.ProcessPhaseIdle
+
+	tests := []struct {
+		name   string
+		phase  *events.ProcessPhase
+		taskID string
+	}{
+		{"assigned another task", &implementing, "perles-new1"},
+		{"no task but mid-turn", &idle, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			processRepo, taskRepo := setupFailedTaskInReview(t)
+			require.NoError(t, processRepo.Save(&repository.Process{
+				ID: "worker-2", Role: repository.RoleWorker, Status: repository.StatusWorking,
+				Phase: tt.phase, TaskID: tt.taskID,
+			}))
+
+			h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo, taskRepo)
+			result, err := h.Handle(context.Background(),
+				command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+			require.NoError(t, err)
+			require.Len(t, result.Events, 1)
+			require.Equal(t, "worker-1", result.Events[0].(events.ProcessEvent).ProcessID)
+
+			reviewer, err := processRepo.Get("worker-2")
+			require.NoError(t, err)
+			require.Equal(t, repository.StatusWorking, reviewer.Status)
+			require.Equal(t, *tt.phase, *reviewer.Phase)
+			require.Equal(t, tt.taskID, reviewer.TaskID)
+
+			implementer, err := processRepo.Get("worker-1")
+			require.NoError(t, err)
+			require.Equal(t, events.ProcessPhaseIdle, *implementer.Phase)
+			require.Empty(t, implementer.TaskID)
+		})
+	}
+}
+
+// A task with no assignment entry (e.g. after a restart) still gets the bd comment, and
+// no worker is touched.
+func TestMarkTaskFailed_NoEntryStillComments(t *testing.T) {
+	processRepo, _ := setupFailedTaskInReview(t)
+
+	h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo, repository.NewMemoryTaskRepository())
+	result, err := h.Handle(context.Background(),
+		command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Empty(t, result.Events)
+	require.Equal(t, failedTestTaskID, result.Data.(*MarkTaskFailedResult).TaskID)
+
+	implementer, err := processRepo.Get("worker-1")
+	require.NoError(t, err)
+	require.Equal(t, events.ProcessPhaseAwaitingReview, *implementer.Phase)
+	require.Equal(t, failedTestTaskID, implementer.TaskID)
+}
+
+// failingDeleteTaskRepo fails every Delete.
+type failingDeleteTaskRepo struct {
+	*repository.MemoryTaskRepository
+	err error
+}
+
+func (r *failingDeleteTaskRepo) Delete(string) error { return r.err }
+
+// Repository errors are returned, not swallowed.
+func TestMarkTaskFailed_ReturnsRepositoryErrors(t *testing.T) {
+	repoErr := errors.New("disk full")
+
+	t.Run("process save", func(t *testing.T) {
+		memRepo, taskRepo := setupFailedTaskInReview(t)
+		processRepo := &failingSaveProcessRepo{
+			MemoryProcessRepository: memRepo, failID: "worker-1", failStatus: repository.StatusReady, err: repoErr,
+		}
+		h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo, taskRepo)
+		result, err := h.Handle(context.Background(),
+			command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+		require.ErrorIs(t, err, repoErr)
+		require.Contains(t, err.Error(), "failed to save process worker-1")
+		require.Nil(t, result)
+		// The entry is kept, so the coordinator can retry.
+		_, err = taskRepo.Get(failedTestTaskID)
+		require.NoError(t, err)
+	})
+
+	t.Run("task get", func(t *testing.T) {
+		processRepo, taskRepo := setupFailedTaskInReview(t)
+		h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo,
+			&failingGetTaskRepo{MemoryTaskRepository: taskRepo, err: repoErr})
+		result, err := h.Handle(context.Background(),
+			command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+		require.ErrorIs(t, err, repoErr)
+		require.Nil(t, result)
+	})
+
+	t.Run("task delete", func(t *testing.T) {
+		processRepo, taskRepo := setupFailedTaskInReview(t)
+		h := NewMarkTaskFailedHandler(expectFailedComment(t), processRepo,
+			&failingDeleteTaskRepo{MemoryTaskRepository: taskRepo, err: repoErr})
+		result, err := h.Handle(context.Background(),
+			command.NewMarkTaskFailedCommand(command.SourceMCPTool, failedTestTaskID, "tests fail"))
+		require.ErrorIs(t, err, repoErr)
+		require.Contains(t, err.Error(), "failed to delete task "+failedTestTaskID)
+		require.Nil(t, result)
+	})
 }
 
 func TestMarkTaskFailedHandler_DoesNotUpdateStatus(t *testing.T) {
@@ -538,7 +741,7 @@ func TestMarkTaskFailedHandler_DoesNotUpdateStatus(t *testing.T) {
 	// MarkTaskFailed only calls AddComment, not UpdateStatus - verify UpdateStatus is never called
 	bdExecutor.EXPECT().AddComment("perles-abc1.2", "coordinator", "Task failed: Some reason").Return(nil)
 
-	handler := NewMarkTaskFailedHandler(bdExecutor)
+	handler := NewMarkTaskFailedHandler(bdExecutor, repository.NewMemoryProcessRepository(), repository.NewMemoryTaskRepository())
 
 	cmd := command.NewMarkTaskFailedCommand(command.SourceMCPTool, "perles-abc1.2", "Some reason")
 	_, err := handler.Handle(context.Background(), cmd)
@@ -593,4 +796,23 @@ func TestMarkTaskCompleteHandler_LeavesReviewerOnOtherWorkAlone(t *testing.T) {
 			require.Equal(t, tt.taskID, reviewer.TaskID)
 		})
 	}
+}
+
+// mark_task_complete logs a worker save error instead of failing: bd already closed the task.
+func TestMarkTaskCompleteHandler_WorkerSaveErrorDoesNotFail(t *testing.T) {
+	memRepo, taskRepo := setupFailedTaskInReview(t)
+	processRepo := &failingSaveProcessRepo{
+		MemoryProcessRepository: memRepo, failID: "worker-1", failStatus: repository.StatusReady, err: errors.New("disk full"),
+	}
+	bdExecutor := mocks.NewMockTaskExecutor(t)
+	bdExecutor.EXPECT().UpdateStatus(failedTestTaskID, taskpkg.StatusClosed).Return(nil)
+	bdExecutor.EXPECT().AddComment(failedTestTaskID, "coordinator", "Task completed").Return(nil)
+
+	h := NewMarkTaskCompleteHandler(bdExecutor, taskRepo, WithMarkTaskCompleteProcessRepo(processRepo))
+	result, err := h.Handle(context.Background(), command.NewMarkTaskCompleteCommand(command.SourceMCPTool, failedTestTaskID))
+	require.NoError(t, err)
+	require.Len(t, result.Events, 1)
+	require.Equal(t, "worker-2", result.Events[0].(events.ProcessEvent).ProcessID)
+	_, err = taskRepo.Get(failedTestTaskID)
+	require.ErrorIs(t, err, repository.ErrTaskNotFound)
 }
