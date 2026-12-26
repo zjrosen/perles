@@ -177,12 +177,13 @@ func (cp *defaultControlPlane) Create(ctx context.Context, spec WorkflowSpec) (W
 	}
 
 	// Emit workflow created event so subscribers (e.g., dashboard) can update
+	snap := inst.Snapshot()
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowCreated,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
+		State:        snap.State,
 		Timestamp:    inst.CreatedAt,
 	})
 
@@ -217,33 +218,34 @@ func (cp *defaultControlPlane) Start(ctx context.Context, id WorkflowID) error {
 	// AllocateResources modifies: WorkDir, WorktreePath, WorktreeBranch, SessionDir, MCPPort.
 	// SpawnCoordinator modifies: State, StartedAt, ActiveWorkers.
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, func(w *WorkflowInstance) {
+	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
 		// State transitions
-		w.State = inst.State
-		w.StartedAt = inst.StartedAt
+		w.State = snap.State
+		w.StartedAt = snap.StartedAt
 		// Resource allocations from AllocateResources
-		w.WorkDir = inst.WorkDir
-		w.WorktreePath = inst.WorktreePath
-		w.WorktreeBranch = inst.WorktreeBranch
-		w.SessionDir = inst.SessionDir
-		w.MCPPort = inst.MCPPort
-		w.ActiveWorkers = inst.ActiveWorkers
-	}); err != nil {
+		w.WorkDir = snap.WorkDir
+		w.WorktreePath = snap.WorktreePath
+		w.WorktreeBranch = snap.WorktreeBranch
+		w.SessionDir = snap.SessionDir
+		w.MCPPort = snap.MCPPort
+		w.ActiveWorkers = snap.ActiveWorkers
+	})); err != nil {
 		// Log but don't fail - the in-memory state is already updated
 	}
 
 	// Emit workflow started event now that resources are allocated and the coordinator is spawned.
 	// Note: EventCoordinatorSpawned (forwarded from the workflow's event bus) may arrive before this.
+	snap := inst.Snapshot()
 	startedAt := time.Now()
-	if inst.StartedAt != nil {
-		startedAt = *inst.StartedAt
+	if snap.StartedAt != nil {
+		startedAt = *snap.StartedAt
 	}
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowStarted,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
+		State:        snap.State,
 		Timestamp:    startedAt,
 	})
 
@@ -267,27 +269,28 @@ func (cp *defaultControlPlane) Pause(ctx context.Context, id WorkflowID) error {
 	// Persist the paused state and runtime metrics to registry (for SQLite-backed registries).
 	// This captures the current state for cold resume after app restart.
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, func(w *WorkflowInstance) {
-		w.State = inst.State
-		w.PausedAt = inst.PausedAt
-		w.TokensUsed = inst.TokensUsed
-		w.ActiveWorkers = inst.ActiveWorkers
-		w.LastHeartbeatAt = inst.LastHeartbeatAt
-		w.LastProgressAt = inst.LastProgressAt
-	}); err != nil {
+	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+		w.State = snap.State
+		w.PausedAt = snap.PausedAt
+		w.TokensUsed = snap.TokensUsed
+		w.ActiveWorkers = snap.ActiveWorkers
+		w.LastHeartbeatAt = snap.LastHeartbeatAt
+		w.LastProgressAt = snap.LastProgressAt
+	})); err != nil {
 		// Log but don't fail - the in-memory state is already updated
 		// This handles the case where registry.Get returned a reconstituted session
 		// that isn't in the runtime map
 	}
+	snap := inst.Snapshot()
 
 	// Emit workflow paused event
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowPaused,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
-		Timestamp:    inst.PausedAt,
+		State:        snap.State,
+		Timestamp:    snap.PausedAt,
 	})
 
 	return nil
@@ -307,7 +310,7 @@ func (cp *defaultControlPlane) Resume(ctx context.Context, id WorkflowID) error 
 
 	// Cold resume detection: workflow is Paused but has no Infrastructure
 	// This happens when a paused workflow is loaded from SQLite after app restart.
-	if inst.Infrastructure == nil {
+	if inst.Infra() == nil {
 		log.Debug(log.CatOrch, "Cold resume detected - allocating resources", "workflowID", id)
 
 		// Allocate resources (creates infrastructure, MCP server, reopens session)
@@ -336,20 +339,21 @@ func (cp *defaultControlPlane) Resume(ctx context.Context, id WorkflowID) error 
 
 	// Persist the resumed state to registry (for SQLite-backed registries)
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, func(w *WorkflowInstance) {
-		w.State = inst.State
-	}); err != nil {
+	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+		w.State = snap.State
+	})); err != nil {
 		// Log but don't fail - the in-memory state is already updated
 	}
+	snap := inst.Snapshot()
 
 	// Emit workflow resumed event
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowResumed,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
-		Timestamp:    inst.UpdatedAt,
+		State:        snap.State,
+		Timestamp:    snap.UpdatedAt,
 	})
 
 	return nil
@@ -365,29 +369,29 @@ func (cp *defaultControlPlane) Complete(ctx context.Context, id WorkflowID) erro
 
 	// Transition to completed state
 	now := time.Now()
-	if err := inst.TransitionTo(WorkflowCompleted); err != nil {
+	if err := inst.finish(WorkflowCompleted, now); err != nil {
 		return fmt.Errorf("transitioning to completed: %w", err)
 	}
-	inst.CompletedAt = &now
 
 	// Persist the completed state to registry (for SQLite-backed registries)
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, func(w *WorkflowInstance) {
-		w.State = inst.State
-		w.CompletedAt = inst.CompletedAt
-		w.TokensUsed = inst.TokensUsed
-		w.ActiveWorkers = inst.ActiveWorkers
-	}); err != nil {
+	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+		w.State = snap.State
+		w.CompletedAt = snap.CompletedAt
+		w.TokensUsed = snap.TokensUsed
+		w.ActiveWorkers = snap.ActiveWorkers
+	})); err != nil {
 		// Log but don't fail - the in-memory state is already updated
 	}
+	snap := inst.Snapshot()
 
 	// Emit workflow completed event
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowCompleted,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
+		State:        snap.State,
 		Timestamp:    now,
 	})
 
@@ -404,29 +408,29 @@ func (cp *defaultControlPlane) Fail(ctx context.Context, id WorkflowID) error {
 
 	// Transition to failed state
 	now := time.Now()
-	if err := inst.TransitionTo(WorkflowFailed); err != nil {
+	if err := inst.finish(WorkflowFailed, now); err != nil {
 		return fmt.Errorf("transitioning to failed: %w", err)
 	}
-	inst.CompletedAt = &now
 
 	// Persist the failed state to registry (for SQLite-backed registries)
 	//nolint:staticcheck // SA9003: Intentionally ignoring error - in-memory state is authoritative
-	if err := cp.registry.Update(id, func(w *WorkflowInstance) {
-		w.State = inst.State
-		w.CompletedAt = inst.CompletedAt
-		w.TokensUsed = inst.TokensUsed
-		w.ActiveWorkers = inst.ActiveWorkers
-	}); err != nil {
+	if err := cp.registry.Update(id, copyFromInstance(inst, func(w *WorkflowInstance, snap InstanceSnapshot) {
+		w.State = snap.State
+		w.CompletedAt = snap.CompletedAt
+		w.TokensUsed = snap.TokensUsed
+		w.ActiveWorkers = snap.ActiveWorkers
+	})); err != nil {
 		// Log but don't fail - the in-memory state is already updated
 	}
+	snap := inst.Snapshot()
 
 	// Emit workflow failed event
 	cp.eventBus.Publish(ControlPlaneEvent{
 		Type:         EventWorkflowFailed,
 		WorkflowID:   inst.ID,
-		WorkflowName: inst.Name,
+		WorkflowName: snap.Name,
 		TemplateID:   inst.TemplateID,
-		State:        inst.State,
+		State:        snap.State,
 		Timestamp:    now,
 	})
 
@@ -446,7 +450,7 @@ func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, 
 
 	// For running workflows, pause first to persist state for potential cold resume
 	// This updates the registry with runtime metrics and paused state
-	if inst.State == WorkflowRunning {
+	if inst.CurrentState() == WorkflowRunning {
 		if pauseErr := cp.Pause(ctx, id); pauseErr != nil {
 			// Log but continue with shutdown - we still want to release resources
 			log.Debug(log.CatOrch, "Failed to pause workflow before shutdown",
@@ -466,31 +470,50 @@ func (cp *defaultControlPlane) stopWorkflow(ctx context.Context, id WorkflowID, 
 	return nil
 }
 
+// copyFromInstance returns a Registry.Update function that copies inst's status fields (as
+// apply sets them from a snapshot of inst) onto the stored instance w. When w is inst itself
+// (the in-memory registry, or a DurableRegistry runtime) there is nothing to copy, and
+// copying a snapshot back would undo a change made since it was taken (a heartbeat or worker
+// count from the event forwarder, or a concurrent transition), so the instance is left as is
+// and the registry persists its current values. inst's lock is released before w's is taken:
+// the two instance locks are never held together.
+func copyFromInstance(inst *WorkflowInstance, apply func(w *WorkflowInstance, snap InstanceSnapshot)) func(*WorkflowInstance) {
+	return func(w *WorkflowInstance) {
+		if w == inst {
+			return
+		}
+		snap := inst.Snapshot()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		apply(w, snap)
+	}
+}
+
 // handleLifecycleEvent handles lifecycle events from the event bus.
 // This is called synchronously when a lifecycle event is detected.
 func (cp *defaultControlPlane) handleLifecycleEvent(inst *WorkflowInstance, event ControlPlaneEvent) {
 	switch event.Type {
 	case EventWorkflowCompleted:
 		// Complete the workflow via the standard Complete() method
-		if inst.State.CanTransitionTo(WorkflowCompleted) {
+		if inst.CurrentState().CanTransitionTo(WorkflowCompleted) {
 			if err := cp.Complete(context.Background(), inst.ID); err != nil {
 				log.Error(log.CatOrch, "Failed to complete workflow",
 					"workflowID", inst.ID, "error", err)
 			} else {
 				log.Debug(log.CatOrch, "Workflow completed via signal_workflow_complete",
-					"workflowID", inst.ID, "name", inst.Name)
+					"workflowID", inst.ID, "name", inst.Snapshot().Name)
 			}
 		}
 
 	case EventWorkflowFailed:
 		// Fail the workflow via the standard Fail() method
-		if inst.State.CanTransitionTo(WorkflowFailed) {
+		if inst.CurrentState().CanTransitionTo(WorkflowFailed) {
 			if err := cp.Fail(context.Background(), inst.ID); err != nil {
 				log.Error(log.CatOrch, "Failed to fail workflow",
 					"workflowID", inst.ID, "error", err)
 			} else {
 				log.Debug(log.CatOrch, "Workflow failed via lifecycle event",
-					"workflowID", inst.ID, "name", inst.Name)
+					"workflowID", inst.ID, "name", inst.Snapshot().Name)
 			}
 		}
 	}

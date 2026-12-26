@@ -65,11 +65,16 @@ func (b *CrossWorkflowEventBus) SetLifecycleCallback(cb LifecycleCallback) {
 // AttachWorkflow is idempotent - calling it multiple times for the same
 // workflow ID will first detach any existing subscription before attaching.
 func (b *CrossWorkflowEventBus) AttachWorkflow(inst *WorkflowInstance) {
-	if inst == nil || inst.Infrastructure == nil {
+	if inst == nil {
 		log.Debug(log.CatOrch, "AttachWorkflow skipped - nil instance or infrastructure", "subsystem", "eventbus")
 		return
 	}
-	log.Debug(log.CatOrch, "AttachWorkflow called", "subsystem", "eventbus", "workflowID", inst.ID, "hasEventBus", inst.Infrastructure.Core.EventBus != nil)
+	infra := inst.Infra()
+	if infra == nil {
+		log.Debug(log.CatOrch, "AttachWorkflow skipped - nil instance or infrastructure", "subsystem", "eventbus")
+		return
+	}
+	log.Debug(log.CatOrch, "AttachWorkflow called", "subsystem", "eventbus", "workflowID", inst.ID, "hasEventBus", infra.Core.EventBus != nil)
 
 	// Detach existing subscription if present (idempotent behavior)
 	b.DetachWorkflow(inst.ID)
@@ -82,7 +87,7 @@ func (b *CrossWorkflowEventBus) AttachWorkflow(inst *WorkflowInstance) {
 	b.mu.Unlock()
 
 	// Subscribe to the workflow's internal event bus
-	ch := inst.Infrastructure.Core.EventBus.Subscribe(ctx)
+	ch := infra.Core.EventBus.Subscribe(ctx)
 
 	// Start goroutine to forward events with workflow context (with panic recovery)
 	log.SafeGo(fmt.Sprintf("eventbus.forwardEvents[%s]", inst.ID), func() {
@@ -117,15 +122,9 @@ func (b *CrossWorkflowEventBus) forwardEvents(
 			// Update workflow heartbeat on any activity
 			inst.RecordHeartbeat()
 
-			// Update worker count on spawn/retire events
-			switch eventType {
-			case EventWorkerSpawned:
-				inst.ActiveWorkers++
-			case EventWorkerRetired:
-				if inst.ActiveWorkers > 0 {
-					inst.ActiveWorkers--
-				}
-			}
+			// Update worker count on spawn/retire events, and read the workflow context, under
+			// the instance lock: lifecycle calls write the instance concurrently.
+			name, state := inst.recordWorkerEvent(eventType)
 
 			// Create ControlPlaneEvent with workflow context
 			cpEvent := ControlPlaneEvent{
@@ -133,8 +132,8 @@ func (b *CrossWorkflowEventBus) forwardEvents(
 				Timestamp:    time.Now(),
 				WorkflowID:   inst.ID,
 				TemplateID:   inst.TemplateID,
-				WorkflowName: inst.Name,
-				State:        inst.State,
+				WorkflowName: name,
+				State:        state,
 				Payload:      event.Payload,
 			}
 

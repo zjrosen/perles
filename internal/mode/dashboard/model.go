@@ -380,7 +380,7 @@ func (m Model) Update(msg tea.Msg) (mode.Controller, tea.Cmd) {
 				}
 			}
 			if err := m.controlPlane.Registry().Update(m.renameModalWfID, func(wf *controlplane.WorkflowInstance) {
-				wf.Name = newName
+				wf.SetName(newName)
 			}); err != nil {
 				return m, func() tea.Msg {
 					return mode.ShowToastMsg{
@@ -1080,7 +1080,7 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 		if workflow == nil {
 			return m, nil
 		}
-		if workflow.State == controlplane.WorkflowPaused {
+		if workflow.CurrentState() == controlplane.WorkflowPaused {
 			return m.resumeSelectedWorkflow()
 		}
 		return m.startSelectedWorkflow()
@@ -1832,7 +1832,7 @@ func (m Model) startSelectedWorkflow() (mode.Controller, tea.Cmd) {
 		return m, nil
 	}
 	// Check if workflow is locked by another process
-	if wf.IsLocked {
+	if wf.Snapshot().IsLocked {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "🔒 Workflow is owned by another Perles process",
@@ -1840,10 +1840,10 @@ func (m Model) startSelectedWorkflow() (mode.Controller, tea.Cmd) {
 			}
 		}
 	}
-	if wf.State != controlplane.WorkflowPending {
+	if wf.CurrentState() != controlplane.WorkflowPending {
 		// Show warning toast for already running/paused workflows
 		var msg string
-		switch wf.State {
+		switch wf.CurrentState() {
 		case controlplane.WorkflowRunning:
 			msg = "Workflow is already running"
 		case controlplane.WorkflowPaused:
@@ -1866,7 +1866,7 @@ func (m Model) resumeSelectedWorkflow() (mode.Controller, tea.Cmd) {
 		return m, nil
 	}
 	// Check if workflow is locked by another process
-	if workflow.IsLocked {
+	if workflow.Snapshot().IsLocked {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "🔒 Workflow is owned by another Perles process",
@@ -1874,7 +1874,7 @@ func (m Model) resumeSelectedWorkflow() (mode.Controller, tea.Cmd) {
 			}
 		}
 	}
-	if workflow.State != controlplane.WorkflowPaused {
+	if workflow.CurrentState() != controlplane.WorkflowPaused {
 		return m, nil // Can only resume paused workflows
 	}
 
@@ -1895,7 +1895,7 @@ func (m Model) pauseSelectedWorkflow() (mode.Controller, tea.Cmd) {
 		return m, nil
 	}
 	// Check if workflow is locked by another process
-	if workflow.IsLocked {
+	if workflow.Snapshot().IsLocked {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "🔒 Workflow is owned by another Perles process",
@@ -1906,7 +1906,7 @@ func (m Model) pauseSelectedWorkflow() (mode.Controller, tea.Cmd) {
 	if !workflow.IsRunning() {
 		// Show warning toast for already paused/pending workflows
 		var msg string
-		switch workflow.State {
+		switch workflow.CurrentState() {
 		case controlplane.WorkflowPaused:
 			msg = "Workflow is already paused"
 		case controlplane.WorkflowPending:
@@ -1948,7 +1948,7 @@ func (m Model) archiveSelectedWorkflow() (mode.Controller, tea.Cmd) {
 	}
 
 	// Check if workflow is locked by another process
-	if workflow.IsLocked {
+	if workflow.Snapshot().IsLocked {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "🔒 Workflow is owned by another Perles process",
@@ -1968,11 +1968,12 @@ func (m Model) archiveSelectedWorkflow() (mode.Controller, tea.Cmd) {
 	}
 
 	// Show confirmation modal
+	name := workflow.Snapshot().Name
 	m.archiveModalWfID = workflow.ID
-	m.archiveModalWfName = workflow.Name
+	m.archiveModalWfName = name
 	archiveModal := modal.New(modal.Config{
 		Title:          "Archive Workflow",
-		Message:        "Archive this workflow?\n\n\"" + workflow.Name + "\"",
+		Message:        "Archive this workflow?\n\n\"" + name + "\"",
 		ConfirmVariant: modal.ButtonDanger,
 		ConfirmText:    "Archive",
 	})
@@ -1991,7 +1992,8 @@ func (m Model) openSessionInBrowser() (mode.Controller, tea.Cmd) {
 	}
 
 	// Need the session path to open the viewer
-	if workflow.SessionDir == "" {
+	sessionDir := workflow.Snapshot().SessionDir
+	if sessionDir == "" {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "No session directory available",
@@ -2001,7 +2003,7 @@ func (m Model) openSessionInBrowser() (mode.Controller, tea.Cmd) {
 	}
 
 	// Build the session viewer URL with URL-encoded path
-	encodedPath := url.QueryEscape(workflow.SessionDir)
+	encodedPath := url.QueryEscape(sessionDir)
 	viewerURL := fmt.Sprintf("http://localhost:%d/?path=%s", m.apiPort, encodedPath)
 
 	// Attempt to open the browser
@@ -2032,7 +2034,7 @@ func (m Model) renameSelectedWorkflow() (mode.Controller, tea.Cmd) {
 	}
 
 	// Check if workflow is locked by another process
-	if workflow.IsLocked {
+	if workflow.Snapshot().IsLocked {
 		return m, func() tea.Msg {
 			return mode.ShowToastMsg{
 				Message: "🔒 Workflow is owned by another Perles process",
@@ -2046,7 +2048,7 @@ func (m Model) renameSelectedWorkflow() (mode.Controller, tea.Cmd) {
 	renameModal := formmodal.New(formmodal.FormConfig{
 		Title: "Rename Workflow",
 		Fields: []formmodal.FieldConfig{
-			{Key: "name", Label: "Name", Type: formmodal.FieldTypeText, InitialValue: workflow.Name},
+			{Key: "name", Label: "Name", Type: formmodal.FieldTypeText, InitialValue: workflow.Snapshot().Name},
 		},
 	}).SetSize(m.width, m.height)
 	m.renameModal = &renameModal

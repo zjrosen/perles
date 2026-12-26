@@ -94,10 +94,11 @@ type CommandSubmitterFactory func(inst *WorkflowInstance) CommandSubmitter
 // InfrastructureCommandSubmitter returns the workflow's infrastructure processor.
 // This is the default factory for production use.
 func InfrastructureCommandSubmitter(inst *WorkflowInstance) CommandSubmitter {
-	if inst.Infrastructure == nil {
+	infra := inst.Infra()
+	if infra == nil {
 		return nil
 	}
-	return inst.Infrastructure.Core.Processor
+	return infra.Core.Processor
 }
 
 // RecoveryExecutorConfig configures the RecoveryExecutor.
@@ -203,8 +204,8 @@ func (e *defaultRecoveryExecutor) ExecuteRecovery(ctx context.Context, id Workfl
 // executeNudge sends a gentle reminder message to the coordinator.
 func (e *defaultRecoveryExecutor) executeNudge(ctx context.Context, inst *WorkflowInstance) error {
 	// Workflow must be running to nudge
-	if inst.State != WorkflowRunning {
-		return fmt.Errorf("cannot nudge workflow in state %s", inst.State)
+	if state := inst.CurrentState(); state != WorkflowRunning {
+		return fmt.Errorf("cannot nudge workflow in state %s", state)
 	}
 
 	// Get command submitter
@@ -251,8 +252,8 @@ If you are still unsure how to proceed then you MUST call the notify_user tool a
 // executeReplace terminates the coordinator and spawns a replacement.
 func (e *defaultRecoveryExecutor) executeReplace(ctx context.Context, inst *WorkflowInstance) error {
 	// Workflow must be running to replace coordinator
-	if inst.State != WorkflowRunning {
-		return fmt.Errorf("cannot replace coordinator in workflow state %s", inst.State)
+	if state := inst.CurrentState(); state != WorkflowRunning {
+		return fmt.Errorf("cannot replace coordinator in workflow state %s", state)
 	}
 
 	// Get command submitter
@@ -284,15 +285,15 @@ func (e *defaultRecoveryExecutor) executePause(ctx context.Context, inst *Workfl
 	// If no supervisor is configured, fall back to legacy behavior
 	if e.supervisor == nil {
 		// Legacy behavior for backward compatibility
-		if inst.State != WorkflowRunning {
-			return fmt.Errorf("cannot pause workflow in state %s", inst.State)
+		if state := inst.CurrentState(); state != WorkflowRunning {
+			return fmt.Errorf("cannot pause workflow in state %s", state)
 		}
 		if err := inst.TransitionTo(WorkflowPaused); err != nil {
 			return fmt.Errorf("transitioning to paused: %w", err)
 		}
-		if inst.Infrastructure != nil {
-			if inst.Infrastructure.Internal.ProcessRegistry != nil {
-				inst.Infrastructure.Internal.ProcessRegistry.StopAll()
+		if infra := inst.Infra(); infra != nil {
+			if infra.Internal.ProcessRegistry != nil {
+				infra.Internal.ProcessRegistry.StopAll()
 			}
 		}
 		return nil
@@ -305,8 +306,8 @@ func (e *defaultRecoveryExecutor) executePause(ctx context.Context, inst *Workfl
 // executeFail terminates the workflow with Failed state.
 func (e *defaultRecoveryExecutor) executeFail(_ context.Context, inst *WorkflowInstance) error {
 	// Workflow must be in a non-terminal state
-	if inst.State.IsTerminal() {
-		return fmt.Errorf("cannot fail workflow already in terminal state %s", inst.State)
+	if state := inst.CurrentState(); state.IsTerminal() {
+		return fmt.Errorf("cannot fail workflow already in terminal state %s", state)
 	}
 
 	// Transition to failed state
@@ -315,13 +316,14 @@ func (e *defaultRecoveryExecutor) executeFail(_ context.Context, inst *WorkflowI
 	}
 
 	// Full infrastructure shutdown
-	if inst.Infrastructure != nil {
-		inst.Infrastructure.Shutdown()
+	infra, _, cancel := inst.lifecycleHandles()
+	if infra != nil {
+		infra.Shutdown()
 	}
 
 	// Cancel the workflow context
-	if inst.Cancel != nil {
-		inst.Cancel()
+	if cancel != nil {
+		cancel()
 	}
 
 	return nil

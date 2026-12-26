@@ -516,10 +516,11 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 
 	// Get health status for each workflow
 	for _, wf := range workflows {
+		snap := wf.Snapshot()
 		wfHealth := WorkflowHealthResponse{
 			ID:    string(wf.ID),
-			Name:  wf.Name,
-			State: string(wf.State),
+			Name:  snap.Name,
+			State: string(snap.State),
 		}
 
 		// Get detailed health status if available
@@ -534,7 +535,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			// No health tracking yet - assume healthy if running
-			wfHealth.IsHealthy = wf.State == controlplane.WorkflowRunning
+			wfHealth.IsHealthy = snap.State == controlplane.WorkflowRunning
 		}
 
 		resp.Workflows = append(resp.Workflows, wfHealth)
@@ -593,21 +594,22 @@ func (h *Handler) streamEvents(w http.ResponseWriter, r *http.Request, events <-
 }
 
 func (h *Handler) workflowToResponse(wf *controlplane.WorkflowInstance) WorkflowResponse {
+	snap := wf.Snapshot()
 	resp := WorkflowResponse{
 		ID:              string(wf.ID),
 		TemplateID:      wf.TemplateID,
-		Name:            wf.Name,
-		State:           string(wf.State),
+		Name:            snap.Name,
+		State:           string(snap.State),
 		InitialPrompt:   wf.InitialPrompt,
 		Labels:          wf.Labels,
 		CreatedAt:       wf.CreatedAt,
-		Port:            wf.MCPPort,
+		Port:            snap.MCPPort,
 		WorktreeEnabled: wf.WorktreeEnabled,
-		WorktreePath:    wf.WorktreePath,
+		WorktreePath:    snap.WorktreePath,
 	}
 
-	if wf.StartedAt != nil {
-		resp.StartedAt = wf.StartedAt
+	if snap.StartedAt != nil {
+		resp.StartedAt = snap.StartedAt
 	}
 
 	// Add health status if available
@@ -622,7 +624,7 @@ func (h *Handler) workflowToResponse(wf *controlplane.WorkflowInstance) Workflow
 		}
 	} else {
 		// No health tracking yet - assume healthy if running
-		resp.IsHealthy = wf.State == controlplane.WorkflowRunning
+		resp.IsHealthy = snap.State == controlplane.WorkflowRunning
 	}
 
 	return resp

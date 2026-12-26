@@ -714,13 +714,14 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		wf, err := h.controlPlane.Get(r.Context(), controlplane.WorkflowID(workflowID))
 		if err == nil {
 			// Determine if workflow is active
-			isActive := wf.State == controlplane.WorkflowRunning || wf.State == controlplane.WorkflowPaused
+			snap := wf.Snapshot()
+			isActive := snap.State == controlplane.WorkflowRunning || snap.State == controlplane.WorkflowPaused
 
 			// Get agents from process repository
 			agents := []Agent{}
-			if wf.Infrastructure != nil {
+			if infra := snap.Infrastructure; infra != nil {
 				// Add coordinator
-				if coord, err := wf.Infrastructure.Repositories.ProcessRepo.GetCoordinator(); err == nil {
+				if coord, err := infra.Repositories.ProcessRepo.GetCoordinator(); err == nil {
 					agents = append(agents, Agent{
 						ID:   coord.ID,
 						Role: "coordinator",
@@ -728,7 +729,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				}
 
 				// Add workers
-				for _, worker := range wf.Infrastructure.Repositories.ProcessRepo.Workers() {
+				for _, worker := range infra.Repositories.ProcessRepo.Workers() {
 					agents = append(agents, Agent{
 						ID:   worker.ID,
 						Role: "worker",
@@ -798,15 +799,16 @@ func (h *Handler) getFabricService(ctx context.Context, workflowID string) (*fab
 		return nil, err
 	}
 
-	if wf.Infrastructure == nil {
+	infra := wf.Infra()
+	if infra == nil {
 		return nil, fmt.Errorf("workflow infrastructure not initialized")
 	}
 
-	if wf.Infrastructure.Core.FabricService == nil {
+	if infra.Core.FabricService == nil {
 		return nil, fmt.Errorf("fabric service not available")
 	}
 
-	return wf.Infrastructure.Core.FabricService, nil
+	return infra.Core.FabricService, nil
 }
 
 func (h *Handler) resolveWriteFabricService(
@@ -818,12 +820,13 @@ func (h *Handler) resolveWriteFabricService(
 	if workflowID != "" {
 		wf, err := h.getWorkflow(ctx, workflowID)
 		if err == nil {
-			isActive := wf.State == controlplane.WorkflowRunning || wf.State == controlplane.WorkflowPaused
+			snap := wf.Snapshot()
+			isActive := snap.State == controlplane.WorkflowRunning || snap.State == controlplane.WorkflowPaused
 			if isActive {
-				if wf.Infrastructure == nil || wf.Infrastructure.Core.FabricService == nil {
+				if snap.Infrastructure == nil || snap.Infrastructure.Core.FabricService == nil {
 					return nil, nil, fmt.Errorf("fabric service not available")
 				}
-				return wf.Infrastructure.Core.FabricService, nil, nil
+				return snap.Infrastructure.Core.FabricService, nil, nil
 			}
 			workflowErr = errWorkflowInactive
 		}

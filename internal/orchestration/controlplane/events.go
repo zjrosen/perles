@@ -97,8 +97,9 @@ func NewControlPlaneEvent(eventType EventType, payload any) ControlPlaneEvent {
 func (e ControlPlaneEvent) WithWorkflow(inst *WorkflowInstance) ControlPlaneEvent {
 	e.WorkflowID = inst.ID
 	e.TemplateID = inst.TemplateID
-	e.WorkflowName = inst.Name
-	e.State = inst.State
+	snap := inst.Snapshot()
+	e.WorkflowName = snap.Name
+	e.State = snap.State
 	return e
 }
 

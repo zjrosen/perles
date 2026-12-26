@@ -173,7 +173,7 @@ func (r *inMemoryRegistry) Count() map[WorkflowState]int {
 
 	counts := make(map[WorkflowState]int)
 	for _, inst := range r.workflows {
-		counts[inst.State]++
+		counts[inst.CurrentState()]++
 	}
 	return counts
 }
@@ -188,7 +188,7 @@ func (r *inMemoryRegistry) Archive(_ WorkflowID) error {
 func (r *inMemoryRegistry) matchesQuery(inst *WorkflowInstance, q *ListQuery) bool {
 	// Check state filter
 	if len(q.States) > 0 {
-		if !containsState(q.States, inst.State) {
+		if !containsState(q.States, inst.CurrentState()) {
 			return false
 		}
 	}

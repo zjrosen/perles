@@ -103,7 +103,7 @@ func (m Model) createWorkflowTableConfig() table.TableConfig {
 				Type:   table.ColumnTypeIcon,
 				Render: func(row any, _ string, _ int, _ bool) string {
 					r := row.(WorkflowTableRow)
-					if r.Workflow.IsLocked {
+					if r.Workflow.Snapshot().IsLocked {
 						return lipgloss.NewStyle().
 							Foreground(colorPaused). // Yellow warning color
 							Render("🔒")
@@ -118,7 +118,7 @@ func (m Model) createWorkflowTableConfig() table.TableConfig {
 				Type:   table.ColumnTypeText,
 				Render: func(row any, _ string, _ int, _ bool) string {
 					r := row.(WorkflowTableRow)
-					text, color := getStatusTextAndColor(r.Workflow.State)
+					text, color := getStatusTextAndColor(r.Workflow.CurrentState())
 					return lipgloss.NewStyle().Foreground(color).Render(text)
 				},
 			},
@@ -129,7 +129,7 @@ func (m Model) createWorkflowTableConfig() table.TableConfig {
 				Type:     table.ColumnTypeText,
 				Render: func(row any, _ string, w int, _ bool) string {
 					r := row.(WorkflowTableRow)
-					name := r.Workflow.Name
+					name := r.Workflow.Snapshot().Name
 					if lipgloss.Width(name) > w {
 						name = styles.TruncateString(name, w)
 					}
@@ -162,7 +162,7 @@ func (m Model) createWorkflowTableConfig() table.TableConfig {
 				HideBelow: 120, // Hide when table width < 120 (e.g., coordinator panel open)
 				Render: func(row any, _ string, w int, _ bool) string {
 					r := row.(WorkflowTableRow)
-					wf := r.Workflow
+					wf := r.Workflow.Snapshot()
 
 					// Show worktree with tree icon
 					if wf.WorktreePath != "" {
@@ -196,7 +196,7 @@ func (m Model) createWorkflowTableConfig() table.TableConfig {
 				Type:   table.ColumnTypeNumber,
 				Render: func(row any, _ string, _ int, _ bool) string {
 					r := row.(WorkflowTableRow)
-					return fmt.Sprintf("%d", r.Workflow.ActiveWorkers)
+					return fmt.Sprintf("%d", r.Workflow.Snapshot().ActiveWorkers)
 				},
 			},
 			// TODO: Re-enable tokens column once token tracking is implemented
@@ -539,7 +539,8 @@ func (m Model) getHealthDisplay(wf *controlplane.WorkflowInstance) string {
 
 // getUptimeDisplay returns the uptime display string for a workflow.
 func (m Model) getUptimeDisplay(wf *controlplane.WorkflowInstance) string {
-	if wf.StartedAt == nil {
+	startedAt := wf.Snapshot().StartedAt
+	if startedAt == nil {
 		return "-"
 	}
 
@@ -549,17 +550,18 @@ func (m Model) getUptimeDisplay(wf *controlplane.WorkflowInstance) string {
 		now = m.services.Clock.Now()
 	}
 
-	elapsed := now.Sub(*wf.StartedAt)
+	elapsed := now.Sub(*startedAt)
 	return formatDuration(elapsed)
 }
 
 // getStartedDisplay returns the started time display string for a workflow.
 func (m Model) getStartedDisplay(wf *controlplane.WorkflowInstance) string {
-	if wf.StartedAt == nil {
+	startedAt := wf.Snapshot().StartedAt
+	if startedAt == nil {
 		return "-"
 	}
 
-	return wf.StartedAt.Format("01/02 03:04PM")
+	return startedAt.Format("01/02 03:04PM")
 }
 
 // formatDuration formats a duration as a compact string like "1m", "30s", "2h".
@@ -757,11 +759,12 @@ func (s ResourceSummary) Update(workflows []*controlplane.WorkflowInstance) Reso
 	s.TotalTokens = 0
 
 	for _, wf := range workflows {
-		if wf.IsRunning() {
+		snap := wf.Snapshot()
+		if snap.State == controlplane.WorkflowRunning {
 			s.RunningWorkflows++
 		}
-		s.ActiveWorkers += wf.ActiveWorkers
-		s.TotalTokens += wf.TokensUsed
+		s.ActiveWorkers += snap.ActiveWorkers
+		s.TotalTokens += snap.TokensUsed
 	}
 
 	return s

@@ -71,7 +71,7 @@ func newColdResumeInfra(t *testing.T) *coldResumeInfra {
 
 // newColdResumeControlPlane builds a ControlPlane whose supervisor hands out infra and whose
 // git executor reports hasUncommitted.
-func newColdResumeControlPlane(t *testing.T, registry Registry, sessionsDir string, infra *coldResumeInfra, hasUncommitted bool) (ControlPlane, *CrossWorkflowEventBus) {
+func newColdResumeControlPlane(t *testing.T, registry Registry, sessionsDir string, infra *coldResumeInfra, hasUncommitted bool) ControlPlane {
 	t.Helper()
 
 	mockProvider := mocks.NewMockAgentProvider(t)
@@ -92,19 +92,18 @@ func newColdResumeControlPlane(t *testing.T, registry Registry, sessionsDir stri
 	})
 	require.NoError(t, err)
 
-	bus := NewCrossWorkflowEventBus()
-	cp, err := NewControlPlane(ControlPlaneConfig{Registry: registry, Supervisor: supervisor, EventBus: bus})
+	cp, err := NewControlPlane(ControlPlaneConfig{Registry: registry, Supervisor: supervisor})
 	require.NoError(t, err)
-	return cp, bus
+	return cp
 }
 
 // runUntilPausedInPhase starts a workflow, assigns perles-d10.1 to worker-1, moves the worker
 // to phase (via the real handlers where a handler exists), pauses the workflow, and then
 // simulates the app going away: the session is flushed and closed and the runtime dropped,
 // while the SQLite row stays Paused. It returns the workflow ID and the session directory.
-func runUntilPausedInPhase(t *testing.T, ctx context.Context, cp ControlPlane, bus *CrossWorkflowEventBus, rt *coldResumeInfra, workDir string, phase events.ProcessPhase) (WorkflowID, string) {
+func runUntilPausedInPhase(t *testing.T, ctx context.Context, cp ControlPlane, rt *coldResumeInfra, workDir string, phase events.ProcessPhase) (WorkflowID, string) {
 	t.Helper()
-	return runUntilPaused(t, ctx, cp, bus, rt, workDir, d10Run{
+	return runUntilPaused(t, ctx, cp, rt, workDir, d10Run{
 		phase: phase, hasCompletedTurn: true, wantPhase: string(phase), wantTaskID: "perles-d10.1",
 	})
 }
@@ -118,7 +117,7 @@ type d10Run struct {
 	wantTaskID       string // task_id on disk before the restart
 }
 
-func runUntilPaused(t *testing.T, ctx context.Context, cp ControlPlane, bus *CrossWorkflowEventBus, rt *coldResumeInfra, workDir string, run d10Run) (WorkflowID, string) {
+func runUntilPaused(t *testing.T, ctx context.Context, cp ControlPlane, rt *coldResumeInfra, workDir string, run d10Run) (WorkflowID, string) {
 	t.Helper()
 	phase := run.phase
 
@@ -128,9 +127,6 @@ func runUntilPaused(t *testing.T, ctx context.Context, cp ControlPlane, bus *Cro
 	inst, err := cp.Get(ctx, id)
 	require.NoError(t, err)
 	require.NotNil(t, inst.Session)
-	// The cross-workflow forwarder reads WorkflowInstance fields without a lock while Pause
-	// writes them (a pre-existing race, outside D10). Detach it so -race checks D10 only.
-	bus.DetachWorkflow(id)
 
 	// The worker exists (its spawn event registers it in the session metadata).
 	coord := &repository.Process{ID: repository.CoordinatorID, Role: repository.RoleCoordinator, Status: repository.StatusReady}
@@ -201,11 +197,11 @@ func TestColdResume_D10_WorkerRestoredMidImplementing(t *testing.T) {
 
 	// Step 1: pause a worker mid-Implementing, restart.
 	before := newColdResumeInfra(t)
-	cp1, bus1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, false)
-	id, sessionDir := runUntilPausedInPhase(t, ctx, cp1, bus1, before, workDir, events.ProcessPhaseImplementing)
+	cp1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, false)
+	id, sessionDir := runUntilPausedInPhase(t, ctx, cp1, before, workDir, events.ProcessPhaseImplementing)
 
 	after := newColdResumeInfra(t)
-	cp2, _ := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, false)
+	cp2 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, false)
 	inst, err := cp2.Get(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, WorkflowPaused, inst.State)
@@ -271,11 +267,11 @@ func TestColdResume_D10_CommittingWithDirtyWorktree(t *testing.T) {
 	workDir := t.TempDir()
 
 	before := newColdResumeInfra(t)
-	cp1, bus1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, true)
-	id, sessionDir := runUntilPausedInPhase(t, ctx, cp1, bus1, before, workDir, events.ProcessPhaseCommitting)
+	cp1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, true)
+	id, sessionDir := runUntilPausedInPhase(t, ctx, cp1, before, workDir, events.ProcessPhaseCommitting)
 
 	after := newColdResumeInfra(t)
-	cp2, _ := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, true)
+	cp2 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, true)
 	require.NoError(t, cp2.Resume(ctx, id))
 	inst, err := cp2.Get(ctx, id)
 	require.NoError(t, err)
@@ -319,8 +315,8 @@ func TestColdResume_ReleasedWorkerIsNotReportedOnItsTask(t *testing.T) {
 			workDir := t.TempDir()
 
 			before := newColdResumeInfra(t)
-			cp1, bus1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, false)
-			id, sessionDir := runUntilPaused(t, ctx, cp1, bus1, before, workDir, d10Run{
+			cp1 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, before, false)
+			id, sessionDir := runUntilPaused(t, ctx, cp1, before, workDir, d10Run{
 				phase:            events.ProcessPhaseImplementing,
 				hasCompletedTurn: tc.hasCompletedTurn,
 				beforePause: func(t *testing.T, ctx context.Context, rt *coldResumeInfra) {
@@ -338,7 +334,7 @@ func TestColdResume_ReleasedWorkerIsNotReportedOnItsTask(t *testing.T) {
 			})
 
 			after := newColdResumeInfra(t)
-			cp2, _ := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, false)
+			cp2 := newColdResumeControlPlane(t, NewDurableRegistry("d10", db.SessionRepository()), sessionsDir, after, false)
 			require.NoError(t, cp2.Resume(ctx, id))
 			inst, err := cp2.Get(ctx, id)
 			require.NoError(t, err)

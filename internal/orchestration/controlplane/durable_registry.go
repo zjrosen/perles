@@ -186,14 +186,14 @@ func (r *DurableRegistry) List(q ListQuery) []*WorkflowInstance {
 			if *ownerPID != currentPID {
 				if proctree.Alive(*ownerPID) {
 					// Another live process owns this workflow
-					inst.IsLocked = true
+					inst.setLocked(true)
 				} else {
 					// Owner process is dead - end what it left running, then claim ownership
 					if !reaped[*ownerPID] {
 						reaped[*ownerPID] = true
 						killDeadOwnerTree(*ownerPID)
 					}
-					inst.IsLocked = false // a runtime instance may carry it from an earlier List
+					inst.setLocked(false) // a runtime instance may carry it from an earlier List
 					session.SetOwnerCurrentPID(&currentPID)
 					if err := r.sessionRepo.Save(session); err != nil {
 						// Best effort: don't fail List. The next List tries the reclaim again.
@@ -342,7 +342,7 @@ func (r *DurableRegistry) Archive(id WorkflowID) error {
 // workflowToSession converts a WorkflowInstance to a NEW Session entity.
 // Used only for initial creation (Put). For updates, use updateSessionFromWorkflow.
 func (r *DurableRegistry) workflowToSession(inst *WorkflowInstance) *domain.Session {
-	session := domain.NewSession(string(inst.ID), r.project, workflowStateToSessionState(inst.State))
+	session := domain.NewSession(string(inst.ID), r.project, workflowStateToSessionState(inst.CurrentState()))
 
 	// Set owner PIDs - the current process owns this session
 	pid := os.Getpid()
@@ -356,23 +356,24 @@ func (r *DurableRegistry) workflowToSession(inst *WorkflowInstance) *domain.Sess
 // updateSessionFromWorkflow updates an existing Session entity with values from WorkflowInstance.
 // This preserves the session's ID for proper UPDATE operations.
 func (r *DurableRegistry) updateSessionFromWorkflow(session *domain.Session, inst *WorkflowInstance) {
-	session.SetName(inst.Name)
+	snap := inst.Snapshot()
+	session.SetName(snap.Name)
 	session.SetTemplateID(inst.TemplateID)
 	session.SetEpicID(inst.EpicID)
-	session.SetWorkDir(inst.WorkDir)
+	session.SetWorkDir(snap.WorkDir)
 	session.SetLabels(inst.Labels)
 	session.SetWorktreeEnabled(inst.WorktreeEnabled)
 	session.SetWorktreeMode(string(inst.WorktreeMode))
 	session.SetWorktreeBaseBranch(inst.WorktreeBaseBranch)
 	session.SetWorktreeBranchName(inst.WorktreeBranchName)
-	session.SetWorktreePath(inst.WorktreePath)
-	session.SetWorktreeBranch(inst.WorktreeBranch)
-	session.SetSessionDir(inst.SessionDir)
-	session.SetTokensUsed(inst.TokensUsed)
-	session.SetActiveWorkers(inst.ActiveWorkers)
+	session.SetWorktreePath(snap.WorktreePath)
+	session.SetWorktreeBranch(snap.WorktreeBranch)
+	session.SetSessionDir(snap.SessionDir)
+	session.SetTokensUsed(snap.TokensUsed)
+	session.SetActiveWorkers(snap.ActiveWorkers)
 
 	// Handle state transitions
-	switch inst.State {
+	switch snap.State {
 	case WorkflowRunning:
 		if session.State() != domain.SessionStateRunning {
 			session.Start()
@@ -440,7 +441,7 @@ func (r *DurableRegistry) sessionToWorkflow(session *domain.Session) *WorkflowIn
 func (r *DurableRegistry) matchesQuery(inst *WorkflowInstance, q *ListQuery) bool {
 	// Check state filter
 	if len(q.States) > 0 {
-		if !slices.Contains(q.States, inst.State) {
+		if !slices.Contains(q.States, inst.CurrentState()) {
 			return false
 		}
 	}

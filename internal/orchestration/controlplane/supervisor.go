@@ -253,13 +253,14 @@ func NewSupervisor(cfg SupervisorConfig) (Supervisor, error) {
 // instead of creating a new one, preserving message history and coordinator session refs.
 func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *WorkflowInstance) error {
 	// Validate state is Pending (new workflow) or Paused (cold resume from SQLite)
-	if inst.State != WorkflowPending && inst.State != WorkflowPaused {
+	state := inst.CurrentState()
+	if state != WorkflowPending && state != WorkflowPaused {
 		return fmt.Errorf("%w: cannot allocate resources for workflow in state %s, expected %s or %s",
-			ErrInvalidState, inst.State, WorkflowPending, WorkflowPaused)
+			ErrInvalidState, state, WorkflowPending, WorkflowPaused)
 	}
 
 	// Detect cold resume: Paused state with existing SessionDir
-	coldResume := inst.State == WorkflowPaused && inst.SessionDir != ""
+	coldResume := state == WorkflowPaused && inst.SessionDir != ""
 
 	// Create a cancellable context for this workflow's lifecycle.
 	// IMPORTANT: Use context.Background() instead of ctx to ensure the workflow
@@ -321,7 +322,7 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 		}
 
 		// Set WorkDir to the existing worktree path
-		inst.WorkDir = inst.WorktreePath
+		inst.setWorkDir(inst.WorktreePath)
 
 		// Check for uncommitted changes (warning only, do not block)
 		if s.gitExecutorFactory != nil {
@@ -409,9 +410,8 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 				// Update instance fields with worktree information
 				worktreePath = path // Track for cleanup on subsequent failure
-				inst.WorktreePath = path
-				inst.WorktreeBranch = branchName
-				inst.WorkDir = path // Override WorkDir to use the worktree path
+				// WorkDir is overridden to use the worktree path
+				inst.setCreatedWorktree(path, branchName)
 
 				log.Debug(log.CatOrch, "Worktree created", "subsystem", "supervisor",
 					"workflowID", inst.ID, "path", path, "branch", branchName)
@@ -457,7 +457,7 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 			return fmt.Errorf("creating session: %w", err)
 		}
 		// Store session directory for persistence
-		inst.SessionDir = sess.Dir
+		inst.setSessionDir(sess.Dir)
 		log.Debug(log.CatOrch, "Session created for workflow", "subsystem", "supervisor",
 			"workflowID", inst.ID, "sessionDir", sess.Dir)
 	}
@@ -525,10 +525,7 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 	// Store resources in instance BEFORE spawning coordinator.
 	// This allows ControlPlane to attach event buses before coordinator spawn.
-	inst.Infrastructure = rt.Infra
-	inst.MCPPort = port
-	inst.Ctx = workflowCtx
-	inst.Cancel = cancel
+	inst.setRuntime(workflowCtx, cancel, rt.Infra, port)
 	inst.HTTPServer = httpServer
 	inst.Session = sess
 	inst.FabricBroker = rt.FabricBroker
@@ -552,12 +549,13 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 // If observer is enabled, also spawns the observer sequentially after coordinator.
 func (s *defaultSupervisor) SpawnCoordinator(ctx context.Context, inst *WorkflowInstance) error {
 	// Validate resources have been allocated
-	if inst.Infrastructure == nil {
+	infra, workflowCtx, _ := inst.lifecycleHandles()
+	if infra == nil {
 		return fmt.Errorf("%w: AllocateResources must be called before SpawnCoordinator", ErrInvalidState)
 	}
-	if inst.State != WorkflowPending {
+	if state := inst.CurrentState(); state != WorkflowPending {
 		return fmt.Errorf("%w: cannot spawn coordinator for workflow in state %s, expected %s",
-			ErrInvalidState, inst.State, WorkflowPending)
+			ErrInvalidState, state, WorkflowPending)
 	}
 
 	// Spawn coordinator
@@ -570,7 +568,7 @@ func (s *defaultSupervisor) SpawnCoordinator(ctx context.Context, inst *Workflow
 		// SystemPromptOverride: "",
 		InitialPromptOverride: inst.InitialPrompt,
 	}))
-	result, err := inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, spawnCmd)
+	result, err := infra.Core.Processor.SubmitAndWait(workflowCtx, spawnCmd)
 	if err != nil {
 		return fmt.Errorf("spawning coordinator: %w", err)
 	}
@@ -601,7 +599,8 @@ func (s *defaultSupervisor) spawnObserver(_ context.Context, inst *WorkflowInsta
 	}
 
 	// Validate infrastructure is available
-	if inst.Infrastructure == nil || inst.Infrastructure.Core.Processor == nil {
+	infra, workflowCtx, _ := inst.lifecycleHandles()
+	if infra == nil || infra.Core.Processor == nil {
 		log.Warn(log.CatOrch, "Cannot spawn observer: infrastructure not available",
 			"subsystem", "supervisor", "workflowID", inst.ID)
 		return
@@ -609,7 +608,7 @@ func (s *defaultSupervisor) spawnObserver(_ context.Context, inst *WorkflowInsta
 
 	// Spawn observer
 	spawnCmd := command.NewSpawnProcessCommand(command.SourceInternal, repository.RoleObserver)
-	result, err := inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, spawnCmd)
+	result, err := infra.Core.Processor.SubmitAndWait(workflowCtx, spawnCmd)
 	if err != nil {
 		log.Warn(log.CatOrch, "Failed to spawn observer (fail-open)",
 			"subsystem", "supervisor", "workflowID", inst.ID, "error", err)
@@ -628,8 +627,8 @@ func (s *defaultSupervisor) spawnObserver(_ context.Context, inst *WorkflowInsta
 // The infrastructure remains allocated for potential resumption.
 func (s *defaultSupervisor) Pause(ctx context.Context, inst *WorkflowInstance) error {
 	// Validate workflow is in Running state
-	if inst.State != WorkflowRunning {
-		return fmt.Errorf("%w: cannot pause workflow in state %s", ErrInvalidState, inst.State)
+	if state := inst.CurrentState(); state != WorkflowRunning {
+		return fmt.Errorf("%w: cannot pause workflow in state %s", ErrInvalidState, state)
 	}
 
 	// Transition to Paused state
@@ -638,19 +637,19 @@ func (s *defaultSupervisor) Pause(ctx context.Context, inst *WorkflowInstance) e
 	}
 
 	// Stop infrastructure components but preserve the infrastructure for resume
-	if inst.Infrastructure != nil {
+	if infra, workflowCtx, _ := inst.lifecycleHandles(); infra != nil {
 		// NOTE: FabricBroker.Stop() not called here - broker continues to exist
 		// but paused processes won't receive nudges anyway
 
 		// Clear all message queues to provide a clean slate for resume
-		if inst.Infrastructure.Repositories.QueueRepo != nil {
-			inst.Infrastructure.Repositories.QueueRepo.ClearAll()
+		if infra.Repositories.QueueRepo != nil {
+			infra.Repositories.QueueRepo.ClearAll()
 		}
 
 		// Pause all processes via commands (transitions status and stops AI subprocesses)
 		// This ensures proper status transitions and event emissions
-		if inst.Infrastructure.Repositories.ProcessRepo != nil {
-			processes := inst.Infrastructure.Repositories.ProcessRepo.List()
+		if infra.Repositories.ProcessRepo != nil {
+			processes := infra.Repositories.ProcessRepo.List()
 			for _, proc := range processes {
 				// Skip already paused or terminal processes
 				if proc.Status == repository.StatusPaused || proc.Status.IsTerminal() {
@@ -658,14 +657,14 @@ func (s *defaultSupervisor) Pause(ctx context.Context, inst *WorkflowInstance) e
 				}
 
 				pauseCmd := command.NewPauseProcessCommand(command.SourceInternal, proc.ID, "workflow paused")
-				_, _ = inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, pauseCmd)
+				_, _ = infra.Core.Processor.SubmitAndWait(workflowCtx, pauseCmd)
 				// Continue pausing other processes even if one fails
 			}
 		}
 	}
 
 	// Record when the workflow was paused
-	inst.PausedAt = time.Now()
+	inst.recordPaused()
 
 	return nil
 }
@@ -675,8 +674,8 @@ func (s *defaultSupervisor) Pause(ctx context.Context, inst *WorkflowInstance) e
 // so sending a message triggers the delivery flow which spawns a new AI session.
 func (s *defaultSupervisor) Resume(ctx context.Context, inst *WorkflowInstance) error {
 	// Validate workflow is in Paused state
-	if inst.State != WorkflowPaused {
-		return fmt.Errorf("%w: cannot resume workflow in state %s", ErrInvalidState, inst.State)
+	if state := inst.CurrentState(); state != WorkflowPaused {
+		return fmt.Errorf("%w: cannot resume workflow in state %s", ErrInvalidState, state)
 	}
 
 	// Transition to Running state first
@@ -688,8 +687,9 @@ func (s *defaultSupervisor) Resume(ctx context.Context, inst *WorkflowInstance) 
 
 	// Resume all processes via commands (transitions Paused -> Ready)
 	// Resume workers first, then coordinator, so coordinator can see worker availability
-	if inst.Infrastructure != nil && inst.Infrastructure.Repositories.ProcessRepo != nil {
-		processes := inst.Infrastructure.Repositories.ProcessRepo.List()
+	infra, workflowCtx, _ := inst.lifecycleHandles()
+	if infra != nil && infra.Repositories.ProcessRepo != nil {
+		processes := infra.Repositories.ProcessRepo.List()
 
 		// Resume workers first (non-coordinator)
 		for _, proc := range processes {
@@ -702,13 +702,13 @@ func (s *defaultSupervisor) Resume(ctx context.Context, inst *WorkflowInstance) 
 			}
 
 			resumeCmd := command.NewResumeProcessCommand(command.SourceInternal, proc.ID)
-			_, _ = inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, resumeCmd)
+			_, _ = infra.Core.Processor.SubmitAndWait(workflowCtx, resumeCmd)
 			// Continue resuming other processes even if one fails
 		}
 
 		// Resume coordinator last
 		resumeCmd := command.NewResumeProcessCommand(command.SourceInternal, repository.CoordinatorID)
-		if result, err := inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, resumeCmd); err != nil {
+		if result, err := infra.Core.Processor.SubmitAndWait(workflowCtx, resumeCmd); err != nil {
 			_ = inst.TransitionTo(WorkflowPaused)
 			return fmt.Errorf("resuming coordinator: %w", err)
 		} else if !result.Success {
@@ -944,7 +944,8 @@ func (s *defaultSupervisor) restoreFabricState(inst *WorkflowInstance) error {
 // sendResumeContextMessage sends a system message to the coordinator explaining the pause context.
 // This triggers the delivery flow which spawns a new AI session and attaches it to the coordinator.
 func (s *defaultSupervisor) sendResumeContextMessage(inst *WorkflowInstance) error {
-	if inst.Infrastructure == nil {
+	infra, workflowCtx, _ := inst.lifecycleHandles()
+	if infra == nil {
 		return fmt.Errorf("infrastructure not available")
 	}
 
@@ -974,7 +975,7 @@ If you are still unsure how to proceed then you MUST call the notify_user tool a
 
 	// Wait for the command to complete - this ensures the message is queued
 	// and the delivery flow is triggered
-	result, err := inst.Infrastructure.Core.Processor.SubmitAndWait(inst.Ctx, sendCmd)
+	result, err := infra.Core.Processor.SubmitAndWait(workflowCtx, sendCmd)
 	if err != nil {
 		return fmt.Errorf("submitting send command: %w", err)
 	}
@@ -1092,9 +1093,10 @@ func (s *defaultSupervisor) uncommittedChangesChecker(inst *WorkflowInstance, wo
 // Shutdown terminates a workflow and releases all resources.
 func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance, opts StopOptions) error {
 	// Validate workflow can be stopped (Running or Paused can transition to Failed)
-	if !inst.State.CanTransitionTo(WorkflowFailed) {
-		return fmt.Errorf("%w: cannot stop workflow in state %s", ErrInvalidState, inst.State)
+	if state := inst.CurrentState(); !state.CanTransitionTo(WorkflowFailed) {
+		return fmt.Errorf("%w: cannot stop workflow in state %s", ErrInvalidState, state)
 	}
+	infra, _, cancelWorkflow := inst.lifecycleHandles()
 
 	// Step 0: Check for uncommitted changes in worktree (if applicable)
 	// Pre-conditions: inst.WorktreePath != "" and opts.Force == false
@@ -1155,19 +1157,19 @@ func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance
 	}
 
 	// Step 4: Shutdown infrastructure if present
-	if inst.Infrastructure != nil {
+	if infra != nil {
 		if opts.Force {
 			// Force immediate shutdown
-			inst.Infrastructure.Drain()
+			infra.Drain()
 		} else {
 			// Graceful shutdown
-			inst.Infrastructure.Shutdown()
+			infra.Shutdown()
 		}
 	}
 
 	// Step 5: Cancel the workflow context
-	if inst.Cancel != nil {
-		inst.Cancel()
+	if cancelWorkflow != nil {
+		cancelWorkflow()
 	}
 
 	// Step 6: Transition to Failed state (user-initiated stop is treated as failure)
@@ -1176,10 +1178,7 @@ func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance
 	}
 
 	// Clear resources
-	inst.Infrastructure = nil
-	inst.MCPPort = 0
-	inst.Ctx = nil
-	inst.Cancel = nil
+	inst.clearRuntime()
 
 	return nil
 }

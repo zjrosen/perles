@@ -436,11 +436,12 @@ func (m *NewWorkflowModal) validate(values map[string]any) error {
 				if err == nil {
 					cleanSelected := filepath.Clean(existingWorktree)
 					for _, wf := range workflows {
-						if wf.State != controlplane.WorkflowRunning && wf.State != controlplane.WorkflowPaused {
+						snap := wf.Snapshot()
+						if snap.State != controlplane.WorkflowRunning && snap.State != controlplane.WorkflowPaused {
 							continue
 						}
-						if filepath.Clean(wf.WorktreePath) == cleanSelected {
-							return fmt.Errorf("worktree already in use by workflow %q", wf.Name)
+						if filepath.Clean(snap.WorktreePath) == cleanSelected {
+							return fmt.Errorf("worktree already in use by workflow %q", snap.Name)
 						}
 					}
 				}

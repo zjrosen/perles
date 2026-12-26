@@ -1638,11 +1638,12 @@ func (m Model) sendToCoordinator(workflowID controlplane.WorkflowID, content str
 		}
 
 		// Get the command submitter from the workflow's infrastructure
-		if wf.Infrastructure == nil {
+		infra := wf.Infra()
+		if infra == nil {
 			return nil
 		}
 
-		cmdSubmitter := wf.Infrastructure.Core.CmdSubmitter
+		cmdSubmitter := infra.Core.CmdSubmitter
 		if cmdSubmitter == nil {
 			return nil
 		}
@@ -1672,12 +1673,13 @@ func (m Model) sendToFabricChannel(workflowID controlplane.WorkflowID, channelSl
 		}
 
 		// Get the fabric service from the workflow's infrastructure
-		if wf.Infrastructure == nil || wf.Infrastructure.Core.FabricService == nil {
+		infra := wf.Infra()
+		if infra == nil || infra.Core.FabricService == nil {
 			// Fallback to coordinator if no fabric service
 			return m.sendToCoordinator(workflowID, content)()
 		}
 
-		fabricSvc := wf.Infrastructure.Core.FabricService
+		fabricSvc := infra.Core.FabricService
 
 		if threadID != "" {
 			// Reply to existing thread
@@ -1730,11 +1732,12 @@ func (m Model) loadThreadsForChannel(workflowID controlplane.WorkflowID, channel
 		}
 
 		// Get the fabric service from the workflow's infrastructure
-		if wf.Infrastructure == nil || wf.Infrastructure.Core.FabricService == nil {
+		infra := wf.Infra()
+		if infra == nil || infra.Core.FabricService == nil {
 			return nil
 		}
 
-		fabricSvc := wf.Infrastructure.Core.FabricService
+		fabricSvc := infra.Core.FabricService
 
 		// List messages (root threads) in the channel
 		threads, err := fabricSvc.ListMessages(channelSlug, 0) // 0 = no limit
@@ -1855,11 +1858,15 @@ func (m Model) submitCommand(workflowID controlplane.WorkflowID, fn func(process
 		}
 
 		wf, err := m.controlPlane.Get(context.Background(), workflowID)
-		if err != nil || wf == nil || wf.Infrastructure == nil {
+		if err != nil || wf == nil {
+			return nil
+		}
+		infra := wf.Infra()
+		if infra == nil {
 			return nil
 		}
 
-		cmdSubmitter := wf.Infrastructure.Core.CmdSubmitter
+		cmdSubmitter := infra.Core.CmdSubmitter
 		if cmdSubmitter == nil {
 			return nil
 		}

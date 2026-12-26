@@ -102,17 +102,32 @@ func (l *WorkflowList) sort() {
 		return
 	}
 
-	sort.SliceStable(l.workflows, func(i, j int) bool {
-		less := l.compareLess(l.workflows[i], l.workflows[j])
+	// Sort on one snapshot per workflow, so the comparisons see consistent values while the
+	// event forwarder keeps updating the live instances.
+	type sortEntry struct {
+		wf   *controlplane.WorkflowInstance
+		snap controlplane.InstanceSnapshot
+	}
+	entries := make([]sortEntry, len(l.workflows))
+	for i, wf := range l.workflows {
+		entries[i] = sortEntry{wf: wf, snap: wf.Snapshot()}
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		less := l.compareLess(entries[i].snap, entries[j].snap)
 		if l.sortOrder == SortDescending {
 			return !less
 		}
 		return less
 	})
+
+	for i, e := range entries {
+		l.workflows[i] = e.wf
+	}
 }
 
 // compareLess returns true if a should come before b in ascending order.
-func (l *WorkflowList) compareLess(a, b *controlplane.WorkflowInstance) bool {
+func (l *WorkflowList) compareLess(a, b controlplane.InstanceSnapshot) bool {
 	switch l.sortField {
 	case SortByState:
 		return stateOrder(a.State) < stateOrder(b.State)
@@ -123,7 +138,7 @@ func (l *WorkflowList) compareLess(a, b *controlplane.WorkflowInstance) bool {
 	case SortByTokens:
 		return a.TokensUsed < b.TokensUsed
 	case SortByHealth:
-		return healthOrder(a) < healthOrder(b)
+		return healthOrder(a.State) < healthOrder(b.State)
 	default: // SortByIndex - maintain original order
 		return false
 	}
@@ -150,14 +165,14 @@ func stateOrder(state controlplane.WorkflowState) int {
 
 // healthOrder returns a numeric order for workflow health.
 // Unhealthy workflows come first (to surface problems).
-func healthOrder(wf *controlplane.WorkflowInstance) int {
-	if !wf.IsActive() {
+func healthOrder(state controlplane.WorkflowState) int {
+	if state.IsTerminal() {
 		return 3 // Terminal workflows last
 	}
-	if wf.IsPaused() {
+	if state == controlplane.WorkflowPaused {
 		return 1 // Paused might need attention
 	}
-	if wf.IsRunning() {
+	if state == controlplane.WorkflowRunning {
 		return 2 // Running and healthy
 	}
 	return 3 // Unknown
@@ -177,7 +192,7 @@ func (l WorkflowList) IsEmpty() bool {
 func (l WorkflowList) CountByState() map[controlplane.WorkflowState]int {
 	counts := make(map[controlplane.WorkflowState]int)
 	for _, wf := range l.workflows {
-		counts[wf.State]++
+		counts[wf.CurrentState()]++
 	}
 	return counts
 }

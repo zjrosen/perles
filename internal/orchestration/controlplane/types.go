@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -205,7 +206,31 @@ func (s *WorkflowSpec) Validate() error {
 // WorkflowInstance represents a running orchestration workflow.
 // Each instance has its own Infrastructure, Session, and resource allocations.
 // This is the primary aggregate root for the control plane domain.
+//
+// Concurrency: an instance is shared by several goroutines (the cross-workflow event
+// forwarder, lifecycle calls from the TUI, the HTTP API and health recovery, the registries,
+// and the dashboard and session viewer that read it). mu guards:
+//
+//   - the status fields: Name, State, StartedAt, PausedAt, CompletedAt, UpdatedAt,
+//     TokensUsed, ActiveWorkers, LastHeartbeatAt, LastProgressAt and IsLocked;
+//   - the fields the lifecycle calls change and other goroutines read: WorkDir,
+//     WorktreePath, WorktreeBranch, SessionDir, MCPPort, Infrastructure, Ctx and Cancel.
+//
+// Once an instance is shared (stored in a Registry), read these through CurrentState,
+// Snapshot, Infra or the Is* methods and change them only through the methods that take
+// mu. The lifecycle call that writes a field may read it back without the lock. Composite
+// literals and code that owns an instance no other goroutine can see yet may set fields
+// directly. The remaining fields are either fixed at creation (ID, TemplateID, Labels, ...)
+// or used only by the lifecycle calls (Session, HTTPServer, FabricBroker, FabricLogger,
+// RestoredWorkers, FreshSessions, WorktreeMode).
+//
+// Lock ordering: mu is a leaf lock. Nothing is called while it is held, so it may be taken
+// under a registry's lock (Registry.Update, List, Count) but no other lock is ever taken
+// under it.
 type WorkflowInstance struct {
+	// mu guards the status fields listed above.
+	mu sync.RWMutex
+
 	// Identity
 	ID         WorkflowID
 	TemplateID string
@@ -333,9 +358,143 @@ func NewWorkflowInstance(spec *WorkflowSpec) (*WorkflowInstance, error) {
 	return inst, nil
 }
 
+// InstanceSnapshot is a consistent copy of a WorkflowInstance's status fields,
+// taken under the instance lock.
+type InstanceSnapshot struct {
+	Name            string
+	State           WorkflowState
+	StartedAt       *time.Time
+	PausedAt        time.Time
+	CompletedAt     *time.Time
+	UpdatedAt       time.Time
+	TokensUsed      int64
+	ActiveWorkers   int
+	LastHeartbeatAt time.Time
+	LastProgressAt  time.Time
+	IsLocked        bool
+
+	WorkDir        string
+	WorktreePath   string
+	WorktreeBranch string
+	SessionDir     string
+	MCPPort        int
+	Infrastructure *v2.Infrastructure
+}
+
+// Snapshot returns a consistent copy of the instance's status fields.
+func (w *WorkflowInstance) Snapshot() InstanceSnapshot {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return InstanceSnapshot{
+		Name:            w.Name,
+		State:           w.State,
+		StartedAt:       w.StartedAt,
+		PausedAt:        w.PausedAt,
+		CompletedAt:     w.CompletedAt,
+		UpdatedAt:       w.UpdatedAt,
+		TokensUsed:      w.TokensUsed,
+		ActiveWorkers:   w.ActiveWorkers,
+		LastHeartbeatAt: w.LastHeartbeatAt,
+		LastProgressAt:  w.LastProgressAt,
+		IsLocked:        w.IsLocked,
+		WorkDir:         w.WorkDir,
+		WorktreePath:    w.WorktreePath,
+		WorktreeBranch:  w.WorktreeBranch,
+		SessionDir:      w.SessionDir,
+		MCPPort:         w.MCPPort,
+		Infrastructure:  w.Infrastructure,
+	}
+}
+
+// Infra returns the workflow's infrastructure, nil when no resources are allocated.
+func (w *WorkflowInstance) Infra() *v2.Infrastructure {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.Infrastructure
+}
+
+// lifecycleHandles returns the infrastructure and lifecycle context of the workflow, read
+// together under the lock (all nil when no resources are allocated).
+func (w *WorkflowInstance) lifecycleHandles() (*v2.Infrastructure, context.Context, context.CancelFunc) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.Infrastructure, w.Ctx, w.Cancel
+}
+
+// setWorkDir sets the workflow's working directory.
+func (w *WorkflowInstance) setWorkDir(dir string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.WorkDir = dir
+}
+
+// setCreatedWorktree records a worktree created for the workflow, which becomes its WorkDir.
+func (w *WorkflowInstance) setCreatedWorktree(path, branch string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.WorktreePath = path
+	w.WorktreeBranch = branch
+	w.WorkDir = path
+}
+
+// setSessionDir records the workflow's session directory.
+func (w *WorkflowInstance) setSessionDir(dir string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.SessionDir = dir
+}
+
+// setRuntime stores the resources allocated for the workflow.
+func (w *WorkflowInstance) setRuntime(ctx context.Context, cancel context.CancelFunc, infra *v2.Infrastructure, port int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Infrastructure = infra
+	w.MCPPort = port
+	w.Ctx = ctx
+	w.Cancel = cancel
+}
+
+// clearRuntime drops the workflow's released resources.
+func (w *WorkflowInstance) clearRuntime() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Infrastructure = nil
+	w.MCPPort = 0
+	w.Ctx = nil
+	w.Cancel = nil
+}
+
+// CurrentState returns the workflow's current state.
+func (w *WorkflowInstance) CurrentState() WorkflowState {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.State
+}
+
+// SetName renames the workflow.
+func (w *WorkflowInstance) SetName(name string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.Name = name
+}
+
+// setLocked records whether another live Perles process owns this workflow.
+func (w *WorkflowInstance) setLocked(locked bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.IsLocked = locked
+}
+
 // TransitionTo attempts to transition the workflow to the target state.
 // Returns an error if the transition is not valid from the current state.
 func (w *WorkflowInstance) TransitionTo(target WorkflowState) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.transitionLocked(target)
+}
+
+// transitionLocked is TransitionTo for a caller that holds mu.
+func (w *WorkflowInstance) transitionLocked(target WorkflowState) error {
 	if !w.State.CanTransitionTo(target) {
 		return fmt.Errorf("invalid state transition from %s to %s", w.State, target)
 	}
@@ -351,29 +510,67 @@ func (w *WorkflowInstance) TransitionTo(target WorkflowState) error {
 	return nil
 }
 
+// finish transitions the workflow to a terminal state (Completed or Failed) and records
+// completedAt as its CompletedAt, in one step.
+func (w *WorkflowInstance) finish(target WorkflowState, completedAt time.Time) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.transitionLocked(target); err != nil {
+		return err
+	}
+	w.CompletedAt = &completedAt
+	return nil
+}
+
+// recordPaused records now as the time the workflow was paused.
+func (w *WorkflowInstance) recordPaused() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.PausedAt = time.Now()
+}
+
+// recordWorkerEvent applies the worker count change of a forwarded spawn or retire event
+// (other event types change nothing) and returns the name and state to tag the forwarded
+// event with, read in the same critical section.
+func (w *WorkflowInstance) recordWorkerEvent(eventType EventType) (name string, state WorkflowState) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch eventType {
+	case EventWorkerSpawned:
+		w.ActiveWorkers++
+	case EventWorkerRetired:
+		if w.ActiveWorkers > 0 {
+			w.ActiveWorkers--
+		}
+	}
+	return w.Name, w.State
+}
+
 // IsTerminal returns true if the workflow is in a terminal state.
 func (w *WorkflowInstance) IsTerminal() bool {
-	return w.State.IsTerminal()
+	return w.CurrentState().IsTerminal()
 }
 
 // IsActive returns true if the workflow is in an active (non-terminal) state.
 func (w *WorkflowInstance) IsActive() bool {
-	return !w.State.IsTerminal()
+	return !w.CurrentState().IsTerminal()
 }
 
 // IsRunning returns true if the workflow is currently running.
 func (w *WorkflowInstance) IsRunning() bool {
-	return w.State == WorkflowRunning
+	return w.CurrentState() == WorkflowRunning
 }
 
 // IsPaused returns true if the workflow is currently paused.
 func (w *WorkflowInstance) IsPaused() bool {
-	return w.State == WorkflowPaused
+	return w.CurrentState() == WorkflowPaused
 }
 
 // RecordHeartbeat updates the last heartbeat timestamp.
 // This should be called when any activity is detected from the workflow.
 func (w *WorkflowInstance) RecordHeartbeat() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.LastHeartbeatAt = time.Now()
 	w.UpdatedAt = w.LastHeartbeatAt
 }
@@ -382,6 +579,8 @@ func (w *WorkflowInstance) RecordHeartbeat() {
 // This should be called when meaningful forward progress is made
 // (e.g., phase transition, task completion).
 func (w *WorkflowInstance) RecordProgress() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	now := time.Now()
 	w.LastProgressAt = now
 	w.LastHeartbeatAt = now // Progress implies heartbeat
@@ -390,12 +589,16 @@ func (w *WorkflowInstance) RecordProgress() {
 
 // AddTokens adds tokens to the usage counter.
 func (w *WorkflowInstance) AddTokens(tokens int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.TokensUsed += tokens
 	w.UpdatedAt = time.Now()
 }
 
 // TokenMetrics returns token usage metrics for this workflow.
 func (w *WorkflowInstance) TokenMetrics() *metrics.TokenMetrics {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
 	return &metrics.TokenMetrics{
 		TotalTokens: int(w.TokensUsed),
 	}

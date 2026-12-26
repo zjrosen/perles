@@ -121,14 +121,15 @@ func (f FilterState) FilterWorkflows(workflows []*controlplane.WorkflowInstance)
 	filterText := strings.ToLower(f.filterText)
 
 	for _, wf := range workflows {
+		snap := wf.Snapshot()
 		// Check state filter
-		if f.stateFilter != "" && wf.State != f.stateFilter {
+		if f.stateFilter != "" && snap.State != f.stateFilter {
 			continue
 		}
 
 		// Check text filter (matches name)
 		if filterText != "" {
-			nameLower := strings.ToLower(wf.Name)
+			nameLower := strings.ToLower(snap.Name)
 			if !strings.Contains(nameLower, filterText) {
 				continue
 			}
