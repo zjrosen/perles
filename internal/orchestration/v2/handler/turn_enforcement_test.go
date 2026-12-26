@@ -7,9 +7,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 )
+
+// TestRequiredTools_AreRealTools checks every tool that satisfies turn completion is an MCP
+// tool, so a renamed or removed tool cannot leave workers unable to complete a turn.
+func TestRequiredTools_AreRealTools(t *testing.T) {
+	require.NotEmpty(t, handler.RequiredTools)
+	require.Subset(t, mcp.ToolNames(), handler.RequiredTools)
+}
 
 // ===========================================================================
 // TurnCompletionTracker Unit Tests

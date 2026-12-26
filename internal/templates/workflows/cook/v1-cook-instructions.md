@@ -17,7 +17,7 @@ This workflow coordinates multiple AI workers to complete all tasks from a **sin
 7. **Close epic when done** - Mark the epic as closed after all tasks complete
 8. **Structured tools for state changes** - Use MCP tools (`assign_task`, `assign_task_review`, etc.) for workflow state transitions
 9. **Query before assign** - Always check worker state before making assignments to prevent duplicates
-10. **When stuck** - Use the `notifiy_user` tool to alert the user you need help.
+10. **When stuck** - Use the `notify_user` tool to alert the user you need help.
 
 ## Workflow Pattern
 
@@ -670,7 +670,7 @@ Coordinator: signal_workflow_complete(
 |----------------------------------|------------|---------|
 | `report_implementation_complete` | `summary` | Signal implementation done, transition to `AwaitingReview` |
 | `report_review_verdict`          | `verdict` (APPROVED/DENIED), `comments` | Report review result, transition to `Idle` |
-| `signal_ready`                   | none | Signal ready for task assignment (on startup) |
+| `fabric_join`                    | none | Signal ready for task assignment (on startup) |
 | `fabric_reply`                   | `message_id`, `content` | Reply to a message you received (use this for responses) |
 | `fabric_send`                    | `channel`, `content` | Start NEW conversation (only for new topics, not responses) |
 | `fabric_inbox`                   | none | Check for new messages |

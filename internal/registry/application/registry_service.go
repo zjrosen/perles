@@ -9,6 +9,7 @@ import (
 	"text/template"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/registry/domain"
 )
 
@@ -85,6 +86,7 @@ func NewRegistryService(embeddedFS fs.FS, communitySource *CommunitySource, user
 				"namespace", r.Namespace(), "key", r.Key())
 		}
 		regToFS[regKey{namespace: r.Namespace(), key: r.Key()}] = communityFS
+		warnUnknownTools(r, communityFS)
 	}
 
 	svc := &RegistryService{
@@ -108,11 +110,47 @@ func NewRegistryService(embeddedFS fs.FS, communitySource *CommunitySource, user
 						"namespace", r.Namespace(), "key", r.Key())
 				}
 				regToFS[regKey{namespace: r.Namespace(), key: r.Key()}] = userFS
+				warnUnknownTools(r, userFS)
 			}
 		}
 	}
 
 	return svc, nil
+}
+
+// warnUnknownTools logs a warning for each template of reg that names a tool-like word that
+// is not an MCP tool (mcp.UnknownToolNames), such as a misspelled or removed tool. The
+// workflow still loads. Built-in workflows are not checked here: their tests already require
+// that they name only real tools.
+func warnUnknownTools(reg *registry.Registration, regFS fs.FS) {
+	files := []string{reg.SystemPrompt(), reg.EpicTemplate()}
+	if dag := reg.DAG(); dag != nil {
+		for _, node := range dag.Nodes() {
+			files = append(files, node.Template())
+		}
+	}
+
+	seen := make(map[string]bool, len(files))
+	for _, file := range files {
+		if file == "" || seen[file] {
+			continue
+		}
+		seen[file] = true
+
+		content, err := fs.ReadFile(regFS, file)
+		if err != nil {
+			// The loader already rejects workflows whose templates don't exist, so this is
+			// an unexpected read failure; rendering reports it, the lint just skips the file.
+			log.Debug(log.CatConfig, "tool-name lint skipped unreadable template",
+				"namespace", reg.Namespace(), "key", reg.Key(), "template", file, "error", err)
+			continue
+		}
+		if unknown := mcp.UnknownToolNames(string(content)); len(unknown) > 0 {
+			log.Warn(log.CatConfig, "workflow template names unknown tools",
+				"namespace", reg.Namespace(), "key", reg.Key(), "template", file,
+				"tools", strings.Join(unknown, ", "))
+		}
+	}
 }
 
 // getRegistrationFS returns the filesystem to use for a given registration.
