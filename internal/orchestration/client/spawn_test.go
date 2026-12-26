@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/zjrosen/perles/internal/orchestration/internal/fakecli/fakeclitest"
 	"github.com/zjrosen/perles/internal/orchestration/proctree"
 )
 
@@ -94,13 +95,14 @@ func TestSpawnBuilder_Validation_MissingParser_ReturnsError(t *testing.T) {
 }
 
 // TestSpawnBuilder_Validation_ValidConfig_ReturnsBaseProcess verifies that
-// Build() succeeds with valid configuration and returns a BaseProcess.
+// Build() succeeds with valid configuration and returns a running BaseProcess.
+// fakecli (without -exit) runs until it is signalled, so it cannot exit, and
+// the status cannot move on to StatusCompleted, before the assertion.
 func TestSpawnBuilder_Validation_ValidConfig_ReturnsBaseProcess(t *testing.T) {
 	ctx := context.Background()
-	exe, args := echoCommand()
 
 	bp, err := NewSpawnBuilder(ctx).
-		WithExecutable(exe, args).
+		WithExecutable(fakeclitest.Build(t), nil).
 		WithParser(newMockParser()).
 		WithProviderName("test").
 		Build()
@@ -110,9 +112,9 @@ func TestSpawnBuilder_Validation_ValidConfig_ReturnsBaseProcess(t *testing.T) {
 	require.Equal(t, "test", bp.ProviderName())
 	require.Equal(t, StatusRunning, bp.Status())
 
-	// Clean up
-	bp.Cancel()
-	bp.Wait()
+	// Clean up: fakecli exits on the SIGTERM Cancel sends.
+	require.NoError(t, bp.Cancel())
+	waitProcess(t, bp, 10*time.Second)
 }
 
 // TestSpawnBuilder_WithTimeout_CreatesTimeoutContext verifies that
