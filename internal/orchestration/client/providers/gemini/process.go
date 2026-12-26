@@ -10,6 +10,8 @@ import (
 
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/internal/atomicfile"
+	"github.com/zjrosen/perles/internal/orchestration/internal/filelock"
 )
 
 // Process represents a headless Gemini CLI process.
@@ -65,7 +67,10 @@ func validateAuth() error {
 
 // setupMCPConfig creates or updates the .gemini/settings.json file with MCP configuration.
 // If cfg.MCPConfig is empty, it's a no-op.
-// The function merges mcpServers entries without overwriting other settings.
+// The function merges mcpServers entries without overwriting other settings, and
+// holds an advisory lock (filelock.PathFor, outside the work dir) for the whole
+// read-merge-write, so concurrent writers keep every server. The file is replaced
+// atomically, keeping its mode and writing through a symlink.
 func setupMCPConfig(cfg Config) error {
 	// No-op if MCPConfig is empty
 	if cfg.MCPConfig == "" {
@@ -85,7 +90,20 @@ func setupMCPConfig(cfg Config) error {
 	}
 
 	settingsPath := filepath.Join(geminiDir, "settings.json")
+	// Two perles processes spawning in one work dir would otherwise each read the
+	// file, and the second write would drop the first one's server.
+	lockPath, err := filelock.PathFor(settingsPath)
+	if err != nil {
+		return fmt.Errorf("failed to lock settings.json: %w", err)
+	}
+	return filelock.With(lockPath, filelock.DefaultTimeout, func() error {
+		return mergeSettingsFile(settingsPath, mcpConfig)
+	})
+}
 
+// mergeSettingsFile merges the mcpServers of mcpConfig into the settings file at
+// settingsPath. The caller holds the lock on settingsPath.
+func mergeSettingsFile(settingsPath string, mcpConfig map[string]any) error {
 	// Read existing settings.json if it exists
 	existingSettings := make(map[string]any)
 	existingData, err := os.ReadFile(settingsPath) //#nosec G304 -- path is constructed from validated config
@@ -129,7 +147,9 @@ func setupMCPConfig(cfg Config) error {
 		return fmt.Errorf("failed to marshal settings: %w", err)
 	}
 
-	if err := os.WriteFile(settingsPath, outputData, 0600); err != nil {
+	// Replace the file atomically so a gemini process starting now never reads it
+	// half written.
+	if err := atomicfile.WriteFile(settingsPath, outputData); err != nil {
 		return fmt.Errorf("failed to write settings.json: %w", err)
 	}
 

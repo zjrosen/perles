@@ -60,7 +60,9 @@
 //
 // Gemini supports MCP server configuration via settings.json with merge-safe
 // handling. The orchestration system generates appropriate configuration at
-// spawn time.
+// spawn time; the merge holds an advisory lock (kept outside the work dir) so
+// concurrent spawns in one work dir keep each other's servers, and replaces the
+// file atomically.
 //
 // # Authentication
 //

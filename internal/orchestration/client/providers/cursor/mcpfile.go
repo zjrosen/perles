@@ -8,6 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/zjrosen/perles/internal/orchestration/internal/atomicfile"
+	"github.com/zjrosen/perles/internal/orchestration/internal/filelock"
 )
 
 // mcpServersKey is the top-level key of .cursor/mcp.json that holds the servers.
@@ -33,7 +36,9 @@ type jsonMember struct {
 // leading UTF-8 BOM is dropped. Any other existing file that is not a JSON object, or whose mcpServers is not an
 // object (or null), is an error and is left untouched, as Gemini's
 // settings.json merge does. The file is replaced atomically (temp file and
-// rename), so cursor-agent never reads a partly written file.
+// rename), so cursor-agent never reads a partly written file, and the whole
+// read-merge-write holds an advisory lock (filelock.PathFor, outside workDir),
+// so concurrent writers, in this process or another, keep every server.
 func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
 	if workDir == "" || mcpConfigJSON == "" {
 		return nil
@@ -55,7 +60,23 @@ func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
 
 	cursorDir := filepath.Join(workDir, ".cursor")
 	mcpPath := filepath.Join(cursorDir, "mcp.json")
+	if err := os.MkdirAll(cursorDir, 0o750); err != nil {
+		return fmt.Errorf("creating .cursor directory: %w", err)
+	}
+	// Two perles processes spawning in one work dir would otherwise each read the
+	// file, and the second rename would drop the first one's server.
+	lockPath, err := filelock.PathFor(mcpPath)
+	if err != nil {
+		return fmt.Errorf("locking .cursor/mcp.json: %w", err)
+	}
+	return filelock.With(lockPath, filelock.DefaultTimeout, func() error {
+		return mergeMCPConfigFile(mcpPath, incomingServers)
+	})
+}
 
+// mergeMCPConfigFile merges servers into the file at mcpPath and replaces it.
+// The caller holds the lock on mcpPath.
+func mergeMCPConfigFile(mcpPath string, servers []jsonMember) error {
 	var existing []jsonMember
 	data, err := os.ReadFile(mcpPath) //nolint:gosec // G304: mcpPath is constructed from trusted workDir parameter
 	switch {
@@ -72,7 +93,7 @@ func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
 		return fmt.Errorf("reading .cursor/mcp.json: %w", err)
 	}
 
-	merged, err := mergeServers(existing, incomingServers)
+	merged, err := mergeServers(existing, servers)
 	if err != nil {
 		return err
 	}
@@ -80,11 +101,7 @@ func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
 	if err != nil {
 		return fmt.Errorf("encoding merged MCP config: %w", err)
 	}
-
-	if err := os.MkdirAll(cursorDir, 0o750); err != nil {
-		return fmt.Errorf("creating .cursor directory: %w", err)
-	}
-	if err := writeFileAtomic(mcpPath, out); err != nil {
+	if err := atomicfile.WriteFile(mcpPath, out); err != nil {
 		return fmt.Errorf("writing .cursor/mcp.json: %w", err)
 	}
 	return nil
@@ -212,41 +229,4 @@ func encodeObject(members []jsonMember) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-// writeFileAtomic replaces path with data through a temp file renamed over it.
-// A symlinked path is resolved first, so the link's target is replaced and the
-// link kept, and an existing file keeps its permission bits (new files get 0600).
-func writeFileAtomic(path string, data []byte) error {
-	mode := os.FileMode(0o600)
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-		if info, err := os.Stat(path); err == nil {
-			mode = info.Mode().Perm()
-		}
-	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".mcp.json.tmp.*")
-	if err != nil {
-		return fmt.Errorf("creating temp file: %w", err)
-	}
-	tempPath := temp.Name()
-	fail := func(format string, err error) error {
-		_ = temp.Close()
-		_ = os.Remove(tempPath) //nolint:gosec // tempPath is from os.CreateTemp
-		return fmt.Errorf(format, err)
-	}
-	if err := temp.Chmod(mode); err != nil {
-		return fail("setting temp file mode: %w", err)
-	}
-	if _, err := temp.Write(data); err != nil {
-		return fail("writing temp file: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return fail("closing temp file: %w", err)
-	}
-	if err := os.Rename(tempPath, path); err != nil { //nolint:gosec // both paths are under the trusted workDir
-		_ = os.Remove(tempPath) //nolint:gosec // tempPath is from os.CreateTemp
-		return fmt.Errorf("renaming temp file: %w", err)
-	}
-	return nil
 }

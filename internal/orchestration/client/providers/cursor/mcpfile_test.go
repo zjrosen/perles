@@ -277,7 +277,7 @@ func TestWriteMCPConfigFile(t *testing.T) {
 		}
 	})
 
-	t.Run("replaces the file atomically, keeping its mode and leaving no temp files", func(t *testing.T) {
+	t.Run("replaces the file atomically, keeping its mode and leaving no temp or lock files", func(t *testing.T) {
 		workDir := t.TempDir()
 		path := writeUserFile(t, workDir, `{"mcpServers": {}}`)
 		require.NoError(t, os.Chmod(path, 0o640))
