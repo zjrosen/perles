@@ -3,7 +3,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -25,6 +27,32 @@ func stderrExitCommand() *exec.Cmd {
 	// This avoids shell buffering issues that can occur on Linux CI
 	return exec.Command("python3", "-c",
 		"import sys; sys.stderr.write('stderr error\\n'); sys.stderr.flush(); sys.exit(1)")
+}
+
+// ownedOutputPipes sets cmd's stdout and stderr to os.Pipes the caller owns,
+// as SpawnBuilder does, and returns their read ends. cmd.Wait does not close
+// these, so the BaseProcess readers see all output up to EOF. Call
+// closeWriteEnds right after cmd.Start so EOF arrives when the command exits.
+func ownedOutputPipes(t *testing.T, cmd *exec.Cmd) (stdout, stderr io.ReadCloser, closeWriteEnds func()) {
+	t.Helper()
+	stdoutR, stdoutW, err := os.Pipe()
+	require.NoError(t, err)
+	stderrR, stderrW, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		// waitForCompletion normally closed the read ends already.
+		for _, r := range []*os.File{stdoutR, stderrR} {
+			if err := r.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				t.Errorf("closing output pipe: %v", err)
+			}
+		}
+	})
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+	return stdoutR, stderrR, func() {
+		require.NoError(t, stdoutW.Close())
+		require.NoError(t, stderrW.Close())
+	}
 }
 
 func TestNewBaseProcess_Defaults(t *testing.T) {
@@ -987,10 +1015,12 @@ func TestBaseProcess_waitForCompletion_IncludesStderrInError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Command that will fail and write to stderr (cross-platform)
+	// Command that will fail and write to stderr (cross-platform). The pipes
+	// are os.Pipes the test owns, as SpawnBuilder makes them: cmd.StderrPipe
+	// would be closed by cmd.Wait as soon as the command exits, so under load
+	// parseStderr could find it closed before reading "stderr error".
 	cmd := stderrExitCommand()
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
+	stdout, stderr, closeWriteEnds := ownedOutputPipes(t, cmd)
 
 	bp := NewBaseProcess(ctx, cancel, cmd, stdout, stderr, "/tmp",
 		WithProviderName("test"),
@@ -998,6 +1028,7 @@ func TestBaseProcess_waitForCompletion_IncludesStderrInError(t *testing.T) {
 	bp.SetStatus(StatusRunning)
 
 	err := cmd.Start()
+	closeWriteEnds()
 	require.NoError(t, err)
 
 	bp.StartGoroutines()
