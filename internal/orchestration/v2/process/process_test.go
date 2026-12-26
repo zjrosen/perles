@@ -2272,3 +2272,16 @@ func TestStart_ResetsPerTurnState(t *testing.T) {
 	p.mu.RUnlock()
 	require.Equal(t, "session-1", atStart, "the rollback target is the session the turn started with")
 }
+
+// D16: a process records the client its session belongs to, and a restored process without a
+// resumable session is marked so the next delivery starts a new one.
+func TestProcess_SessionClientOptions(t *testing.T) {
+	p := NewDormant("worker-1", repository.RoleWorker, "", &mockCommandSubmitter{}, nil,
+		WithClientType(client.ClientCodex), WithFreshSession())
+	assert.Equal(t, client.ClientCodex, p.ClientType())
+	assert.True(t, p.FreshSession())
+
+	plain := NewDormant("worker-2", repository.RoleWorker, "session-2", &mockCommandSubmitter{}, nil)
+	assert.Equal(t, client.ClientType(""), plain.ClientType(), "not recorded: the role's client is used")
+	assert.False(t, plain.FreshSession())
+}

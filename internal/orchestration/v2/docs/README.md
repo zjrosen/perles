@@ -78,6 +78,7 @@ v2/
 ├── processor/                # FIFO command processor with middleware
 ├── prompt/                   # Prompt generation (roles/ = prompts per agent type)
 ├── repository/               # In-memory state repositories
+├── runtime/                  # runtime.Build: started infrastructure + Fabric chain + MCP servers and mux (used by the Supervisor)
 ├── types/                    # Shared types and error definitions
 └── docs/                     # This documentation
 ```
@@ -88,7 +89,7 @@ v2/
 |-----------|---------|
 | **V2Adapter** | Converts MCP tool calls to typed commands |
 | **CommandProcessor** | FIFO queue with handler dispatch |
-| **Handlers** | 20 handlers (registered by `NewInfrastructure`) for lifecycle, messaging, tasks, state |
+| **Handlers** | 20 handlers for lifecycle, messaging, tasks, state. `NewInfrastructure` registers them through `handler.HandlerDeps`: `RegisterCoreHandlers` (spawn, send, deliver queued, turn complete) and `RegisterOrchestrationHandlers` (the other 16); the chat panel registers only the core 4 |
 | **Repositories** | In-memory stores for processes, tasks, and per-process message queues |
 | **EventBus** | Pub/sub broker for async TUI notification |
 | **Process** | Unified struct managing AI event loops |
@@ -155,7 +156,8 @@ Solid arrows are calls, dotted arrows are events and the nudges they trigger.
 |-----------|---------|---------|
 | **ControlPlane** | `controlplane/` | Unified API for multi-workflow lifecycle management |
 | **Registry** | `controlplane/` | Workflow instance storage/querying: `DurableRegistry` (SQLite, `~/.perles/perles.db`) when `flags.session-persistence` is enabled, otherwise in-memory (always in-memory in `perles daemon`) |
-| **Supervisor** | `controlplane/` | Allocates resources (V2 infrastructure, MCP server, session), spawns the coordinator, pauses/resumes and shuts down workflows |
+| **Supervisor** | `controlplane/` | Allocates resources (worktree, MCP listener, session, cold-resume restore), spawns the coordinator, pauses/resumes and shuts down workflows |
+| **Runtime** | `v2/runtime/` | `runtime.Build`: creates and starts a workflow's V2 infrastructure, wires the Fabric chain (fabric.jsonl logger → @mention broker → EventBus forwarder), and builds the coordinator, worker and observer MCP servers and the mux serving `/mcp`, `/worker/<id>` and `/observer` |
 | **HealthMonitor** | `controlplane/` | Detects missed heartbeats and stuck workflows; triggers recovery actions (coordinator nudges) when a `RecoveryExecutor` is configured, which the TUI does and `perles daemon` does not |
 | **CrossWorkflowEventBus** | `controlplane/` | Aggregates events from all workflows for unified subscription |
 | **V2 Infrastructure** | `v2/` | Per-workflow command processor, handlers, and repositories (`v2.NewInfrastructure`) |
@@ -167,7 +169,7 @@ The Kanban/Search chat panel does not go through the Control Plane. It creates i
 Workflow states are `Pending`, `Running`, `Paused`, `Completed`, and `Failed`. All lifecycle methods take a `context.Context`.
 
 1. **Create**: `ControlPlane.Create(ctx, spec)` → Workflow in `Pending` state, stored in Registry
-2. **Start**: `ControlPlane.Start(ctx, id)` → Supervisor allocates resources (V2 infrastructure, MCP server, session) and spawns the coordinator → `Running`
+2. **Start**: `ControlPlane.Start(ctx, id)` → Supervisor allocates resources (worktree, listener, session, then `runtime.Build` for the V2 infrastructure, Fabric chain and MCP servers) and spawns the coordinator → `Running`
 3. **Execute**: V2 command processor handles MCP tool calls, coordinator delegates to workers
 4. **Monitor**: HealthMonitor tracks heartbeats and progress, detects stuck workflows
 5. **Pause/Resume**: `ControlPlane.Pause(ctx, id)` clears message queues and pauses all processes while keeping the infrastructure allocated → `Paused`. `ControlPlane.Resume(ctx, id)` resumes workers, then the coordinator, and sends the coordinator a resume message → `Running`. A paused workflow loaded from SQLite after a restart has its resources allocated again first (cold resume).

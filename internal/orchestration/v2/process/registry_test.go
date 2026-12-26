@@ -293,3 +293,18 @@ func TestProcessRegistry_StopAll_EmptyRegistry(t *testing.T) {
 		reg.StopAll()
 	})
 }
+
+func TestProcessRegistry_ResumeProcess(t *testing.T) {
+	reg := NewProcessRegistry()
+	p := NewDormant("worker-1", repository.RoleWorker, "session-1", &mockCommandSubmitter{}, nil)
+	reg.Register(p)
+
+	proc := newMockHeadlessProcess()
+	require.NoError(t, reg.ResumeProcess("worker-1", proc))
+	assert.Same(t, proc, p.proc, "the new AI process is attached")
+	proc.Complete()
+	<-p.eventDone
+
+	err := reg.ResumeProcess("worker-9", newMockHeadlessProcess())
+	require.ErrorContains(t, err, "process not found: worker-9")
+}

@@ -358,7 +358,7 @@ deliverCmd := command.NewDeliverProcessQueuedCommand(command.SourceInternal, sen
 return SuccessWithFollowUp(result, deliverCmd), nil
 ```
 
-Helpers in `v2/handler/handler.go` build results: `SuccessResult`, `SuccessWithEvents`, `SuccessWithFollowUp`, `SuccessWithEventsAndFollowUp` and `ErrorResult`. Not every multi-step handler uses follow-ups: `ReplaceProcessHandler` retires and spawns inline and returns `SuccessWithEvents`.
+Helpers in `v2/handler/handler.go` build results: `SuccessResult`, `SuccessWithEvents`, `SuccessWithFollowUp` and `SuccessWithEventsAndFollowUp`. Not every multi-step handler uses follow-ups: `ReplaceProcessHandler` retires and spawns inline and returns `SuccessWithEvents`.
 
 Follow-ups are appended to the end of the processor queue (FIFO) with a non-blocking send; if the queue is full they are dropped.
 

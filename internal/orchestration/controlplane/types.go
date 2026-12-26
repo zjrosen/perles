@@ -15,7 +15,6 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	fabricpersist "github.com/zjrosen/perles/internal/orchestration/fabric/persistence"
-	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/metrics"
 	"github.com/zjrosen/perles/internal/orchestration/session"
 	v2 "github.com/zjrosen/perles/internal/orchestration/v2"
@@ -256,8 +255,7 @@ type WorkflowInstance struct {
 	// Runtime (owned by this instance, set when workflow is started)
 	Infrastructure *v2.Infrastructure
 	Session        *session.Session
-	HTTPServer     *http.Server           // MCP HTTP server for this workflow
-	MCPCoordServer *mcp.CoordinatorServer // MCP coordinator server
+	HTTPServer     *http.Server // MCP HTTP server for this workflow
 
 	// Fabric messaging layer (set when workflow is started)
 	FabricBroker *fabric.Broker             // Batches @mention notifications

@@ -530,7 +530,8 @@ The Kanban/Search chat panel (`ctrl+w`) bypasses the control plane: it creates i
 | `orchestration/client/providers/gemini/` | Gemini CLI integration |
 | `orchestration/client/providers/opencode/` | OpenCode CLI integration (default model `anthropic/claude-opus-5-5`; MCP config via the `OPENCODE_CONFIG_CONTENT` env var) |
 | `orchestration/client/providers/cursor/` | Cursor Agent CLI integration (MCP config written to `{workDir}/.cursor/mcp.json`; see [docs/CURSOR_AGENT.md](docs/CURSOR_AGENT.md)) |
-| `orchestration/v2/` | Command processor, handlers, adapters, repositories |
+| `orchestration/v2/` | Command processor, handlers (registered through `handler.HandlerDeps`: `RegisterCoreHandlers`, `RegisterOrchestrationHandlers`), adapters, repositories |
+| `orchestration/v2/runtime/` | `runtime.Build`: a workflow's started V2 infrastructure, Fabric chain (logger → broker → forwarder) and the coordinator/worker/observer MCP servers and mux; the Supervisor adds worktree, listener, session and lifecycle |
 | `orchestration/controlplane/` | Multi-workflow management (registry/durable registry, supervisor, event bus, health monitor, recovery, HTTP API in `api/`) |
 | `orchestration/mcp/` | MCP servers exposing coordinator, worker and observer tools |
 | `orchestration/fabric/` | Fabric channel/thread messaging (backs the `fabric_*` MCP tools) |

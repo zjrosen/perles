@@ -248,7 +248,7 @@ flowchart LR
         P["Process event loops"]
         E["CommandProcessor<br/>(failed commands)"]
         M["CommandLogMiddleware"]
-        F["Fabric forwarder<br/>(control-plane supervisor)"]
+        F["Fabric forwarder<br/>(v2/runtime.Build)"]
     end
 
     EB["EventBus<br/>pubsub.Broker[any]"]
@@ -290,7 +290,7 @@ for evt := range eventCh {
     case processor.CommandErrorEvent:
         // Validation, routing, or handler error
     case fabric.Event:
-        // Fabric activity (forwarded by the control-plane supervisor)
+        // Fabric activity (forwarded by the chain v2/runtime.Build wires)
     }
 }
 ```
@@ -450,25 +450,6 @@ flowchart TB
 
 This is the chain `NewInfrastructure` builds (every dashboard and daemon workflow). The tracer is set only when `orchestration.tracing.enabled` is true. `SimpleInfrastructure` (the Kanban/Search chat panel) uses Logging → CommandLog → Timeout. None of these middlewares abort a slow handler.
 
-### Deduplication (available, not enabled)
-
-`processor.DeduplicationMiddleware` is implemented but is not wired into `NewInfrastructure` or `SimpleInfrastructure`, so duplicate commands are currently not suppressed. If added via `NewDeduplicationMiddleware(cfg).Middleware()`, a command whose content hash was seen within the TTL returns `CommandResult{Success: false, Error: ErrDuplicateCommand}`.
-
-```go
-// SHA256 hash of command type + content (excludes ID, timestamp)
-func (m *DeduplicationMiddleware) computeContentHash(cmd command.Command) string {
-    // Hash type + type-specific fields
-    // Commands can implement ContentHash() for custom logic
-}
-
-// Cache with TTL (DefaultDeduplicationTTL = 5s)
-type DeduplicationMiddleware struct {
-    cache sync.Map       // contentHash → expiry
-    ttl   time.Duration  // 5 seconds by default
-    // ...
-}
-```
-
 ## Fabric Messaging Integration
 
 Inter-agent communication uses the Fabric messaging layer, which provides Slack-like channels and threads:
@@ -508,7 +489,7 @@ flowchart TB
     CP -->|queue-or-deliver nudge| Agents
 ```
 
-The control-plane supervisor fans every `fabric.Event` out to three handlers: fabric.jsonl persistence, the Broker, and the workflow's v2 EventBus (which is how the dashboard sees Fabric activity). The Broker reacts only to posted messages and replies. It nudges:
+`v2/runtime.Build` (called by the control-plane Supervisor) fans every `fabric.Event` out to three handlers: fabric.jsonl persistence, the Broker, and the workflow's v2 EventBus (which is how the dashboard sees Fabric activity). The Broker reacts only to posted messages and replies. It nudges:
 
 - subscribers in `all` mode (the coordinator on `#system`, and the observer on every channel when `observer_enabled` is true)
 - @mentioned agents, whether or not they are subscribed

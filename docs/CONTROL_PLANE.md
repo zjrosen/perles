@@ -96,8 +96,8 @@ flowchart TB
 1. **Git worktree** (optional). `new` mode creates a worktree on a new branch (custom name, or `perles-workflow-<first 8 chars of the workflow ID>`) from the chosen base branch, with the `orchestration.timeouts.worktree_creation` timeout. `existing` mode uses an existing worktree directory and only logs a warning if it has uncommitted changes. The workflow's working directory becomes the worktree path.
 2. **MCP listener** on `127.0.0.1:0`. The OS assigns the port (`WorkflowInstance.MCPPort`), so there is no port range to configure.
 3. **Session** directory at `{session_storage.base_dir}/{application_name}/{YYYY-MM-DD}/{workflow-id}/`, or the existing directory on cold resume.
-4. **V2 infrastructure** (command processor, repositories, Fabric messaging), started with its own context.
-5. **MCP HTTP server** serving `/mcp` (coordinator), `/worker/{id}`, and `/observer`.
+4. **Runtime** (`v2/runtime.Build`): the V2 infrastructure (command processor, repositories, Fabric messaging), started with its own context; the Fabric chain (fabric.jsonl, @mention broker, event-bus forwarder); and the coordinator, worker and observer MCP servers. On cold resume, Fabric state is restored before the infrastructure starts.
+5. **MCP HTTP server** on the listener, serving the runtime's mux: `/mcp` (coordinator), `/worker/{id}`, and `/observer`.
 
 `SpawnCoordinator` then spawns the coordinator with the workflow's `InitialPrompt`, spawns the observer if `orchestration.observer_enabled` is set (failures are only logged), and moves the workflow to `Running`. If `AllocateResources` fails partway, it releases what it allocated (including a worktree created in `new` mode). If `SpawnCoordinator` fails, the resources `AllocateResources` created are not released. In either phase, a failure leaves the workflow `Pending` and `Start()` returns the error.
 
@@ -498,7 +498,6 @@ type WorkflowInstance struct {
     Infrastructure *v2.Infrastructure
     Session        *session.Session
     HTTPServer     *http.Server
-    MCPCoordServer *mcp.CoordinatorServer
     FabricBroker   *fabric.Broker
     FabricLogger   *fabricpersist.EventLogger
 

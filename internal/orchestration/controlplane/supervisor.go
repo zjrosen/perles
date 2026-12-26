@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -22,20 +21,17 @@ import (
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/events"
-	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	fabricpersist "github.com/zjrosen/perles/internal/orchestration/fabric/persistence"
-	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/session"
 	v2 "github.com/zjrosen/perles/internal/orchestration/v2"
-	"github.com/zjrosen/perles/internal/orchestration/v2/adapter"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/processor"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt/roles"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
+	"github.com/zjrosen/perles/internal/orchestration/v2/runtime"
 	"github.com/zjrosen/perles/internal/orchestration/workflow"
-	"github.com/zjrosen/perles/internal/pubsub"
 	"github.com/zjrosen/perles/internal/sound"
 	taskpkg "github.com/zjrosen/perles/internal/task"
 )
@@ -274,8 +270,6 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 	// Track resources for cleanup on error
 	var (
-		infra        *v2.Infrastructure
-		httpServer   *http.Server
 		listener     net.Listener
 		worktreePath string
 		gitExec      appgit.GitExecutor
@@ -284,14 +278,8 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 	// Cleanup function for error cases
 	cleanup := func() {
-		if httpServer != nil {
-			_ = httpServer.Close()
-		}
 		if listener != nil {
 			_ = listener.Close()
-		}
-		if infra != nil {
-			infra.Shutdown()
 		}
 		// Close session to release file handles
 		if sess != nil {
@@ -448,7 +436,7 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 	// Step 3: Create or reopen session for this workflow
 	workDir := getWorkDir(inst)
-	if coldResume && inst.SessionDir != "" {
+	if coldResume {
 		// Cold resume: reopen existing session directory to preserve message history
 		sess, err = session.Reopen(inst.ID.String(), inst.SessionDir)
 		if err != nil {
@@ -497,120 +485,33 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 		},
 	}
 
-	// Step 5: Create Infrastructure
-	infra, err = s.infrastructureFactory.Create(infraCfg)
+	// Step 5: Build the runtime: infrastructure, Fabric chain, MCP servers and mux.
+	rt, err := runtime.Build(workflowCtx, runtime.Config{
+		Infrastructure:       infraCfg,
+		NewInfrastructure:    s.infrastructureFactory.Create,
+		FabricLogDir:         sess.Dir,
+		AccountabilityWriter: sess,
+		MCPRequestLogger:     sess,
+		BeforeStart: func(infra *v2.Infrastructure) {
+			sess.AttachV2EventBus(workflowCtx, infra.Core.EventBus)
+			// Cold resume: restore Fabric state before Start so InitSession finds existing channels.
+			if coldResume {
+				restore := &WorkflowInstance{ID: inst.ID, SessionDir: inst.SessionDir, Infrastructure: infra}
+				if err := s.restoreFabricState(restore); err != nil {
+					// Fabric state is non-critical for resume.
+					log.Debug(log.CatOrch, "Failed to restore Fabric state (continuing anyway)",
+						"subsystem", "supervisor", "workflowID", inst.ID, "error", err)
+				}
+			}
+		},
+	})
 	if err != nil {
 		cleanup()
-		return fmt.Errorf("creating infrastructure: %w", err)
+		return err
 	}
 
-	// Step 5.5: Attach session to event brokers for logging
-	sess.AttachV2EventBus(workflowCtx, infra.Core.EventBus)
-
-	// Step 5.6: Create Fabric event logger and broker for mention-based notifications
-	var fabricLogger *fabricpersist.EventLogger
-	var fabricBroker *fabric.Broker
-
-	if infra.Core.FabricService != nil {
-		// Create event logger (persists fabric.jsonl to session directory)
-		fabricLogger, err = fabricpersist.NewEventLogger(sess.Dir)
-		if err != nil {
-			cleanup()
-			return fmt.Errorf("creating fabric event logger: %w", err)
-		}
-
-		// Create broker for batching @mention notifications (replaces CoordinatorNudger)
-		fabricBroker = fabric.NewBroker(fabric.BrokerConfig{
-			CmdSubmitter:  infra.Core.CmdSubmitter,
-			Subscriptions: infra.Core.FabricService.SubscriptionRepository(),
-			Participants:  infra.Core.FabricService.ParticipantRepository(),
-			SlugLookup:    infra.Core.FabricService,
-		})
-
-		// Create forwarder that publishes fabric events to the control plane event bus.
-		// This enables the dashboard to receive fabric events for the message log.
-		fabricForwarder := func(event fabric.Event) {
-			infra.Core.EventBus.Publish(pubsub.UpdatedEvent, event)
-		}
-
-		// Wire all three handlers to FabricService using ChainHandler:
-		// 1. fabricLogger - persists events to fabric.jsonl
-		// 2. fabricBroker - handles @mention notifications
-		// 3. fabricForwarder - publishes events to control plane event bus for dashboard
-		infra.Core.FabricService.SetEventHandler(
-			fabricpersist.ChainHandler(fabricLogger.HandleEvent, fabricBroker.HandleEvent, fabricForwarder),
-		)
-
-		// Start the broker's event loop
-		fabricBroker.Start()
-	}
-
-	// Step 6: Start infrastructure (command processor)
-	// For cold resume, restore Fabric state FIRST so InitSession finds existing channels.
-	if coldResume && inst.SessionDir != "" {
-		if err := s.restoreFabricState(&WorkflowInstance{
-			SessionDir:     inst.SessionDir,
-			Infrastructure: infra,
-			ID:             inst.ID,
-		}); err != nil {
-			// Log but don't fail - fabric state is non-critical for resume
-			log.Debug(log.CatOrch, "Failed to restore Fabric state (continuing anyway)",
-				"subsystem", "supervisor", "workflowID", inst.ID, "error", err)
-		}
-	}
-
-	// Start infrastructure - InitSession is idempotent, reuses restored channels if present
-	if err := infra.Start(workflowCtx); err != nil {
-		cleanup()
-		return fmt.Errorf("starting infrastructure: %w", err)
-	}
-
-	// Create coordinator MCP server with the v2 adapter
-	mcpCoordServer := mcp.NewCoordinatorServerWithV2Adapter(
-		workDir,
-		port,
-		s.taskExecutor,
-		infra.Core.Adapter,
-	)
-
-	// Set tracer for distributed tracing of coordinator MCP tool calls (if enabled)
-	if s.tracer != nil {
-		mcpCoordServer.SetTracer(s.tracer)
-	}
-
-	// Wire Fabric messaging tools to coordinator MCP server
-	if infra.Core.FabricService != nil {
-		mcpCoordServer.SetFabricService(infra.Core.FabricService)
-	}
-
-	// Attach MCP broker to session for mcp_requests.jsonl logging
-	sess.AttachMCPBroker(workflowCtx, mcpCoordServer.Broker())
-
-	// Create worker server cache for /worker/ routes
-	// Pass sess as AccountabilityWriter so workers can persist their accountability summaries
-	workerServers := newWorkerServerCache(sess, infra.Core.Adapter, infra.Internal.TurnEnforcer, infra.Core.FabricService, sess, workflowCtx)
-
-	// Create observer MCP server (singleton - one observer per workflow)
-	observerServer := mcp.NewObserverServer(repository.ObserverID)
-	if infra.Core.FabricService != nil {
-		observerServer.SetFabricService(infra.Core.FabricService)
-	}
-
-	// Attach observer MCP broker to session for mcp_requests.jsonl logging
-	sess.AttachMCPBroker(workflowCtx, observerServer.Broker())
-
-	// Set up HTTP routes
-	// IMPORTANT: Route registration order matters!
-	// 1. MCP routes first (/mcp, /worker/, /observer)
-	// 2. API routes second (/api/*)
-	// 3. SPA catch-all LAST (/) - serves index.html for client-side routing
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpCoordServer.ServeHTTP())
-	mux.HandleFunc("/worker/", workerServers.ServeHTTP)
-	mux.Handle("/observer", observerServer.ServeHTTP())
-
-	httpServer = &http.Server{
-		Handler:           mux,
+	httpServer := &http.Server{
+		Handler:           rt.Mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -624,19 +525,18 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 
 	// Store resources in instance BEFORE spawning coordinator.
 	// This allows ControlPlane to attach event buses before coordinator spawn.
-	inst.Infrastructure = infra
+	inst.Infrastructure = rt.Infra
 	inst.MCPPort = port
 	inst.Ctx = workflowCtx
 	inst.Cancel = cancel
 	inst.HTTPServer = httpServer
-	inst.MCPCoordServer = mcpCoordServer
-	inst.Session = sess // May be nil if session factory not configured
-	inst.FabricBroker = fabricBroker
-	inst.FabricLogger = fabricLogger
+	inst.Session = sess
+	inst.FabricBroker = rt.FabricBroker
+	inst.FabricLogger = rt.FabricLogger
 
 	// For cold resume: restore ProcessRepository and ProcessRegistry from session data.
 	// This populates the coordinator and worker processes so Resume() can find them.
-	if coldResume && inst.SessionDir != "" {
+	if coldResume {
 		if err := s.restoreProcessStateFromSession(inst, workflowCtx); err != nil {
 			// Log but don't fail - we can still try to resume even if restore fails
 			log.Debug(log.CatOrch, "Failed to restore process state from session (will spawn fresh)",
@@ -1280,7 +1180,6 @@ func (s *defaultSupervisor) Shutdown(ctx context.Context, inst *WorkflowInstance
 	inst.MCPPort = 0
 	inst.Ctx = nil
 	inst.Cancel = nil
-	inst.MCPCoordServer = nil
 
 	return nil
 }
@@ -1307,93 +1206,4 @@ type processorSubmitterAdapter struct {
 // Submit implements process.CommandSubmitter.
 func (a *processorSubmitterAdapter) Submit(cmd command.Command) {
 	_ = a.processor.Submit(cmd) // Ignore error - fire-and-forget for turn completion
-}
-
-// workerServerCache manages worker MCP servers.
-// Workers connect via HTTP to /worker/{workerID}.
-type workerServerCache struct {
-	accountabilityWriter mcp.AccountabilityWriter
-	v2Adapter            *adapter.V2Adapter
-	turnEnforcer         handler.TurnCompletionEnforcer
-	fabricService        *fabric.Service
-	servers              map[string]*mcp.WorkerServer
-	mu                   sync.RWMutex
-
-	// For attaching worker MCP brokers to session logging
-	session     *session.Session
-	workflowCtx context.Context
-}
-
-// newWorkerServerCache creates a new worker server cache.
-func newWorkerServerCache(
-	accountabilityWriter mcp.AccountabilityWriter,
-	v2Adapter *adapter.V2Adapter,
-	turnEnforcer handler.TurnCompletionEnforcer,
-	fabricService *fabric.Service,
-	sess *session.Session,
-	workflowCtx context.Context,
-) *workerServerCache {
-	return &workerServerCache{
-		accountabilityWriter: accountabilityWriter,
-		v2Adapter:            v2Adapter,
-		turnEnforcer:         turnEnforcer,
-		fabricService:        fabricService,
-		servers:              make(map[string]*mcp.WorkerServer),
-		session:              sess,
-		workflowCtx:          workflowCtx,
-	}
-}
-
-// ServeHTTP handles HTTP requests for worker MCP endpoints.
-func (c *workerServerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Extract worker ID from path: /worker/{workerID}
-	workerID := strings.TrimPrefix(r.URL.Path, "/worker/")
-	if workerID == "" {
-		http.Error(w, "worker ID required in path", http.StatusBadRequest)
-		return
-	}
-
-	ws := c.getOrCreate(workerID)
-	ws.ServeHTTP().ServeHTTP(w, r)
-}
-
-// getOrCreate returns an existing worker server or creates a new one.
-func (c *workerServerCache) getOrCreate(workerID string) *mcp.WorkerServer {
-	c.mu.RLock()
-	ws, ok := c.servers[workerID]
-	c.mu.RUnlock()
-	if ok {
-		return ws
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Double-check after acquiring write lock
-	if ws, ok := c.servers[workerID]; ok {
-		return ws
-	}
-
-	ws = mcp.NewWorkerServer(workerID)
-	if c.accountabilityWriter != nil {
-		ws.SetAccountabilityWriter(c.accountabilityWriter)
-	}
-	if c.v2Adapter != nil {
-		ws.SetV2Adapter(c.v2Adapter)
-	}
-	if c.turnEnforcer != nil {
-		ws.SetTurnEnforcer(c.turnEnforcer)
-	}
-	if c.fabricService != nil {
-		ws.SetFabricService(c.fabricService)
-	}
-
-	// Attach worker MCP broker to session for mcp_requests.jsonl logging
-	if c.session != nil && c.workflowCtx != nil {
-		c.session.AttachMCPBroker(c.workflowCtx, ws.Broker())
-	}
-
-	c.servers[workerID] = ws
-	log.Debug(log.CatOrch, "Created worker server", "subsystem", "supervisor", "workerID", workerID)
-	return ws
 }

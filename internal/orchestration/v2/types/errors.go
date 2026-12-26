@@ -3,7 +3,6 @@ package types
 
 import (
 	"errors"
-	"fmt"
 )
 
 // ===========================================================================
@@ -106,9 +105,3 @@ var ErrUnknownCommandType = errors.New("unknown command type")
 
 // ErrProcessorNotRunning is returned when submitting to a stopped processor.
 var ErrProcessorNotRunning = errors.New("processor is not running")
-
-// ErrHandlerNotFound is returned when a handler is not registered for a command type.
-var ErrHandlerNotFound = errors.New("handler not found for command type")
-
-// ErrDuplicateCommand is returned when a duplicate command is detected within the TTL window.
-var ErrDuplicateCommand = fmt.Errorf("duplicate command detected within TTL window")

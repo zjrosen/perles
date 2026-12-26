@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -331,6 +333,43 @@ func TestSupervisor_AllocateResources_WiresTurnTimeouts(t *testing.T) {
 
 	require.NoError(t, startWorkflow(ctx, supervisor, inst))
 	require.Equal(t, want, gotCfg.TurnTimeouts)
+}
+
+// Wiring: worker MCP servers write accountability summaries to the workflow's session, and
+// their requests are logged to its mcp_requests.jsonl.
+func TestSupervisor_AllocateResources_WiresSessionIntoWorkerServers(t *testing.T) {
+	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
+	supervisor, err := NewSupervisor(cfg)
+	require.NoError(t, err)
+
+	inst := newTestInstance(t, "test-workflow-worker-session")
+	cleanupSessionOnTestEnd(t, inst)
+
+	infra := createMinimalInfrastructure(t)
+	mockFactory.On("Create", mock.AnythingOfType("v2.InfrastructureConfig")).Return(infra, nil)
+	setupAgentProviderMock(t, mockProvider)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go infra.Core.Processor.Run(ctx)
+	require.NoError(t, infra.Core.Processor.WaitForReady(ctx))
+	require.NoError(t, startWorkflow(ctx, supervisor, inst))
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"post_accountability_summary",` +
+		`"arguments":{"task_id":"perles-t.1","summary":"Wired the worker session."}}}`
+	rec := httptest.NewRecorder()
+	inst.HTTPServer.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/worker/worker-1", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotContains(t, rec.Body.String(), `"isError":true`, rec.Body.String())
+
+	summary, err := os.ReadFile(filepath.Join(inst.Session.Dir, "workers", "worker-1", "accountability_summary.md"))
+	require.NoError(t, err, "the accountability summary is written to the session")
+	require.Contains(t, string(summary), "Wired the worker session.")
+
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(inst.Session.Dir, "mcp_requests.jsonl"))
+		return err == nil && strings.Contains(string(data), "post_accountability_summary")
+	}, 5*time.Second, 20*time.Millisecond, "the worker's MCP request is logged to the session")
 }
 
 func TestSupervisor_AllocateResources_RejectsNonPendingWorkflow(t *testing.T) {

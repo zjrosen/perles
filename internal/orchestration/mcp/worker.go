@@ -48,8 +48,6 @@ type WorkerServer struct {
 	*Server
 	workerID             string
 	accountabilityWriter AccountabilityWriter
-	// dedup tracks recent messages to prevent duplicate sends to coordinator
-	dedup *MessageDeduplicator
 
 	// V2 adapter for command-based processing
 	// See docs/proposals/orchestration-v2-architecture.md for architecture details
@@ -76,7 +74,6 @@ func NewWorkerServer(workerID string) *WorkerServer {
 			WithCallerInfo("worker", workerID),
 		),
 		workerID: workerID,
-		dedup:    NewMessageDeduplicator(DefaultDeduplicationWindow),
 	}
 
 	ws.registerTools()

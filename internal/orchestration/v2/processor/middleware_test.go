@@ -3,7 +3,6 @@ package processor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -38,29 +37,6 @@ func slowHandler(d time.Duration) CommandHandler {
 		time.Sleep(d)
 		return &command.CommandResult{Success: true}, nil
 	})
-}
-
-// dedupTestCommand is a test command with ContentHash support for dedup testing.
-type dedupTestCommand struct {
-	*command.BaseCommand
-	value int
-}
-
-func newDedupTestCommand(value int) *dedupTestCommand {
-	base := command.NewBaseCommand("dedup_test_command", command.SourceInternal)
-	return &dedupTestCommand{
-		BaseCommand: &base,
-		value:       value,
-	}
-}
-
-func (c *dedupTestCommand) Validate() error {
-	return nil
-}
-
-// ContentHash returns a hash of the command content excluding ID/timestamp.
-func (c *dedupTestCommand) ContentHash() string {
-	return fmt.Sprintf("value=%d", c.value)
 }
 
 // recordingHandler records when it's called.
@@ -250,229 +226,6 @@ func TestLoggingMiddleware_ExtractsSource(t *testing.T) {
 }
 
 // ===========================================================================
-// DeduplicationMiddleware Tests
-// ===========================================================================
-
-func TestDeduplicationMiddleware_RejectsDuplicateWithinTTL(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 5 * time.Second,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	// Create command (use dedupTestCommand which has ContentHash)
-	cmd := newDedupTestCommand(42)
-
-	// First call should succeed
-	result, err := wrapped.Handle(context.Background(), cmd)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-	assert.Equal(t, 1, recorder.CallCount())
-
-	// Second call with same command should be rejected as duplicate
-	result, err = wrapped.Handle(context.Background(), cmd)
-	require.NoError(t, err)
-	assert.False(t, result.Success)
-	assert.ErrorIs(t, result.Error, ErrDuplicateCommand)
-	assert.Equal(t, 1, recorder.CallCount()) // Handler not called again
-}
-
-func TestDeduplicationMiddleware_AllowsAfterTTLExpires(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 50 * time.Millisecond,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	cmd := newDedupTestCommand(42)
-
-	// First call
-	result, err := wrapped.Handle(context.Background(), cmd)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-
-	// Wait for TTL to expire
-	time.Sleep(100 * time.Millisecond)
-
-	// Second call should succeed after TTL
-	result, err = wrapped.Handle(context.Background(), cmd)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-	assert.Equal(t, 2, recorder.CallCount())
-}
-
-func TestDeduplicationMiddleware_HashExcludesIDAndTimestamp(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 5 * time.Second,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	// Create two commands with same content but different IDs/timestamps
-	cmd1 := newDedupTestCommand(42)
-	cmd2 := newDedupTestCommand(42)
-
-	// Commands have different IDs (UUID generated)
-	assert.NotEqual(t, cmd1.ID(), cmd2.ID())
-
-	// First call succeeds
-	result, err := wrapped.Handle(context.Background(), cmd1)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-
-	// Second call with same content should be detected as duplicate
-	// even though ID is different
-	result, err = wrapped.Handle(context.Background(), cmd2)
-	require.NoError(t, err)
-	assert.False(t, result.Success)
-	assert.ErrorIs(t, result.Error, ErrDuplicateCommand)
-}
-
-func TestDeduplicationMiddleware_AllowsDifferentCommands(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 5 * time.Second,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	// Create commands with different content
-	cmd1 := newDedupTestCommand(1)
-	cmd2 := newDedupTestCommand(2)
-
-	// Both should succeed
-	result, err := wrapped.Handle(context.Background(), cmd1)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-
-	result, err = wrapped.Handle(context.Background(), cmd2)
-	require.NoError(t, err)
-	assert.True(t, result.Success)
-
-	assert.Equal(t, 2, recorder.CallCount())
-}
-
-func TestDeduplicationMiddleware_CacheCleanup(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL:             50 * time.Millisecond,
-		CleanupInterval: 25 * time.Millisecond, // Cleanup runs every 25ms
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	// Submit commands to populate cache
-	for i := 0; i < 10; i++ {
-		cmd := newDedupTestCommand(i)
-		_, err := wrapped.Handle(context.Background(), cmd)
-		require.NoError(t, err)
-	}
-
-	// Cache should have entries
-	assert.Equal(t, 10, dm.CacheSize())
-
-	// Wait for TTL + cleanup to run
-	time.Sleep(100 * time.Millisecond)
-
-	// Cache should be cleaned up
-	assert.Equal(t, 0, dm.CacheSize())
-}
-
-func TestDeduplicationMiddleware_HighVolume(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL:             100 * time.Millisecond,
-		CleanupInterval: 50 * time.Millisecond,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	// Submit many unique commands rapidly
-	const numCommands = 500
-	for i := 0; i < numCommands; i++ {
-		cmd := newDedupTestCommand(i)
-		_, err := wrapped.Handle(context.Background(), cmd)
-		require.NoError(t, err)
-	}
-
-	// Wait for cleanup cycles
-	time.Sleep(250 * time.Millisecond)
-
-	// Cache should not grow unbounded - should be cleaned up
-	// After TTL expires, cache should be empty or nearly empty
-	assert.LessOrEqual(t, dm.CacheSize(), 100, "Cache should not grow unbounded")
-}
-
-func TestDeduplicationMiddleware_ThreadSafe(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 5 * time.Second,
-	})
-	defer dm.Stop()
-
-	recorder := newRecordingHandler()
-	wrapped := dm.Middleware()(recorder)
-
-	const numGoroutines = 10
-	const commandsPerGoroutine = 100
-
-	var wg sync.WaitGroup
-	var successCount atomic.Int32
-	var dupCount atomic.Int32
-
-	for g := 0; g < numGoroutines; g++ {
-		wg.Add(1)
-		go func(goroutineID int) {
-			defer wg.Done()
-			for i := 0; i < commandsPerGoroutine; i++ {
-				// Use same value across goroutines to test dedup
-				cmd := newDedupTestCommand(i)
-				result, err := wrapped.Handle(context.Background(), cmd)
-				require.NoError(t, err)
-
-				if result.Success {
-					successCount.Add(1)
-				} else {
-					dupCount.Add(1)
-				}
-			}
-		}(g)
-	}
-
-	wg.Wait()
-
-	// Due to race conditions with sync.Map, there may be a small number of
-	// duplicates that slip through (goroutines racing on the same key).
-	// The important thing is that:
-	// 1. No panics or data races occurred
-	// 2. Most duplicates were caught (at least 80% dedup rate)
-	// 3. Total processed equals total submitted
-	totalProcessed := successCount.Load() + dupCount.Load()
-	assert.Equal(t, int32(numGoroutines*commandsPerGoroutine), totalProcessed)
-
-	// At least 80% of duplicates should be caught
-	expectedDuplicates := int32((numGoroutines - 1) * commandsPerGoroutine)
-	assert.GreaterOrEqual(t, dupCount.Load(), expectedDuplicates*8/10,
-		"Expected at least 80%% of duplicates to be caught")
-}
-
-func TestDeduplicationMiddleware_DefaultTTL(t *testing.T) {
-	dm := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{})
-	defer dm.Stop()
-
-	// Should use default TTL of 5 seconds
-	assert.Equal(t, DefaultDeduplicationTTL, dm.ttl)
-}
-
-// ===========================================================================
 // TimeoutMiddleware Tests
 // ===========================================================================
 
@@ -566,39 +319,19 @@ func TestTimeoutMiddleware_DefaultThreshold(t *testing.T) {
 // ===========================================================================
 
 func TestMiddlewareChain_Integration(t *testing.T) {
-	// Create all middlewares
 	logging := NewLoggingMiddleware(LoggingMiddlewareConfig{})
-
-	dedup := NewDeduplicationMiddleware(DeduplicationMiddlewareConfig{
-		TTL: 5 * time.Second,
-	})
-	defer dedup.Stop()
-
 	timeout := NewTimeoutMiddleware(TimeoutMiddlewareConfig{
 		WarningThreshold: 10 * time.Millisecond,
 	})
 
-	// Chain them: logging -> dedup -> timeout -> handler
+	// Chain them: logging -> timeout -> handler
 	recorder := newRecordingHandler()
-	chained := ChainMiddleware(recorder,
-		logging,
-		dedup.Middleware(),
-		timeout,
-	)
+	chained := ChainMiddleware(recorder, logging, timeout)
 
-	// First call should succeed
-	cmd := newDedupTestCommand(42)
+	cmd := newTestCommand(42)
 	result, err := chained.Handle(context.Background(), cmd)
 	require.NoError(t, err)
 	assert.True(t, result.Success)
-
-	// Second call should be rejected by dedup
-	result, err = chained.Handle(context.Background(), cmd)
-	require.NoError(t, err)
-	assert.False(t, result.Success)
-	assert.ErrorIs(t, result.Error, ErrDuplicateCommand)
-
-	// Handler should only be called once
 	assert.Equal(t, 1, recorder.CallCount())
 }
 

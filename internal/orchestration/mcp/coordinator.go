@@ -25,9 +25,6 @@ type CoordinatorServer struct {
 	port          int                  // HTTP server port for MCP config generation
 	beadsExecutor taskpkg.TaskExecutor // BD command executor
 
-	// dedup tracks recent messages to prevent duplicate sends to workers
-	dedup *MessageDeduplicator
-
 	// V2 adapter for command-based processing
 	// See docs/proposals/orchestration-v2-architecture.md for architecture details
 	v2Adapter *adapter.V2Adapter
@@ -60,7 +57,6 @@ func NewCoordinatorServerWithV2Adapter(
 		workDir:       workDir,
 		port:          port,
 		beadsExecutor: beadsExec,
-		dedup:         NewMessageDeduplicator(DefaultDeduplicationWindow),
 		v2Adapter:     v2Adapter,
 	}
 

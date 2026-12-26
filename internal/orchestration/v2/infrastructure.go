@@ -342,7 +342,7 @@ func (i *Infrastructure) Start(ctx context.Context) error {
 		}
 	}
 
-	// NOTE: CoordinatorNudger.Start() removed - FabricBroker.Start() is called by Supervisor
+	// NOTE: FabricBroker.Start() is called by v2/runtime.Build
 
 	return nil
 }
@@ -357,7 +357,7 @@ func (i *Infrastructure) Drain() {
 
 // Shutdown stops all processes and drains the command processor.
 // This is the recommended way to cleanly shut down the infrastructure.
-// NOTE: FabricBroker.Stop() is called by Supervisor before this.
+// NOTE: the Supervisor stops the FabricBroker (from v2/runtime.Build) before this.
 func (i *Infrastructure) Shutdown() {
 	// Stop all processes (coordinator and workers)
 	if i.Internal.ProcessRegistry != nil {
