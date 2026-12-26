@@ -15,7 +15,6 @@ import (
 	fabricrepo "github.com/zjrosen/perles/internal/orchestration/fabric/repository"
 	"github.com/zjrosen/perles/internal/orchestration/tracing"
 	"github.com/zjrosen/perles/internal/orchestration/v2/adapter"
-	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/integration"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -182,26 +181,10 @@ func NewInfrastructure(cfg InfrastructureConfig) (*Infrastructure, error) {
 		return nil, fmt.Errorf("invalid infrastructure config: %w", err)
 	}
 
-	// Get coordinator client and extensions
-	coordinatorClient, err := cfg.AgentProviders.Coordinator().Client()
+	clients, err := handler.NewRoleClients(cfg.AgentProviders)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get coordinator client: %w", err)
+		return nil, err
 	}
-	coordinatorExtensions := cfg.AgentProviders.Coordinator().Extensions()
-
-	// Get worker client and extensions (Worker() falls back to coordinator if not set)
-	workerClient, err := cfg.AgentProviders.Worker().Client()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get worker client: %w", err)
-	}
-	workerExtensions := cfg.AgentProviders.Worker().Extensions()
-
-	// Get observer client and extensions (Observer() falls back to worker if not set)
-	observerClient, err := cfg.AgentProviders.Observer().Client()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get observer client: %w", err)
-	}
-	observerExtensions := cfg.AgentProviders.Observer().Extensions()
 
 	// Create repositories
 	taskRepo := repository.NewMemoryTaskRepository()
@@ -252,42 +235,46 @@ func NewInfrastructure(cfg InfrastructureConfig) (*Infrastructure, error) {
 	// Create turn completion enforcer for tracking worker tool calls
 	turnEnforcer := handler.NewTurnCompletionTracker()
 
-	taskExec := cfg.TaskExecutor
-
-	// Register all command handlers
-	registerHandlers(
-		cmdProcessor,
-		processRepo,
-		taskRepo,
-		queueRepo,
-		processRegistry,
-		turnEnforcer,
-		coordinatorClient,
-		workerClient,
-		observerClient,
-		coordinatorExtensions,
-		workerExtensions,
-		observerExtensions,
-		taskExec,
-		cfg.Port,
-		eventBus,
-		cfg.WorkDir,
-		cfg.BeadsDir,
-		cfg.SessionDir,
-		cfg.TurnTimeouts,
-		cfg.Tracer,
-		cfg.SessionRefNotifier,
-		cfg.SoundService,
-		cfg.SessionMetadataProvider,
-		cfg.WorkflowStateProvider,
-		fabricService,
-		cfg.UncommittedChangesChecker,
-		cfg.ProviderFactory,
-		cfg.ProcessIdentityRecorder,
-	)
-
-	// Create command submitter adapter
 	cmdSubmitter := handler.NewProcessorSubmitterAdapter(cmdProcessor)
+	deps := handler.HandlerDeps{
+		ProcessRepo: processRepo,
+		TaskRepo:    taskRepo,
+		QueueRepo:   queueRepo,
+		Registry:    processRegistry,
+		Spawner: handler.NewUnifiedProcessSpawner(handler.UnifiedSpawnerConfig{
+			CoordinatorClient:     clients.Coordinator.Client,
+			WorkerClient:          clients.Worker.Client,
+			ObserverClient:        clients.Observer.Client,
+			CoordinatorExtensions: clients.Coordinator.Extensions,
+			WorkerExtensions:      clients.Worker.Extensions,
+			ObserverExtensions:    clients.Observer.Extensions,
+			WorkDir:               cfg.WorkDir,
+			Port:                  cfg.Port,
+			Submitter:             cmdSubmitter,
+			EventBus:              eventBus,
+			BeadsDir:              cfg.BeadsDir,
+			SessionDir:            cfg.SessionDir,
+			TurnTimeouts:          cfg.TurnTimeouts,
+			IdentityRecorder:      cfg.ProcessIdentityRecorder,
+		}),
+		Deliverer: newSessionDeliverer(
+			handler.NewProcessRegistrySessionProvider(processRegistry, cfg.WorkDir, cfg.Port),
+			clients, processRegistry,
+			integration.WithBeadsDir(cfg.BeadsDir),
+			integration.WithProviderFactory(cfg.ProviderFactory)),
+		TurnEnforcer:            turnEnforcer,
+		Tracer:                  cfg.Tracer,
+		Sounds:                  cfg.SoundService,
+		SessionRefNotifier:      cfg.SessionRefNotifier,
+		Tasks:                   cfg.TaskExecutor,
+		Fabric:                  fabricService,
+		UncommittedChanges:      cfg.UncommittedChangesChecker,
+		SessionMetadataProvider: cfg.SessionMetadataProvider,
+		WorkflowStateProvider:   cfg.WorkflowStateProvider,
+		SessionDirProvider:      &sessionDirProvider{sessionDir: cfg.SessionDir},
+	}
+	handler.RegisterCoreHandlers(cmdProcessor, deps)
+	handler.RegisterOrchestrationHandlers(cmdProcessor, deps)
 
 	// Create V2Adapter with repositories for read-only operations
 	v2Adapter := adapter.NewV2Adapter(cmdProcessor,
@@ -380,187 +367,16 @@ func (i *Infrastructure) Shutdown() {
 	i.Drain()
 }
 
-// registerHandlers registers all command handlers with the command processor.
-// This includes task assignment, state transition, BD task status, and process handlers.
-//
-// Handler groups:
-//   - Task Assignment (4): AssignTask, AssignReview, ApproveCommit, AssignReviewFeedback
-//   - State Transition (3): ReportComplete, ReportVerdict, ProcessTurnComplete
-//   - BD Task Status (2): MarkTaskComplete, MarkTaskFailed
-//   - Process Management (8): SpawnProcess, SendToProcess, DeliverProcessQueued,
-//     RetireProcess, StopProcess, ReplaceProcess, PauseProcess, ResumeProcess
-//   - Aggregation (1), Workflow Completion (1), User Interaction (1)
-func registerHandlers(
-	cmdProcessor *processor.CommandProcessor,
-	processRepo repository.ProcessRepository,
-	taskRepo repository.TaskRepository,
-	queueRepo repository.QueueRepository,
-	processRegistry *process.ProcessRegistry,
-	turnEnforcer handler.TurnCompletionEnforcer,
-	coordinatorClient client.HeadlessClient,
-	workerClient client.HeadlessClient,
-	observerClient client.HeadlessClient,
-	coordinatorExtensions map[string]any,
-	workerExtensions map[string]any,
-	observerExtensions map[string]any,
-	beadsExec taskpkg.TaskExecutor,
-	port int,
-	eventBus *pubsub.Broker[any],
-	workDir string,
-	beadsDir string,
-	sessionDir string,
-	turnTimeouts process.TurnTimeouts,
-	tracer trace.Tracer,
-	sessionRefNotifier handler.SessionRefNotifier,
-	soundService sound.SoundService,
-	sessionMetadataProvider handler.SessionMetadataProvider,
-	workflowStateProvider handler.WorkflowStateProvider,
-	fabricService *fabric.Service,
-	uncommittedCheck handler.UncommittedChangesChecker,
-	providerFactory client.ProviderFactory,
-	identityRecorder handler.ProcessIdentityRecorder,
-) {
-	// Create shared infrastructure components
-	cmdSubmitter := handler.NewProcessorSubmitterAdapter(cmdProcessor)
-
-	// Use NoopSoundService if none provided
-	if soundService == nil {
-		soundService = sound.NoopSoundService{}
-	}
-
-	// ============================================================
-	// Task Assignment handlers (4)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdAssignTask,
-		handler.NewAssignTaskHandler(processRepo, taskRepo,
-			handler.WithBDExecutor(beadsExec),
-			handler.WithQueueRepository(queueRepo),
-			handler.WithAssignTaskTracer(tracer)))
-	cmdProcessor.RegisterHandler(command.CmdAssignReview,
-		handler.NewAssignReviewHandler(processRepo, taskRepo, queueRepo))
-	cmdProcessor.RegisterHandler(command.CmdApproveCommit,
-		handler.NewApproveCommitHandler(processRepo, taskRepo, queueRepo))
-	cmdProcessor.RegisterHandler(command.CmdAssignReviewFeedback,
-		handler.NewAssignReviewFeedbackHandler(processRepo, taskRepo, queueRepo))
-
-	// ============================================================
-	// State Transition handlers (3)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdReportComplete,
-		handler.NewReportCompleteHandler(processRepo, taskRepo, queueRepo,
-			handler.WithReportCompleteBDExecutor(beadsExec)))
-
-	cmdProcessor.RegisterHandler(command.CmdReportVerdict,
-		handler.NewReportVerdictHandler(processRepo, taskRepo, queueRepo,
-			handler.WithReportVerdictBDExecutor(beadsExec),
-			handler.WithReportVerdictTracer(tracer),
-			handler.WithReportVerdictSoundService(soundService)))
-	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
-		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo,
-			handler.WithTurnCompleteTaskRepository(taskRepo),
-			handler.WithProcessTurnEnforcer(turnEnforcer),
-			handler.WithTurnCompleteProcessRegistry(processRegistry),
-			handler.WithSessionRefNotifier(sessionRefNotifier),
-			handler.WithProcessTurnSoundService(soundService)))
-
-	// ============================================================
-	// BD Task Status handlers (2)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdMarkTaskComplete,
-		handler.NewMarkTaskCompleteHandler(beadsExec, taskRepo,
-			handler.WithMarkTaskCompleteProcessRepo(processRepo)))
-	cmdProcessor.RegisterHandler(command.CmdMarkTaskFailed,
-		handler.NewMarkTaskFailedHandler(beadsExec, processRepo, taskRepo))
-
-	// ============================================================
-	// Process Management handlers (8)
-	// ============================================================
-
-	// Create process spawner with separate coordinator/worker/observer clients
-	processSpawner := handler.NewUnifiedProcessSpawner(handler.UnifiedSpawnerConfig{
-		CoordinatorClient:     coordinatorClient,
-		WorkerClient:          workerClient,
-		ObserverClient:        observerClient,
-		CoordinatorExtensions: coordinatorExtensions,
-		WorkerExtensions:      workerExtensions,
-		ObserverExtensions:    observerExtensions,
-		WorkDir:               workDir,
-		Port:                  port,
-		Submitter:             cmdSubmitter,
-		EventBus:              eventBus,
-		BeadsDir:              beadsDir,
-		SessionDir:            sessionDir,
-		TurnTimeouts:          turnTimeouts,
-		IdentityRecorder:      identityRecorder,
-	})
-
-	// MessageDeliverer for delivering messages to processes via session resume
-	// Uses role-based client selection (coordinator vs worker vs observer)
-	sessionProvider := handler.NewProcessRegistrySessionProvider(processRegistry, workDir, port)
-
-	messageDeliverer := integration.NewProcessSessionDeliverer(
-		sessionProvider,
-		coordinatorClient,
-		workerClient,
-		observerClient,
-		processRegistry,
-		coordinatorExtensions,
-		workerExtensions,
-		observerExtensions,
-		integration.WithBeadsDir(beadsDir),
-		integration.WithProviderFactory(providerFactory),
-	)
-
-	cmdProcessor.RegisterHandler(command.CmdSpawnProcess,
-		handler.NewSpawnProcessHandler(processRepo, processRegistry,
-			handler.WithUnifiedSpawner(processSpawner),
-			handler.WithTurnEnforcer(turnEnforcer),
-			handler.WithSpawnProcessTracer(tracer)))
-	cmdProcessor.RegisterHandler(command.CmdSendToProcess,
-		handler.NewSendToProcessHandler(processRepo, queueRepo,
-			handler.WithSendToProcessTracer(tracer)))
-	cmdProcessor.RegisterHandler(command.CmdDeliverProcessQueued,
-		handler.NewDeliverProcessQueuedHandler(processRepo, queueRepo, processRegistry,
-			handler.WithProcessDeliverer(messageDeliverer),
-			handler.WithDeliverTurnEnforcer(turnEnforcer)))
-	cmdProcessor.RegisterHandler(command.CmdRetireProcess,
-		handler.NewRetireProcessHandler(processRepo, processRegistry,
-			handler.WithRetireTurnEnforcer(turnEnforcer)))
-	cmdProcessor.RegisterHandler(command.CmdStopProcess,
-		handler.NewStopWorkerHandler(processRepo, taskRepo, queueRepo, processRegistry,
-			handler.WithFabricUnsubscriber(fabricService),
-			handler.WithStopUncommittedChangesChecker(uncommittedCheck)))
-	cmdProcessor.RegisterHandler(command.CmdReplaceProcess,
-		handler.NewReplaceProcessHandler(processRepo, processRegistry,
-			handler.WithReplaceTaskRepository(taskRepo),
-			handler.WithReplaceSpawner(processSpawner),
-			handler.WithWorkflowStateProvider(workflowStateProvider),
-			handler.WithSessionDirProvider(&sessionDirProvider{sessionDir: sessionDir}),
-			handler.WithReplaceUncommittedChangesChecker(uncommittedCheck)))
-	cmdProcessor.RegisterHandler(command.CmdPauseProcess,
-		handler.NewPauseProcessHandler(processRepo,
-			handler.WithPauseRegistry(processRegistry)))
-	cmdProcessor.RegisterHandler(command.CmdResumeProcess,
-		handler.NewResumeProcessHandler(processRepo, queueRepo))
-
-	// ============================================================
-	// Aggregation handlers (1)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdGenerateAccountabilitySummary,
-		handler.NewGenerateAccountabilitySummaryHandler(processRepo, queueRepo))
-
-	// ============================================================
-	// Workflow Completion handlers (1)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdSignalWorkflowComplete,
-		handler.NewSignalWorkflowCompleteHandler(
-			handler.WithSessionMetadataProvider(sessionMetadataProvider),
-			handler.WithWorkflowSoundService(soundService)))
-
-	// ============================================================
-	// User Interaction handlers (1)
-	// ============================================================
-	cmdProcessor.RegisterHandler(command.CmdNotifyUser,
-		handler.NewNotifyUserHandler(
-			handler.WithNotifyUserSoundService(soundService)))
+// newSessionDeliverer returns the deliverer that resumes a process's session with its role's
+// client to deliver a message.
+func newSessionDeliverer(
+	sessions integration.SessionProvider,
+	clients handler.RoleClients,
+	registry *process.ProcessRegistry,
+	opts ...integration.ProcessSessionDelivererOption,
+) *integration.ProcessSessionDeliverer {
+	return integration.NewProcessSessionDeliverer(sessions,
+		clients.Coordinator.Client, clients.Worker.Client, clients.Observer.Client, registry,
+		clients.Coordinator.Extensions, clients.Worker.Extensions, clients.Observer.Extensions,
+		opts...)
 }

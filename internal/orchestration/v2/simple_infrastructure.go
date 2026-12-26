@@ -9,6 +9,7 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
+	"github.com/zjrosen/perles/internal/orchestration/v2/integration"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/processor"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
@@ -87,6 +88,11 @@ func NewSimpleInfrastructure(cfg SimpleInfrastructureConfig) (*SimpleInfrastruct
 		return nil, fmt.Errorf("invalid simple infrastructure config: %w", err)
 	}
 
+	chatClient, err := cfg.AgentProvider.Client()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get AI client: %w", err)
+	}
+
 	// Create context with cancel for lifecycle management
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -122,27 +128,21 @@ func NewSimpleInfrastructure(cfg SimpleInfrastructureConfig) (*SimpleInfrastruct
 	// Create simple process spawner (no MCP - port=0, empty MCP config)
 	spawner := newSimpleProcessSpawner(cfg.AgentProvider, cfg.WorkDir, cfg.BeadsDir, cfg.SystemPrompt, cfg.InitialPrompt, cfg.TurnTimeouts, cmdSubmitter, eventBus)
 
-	// Create simple message deliverer that spawns session resumes
-	deliverer := newSimpleMessageDeliverer(processRegistry, cfg.AgentProvider, cfg.WorkDir, cfg.BeadsDir)
+	// Deliver with the shared session deliverer, every role aliasing the chat client; the
+	// chat process has no MCP server.
+	chat := handler.RoleClient{Client: chatClient, Extensions: cfg.AgentProvider.Extensions()}
+	deliverer := newSessionDeliverer(handler.NewNoMCPSessionProvider(processRegistry, cfg.WorkDir),
+		handler.RoleClients{Coordinator: chat, Worker: chat, Observer: chat}, processRegistry,
+		integration.WithBeadsDir(cfg.BeadsDir))
 
-	// Register only the 4 core handlers needed for chat:
-	// 1. SpawnProcess - create the AI process
-	cmdProcessor.RegisterHandler(command.CmdSpawnProcess,
-		handler.NewSpawnProcessHandler(processRepo, processRegistry,
-			handler.WithUnifiedSpawner(spawner)))
-
-	// 2. SendToProcess - queue-or-deliver logic
-	cmdProcessor.RegisterHandler(command.CmdSendToProcess,
-		handler.NewSendToProcessHandler(processRepo, queueRepo))
-
-	// 3. DeliverProcessQueued - dequeue and deliver
-	cmdProcessor.RegisterHandler(command.CmdDeliverProcessQueued,
-		handler.NewDeliverProcessQueuedHandler(processRepo, queueRepo, processRegistry,
-			handler.WithProcessDeliverer(deliverer)))
-
-	// 4. ProcessTurnComplete - update status when AI finishes
-	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
-		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo))
+	// Register only the core handlers needed for chat: spawn, send, deliver, turn complete.
+	handler.RegisterCoreHandlers(cmdProcessor, handler.HandlerDeps{
+		ProcessRepo: processRepo,
+		QueueRepo:   queueRepo,
+		Registry:    processRegistry,
+		Spawner:     spawner,
+		Deliverer:   deliverer,
+	})
 
 	return &SimpleInfrastructure{
 		Processor:       cmdProcessor,
@@ -254,73 +254,4 @@ func (s *simpleProcessSpawner) SpawnProcess(ctx context.Context, id string, role
 	proc.Start()
 
 	return proc, nil
-}
-
-// ===========================================================================
-// Simple Message Deliverer
-// ===========================================================================
-
-// simpleMessageDeliverer implements MessageDeliverer by spawning a session resume.
-// Like ProcessSessionDeliverer but simpler (no MCP config needed for simple chat).
-type simpleMessageDeliverer struct {
-	registry *process.ProcessRegistry
-	provider client.AgentProvider
-	workDir  string
-	beadsDir string
-}
-
-func newSimpleMessageDeliverer(
-	registry *process.ProcessRegistry,
-	provider client.AgentProvider,
-	workDir string,
-	beadsDir string,
-) *simpleMessageDeliverer {
-	return &simpleMessageDeliverer{
-		registry: registry,
-		provider: provider,
-		workDir:  workDir,
-		beadsDir: beadsDir,
-	}
-}
-
-// Deliver implements MessageDeliverer.
-// It spawns a new session with the message as prompt and resumes the process.
-func (d *simpleMessageDeliverer) Deliver(_ context.Context, processID, content string) error {
-	proc := d.registry.Get(processID)
-	if proc == nil {
-		return fmt.Errorf("process %s not found in registry", processID)
-	}
-
-	// Get session ID from existing process
-	sessionID := proc.SessionID()
-	if sessionID == "" {
-		return fmt.Errorf("process %s has no session ID", processID)
-	}
-
-	// Get the headless client
-	aiClient, err := d.provider.Client()
-	if err != nil {
-		return fmt.Errorf("failed to get AI client: %w", err)
-	}
-
-	// Spawn/resume session with the message as prompt
-	// Use context.Background() because the process lifetime outlives this function
-	cfg := client.Config{
-		WorkDir:         d.workDir,
-		BeadsDir:        d.beadsDir,
-		SessionID:       sessionID,
-		Prompt:          content,
-		SkipPermissions: true,
-		DisallowedTools: []string{"AskUserQuestion"},
-		Extensions:      d.provider.Extensions(),
-	}
-
-	headlessProc, err := aiClient.Spawn(context.Background(), cfg)
-	if err != nil {
-		return fmt.Errorf("failed to resume session for process %s: %w", processID, err)
-	}
-
-	// Resume the process with the new HeadlessProcess
-	proc.Resume(headlessProc)
-	return nil
 }

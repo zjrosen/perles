@@ -1,6 +1,7 @@
 package v2
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +89,18 @@ func TestNewSimpleInfrastructure(t *testing.T) {
 		assert.Error(t, err)
 		assert.Nil(t, infra)
 		assert.Contains(t, err.Error(), "AgentProvider is required")
+	})
+
+	t.Run("returns error when the AI client cannot be built", func(t *testing.T) {
+		provider := mocks.NewMockAgentProvider(t)
+		provider.EXPECT().Client().Return(nil, errors.New("unknown client"))
+
+		infra, err := NewSimpleInfrastructure(SimpleInfrastructureConfig{
+			AgentProvider: provider,
+			WorkDir:       "/tmp/test",
+		})
+		require.ErrorContains(t, err, "failed to get AI client: unknown client")
+		assert.Nil(t, infra)
 	})
 
 	t.Run("returns error for empty WorkDir", func(t *testing.T) {

@@ -137,3 +137,18 @@ func TestProcessRegistrySessionProvider_SessionCorrectlyWrapsProcess(t *testing.
 	// Work dir should be consistent
 	require.Equal(t, "/project", provider.GetWorkDir())
 }
+
+func TestNoMCPSessionProvider_ProcessMCPServers(t *testing.T) {
+	registry := process.NewProcessRegistry()
+	registry.Register(process.New("chat-panel", repository.RoleWorker, newMockHeadlessProcess("s"), nil, nil))
+	provider := NewNoMCPSessionProvider(registry, "/work/dir")
+
+	for _, id := range []string{repository.CoordinatorID, repository.ObserverID, "chat-panel"} {
+		servers, err := provider.ProcessMCPServers(id)
+		require.NoError(t, err, id)
+		require.Nil(t, servers, id)
+	}
+	require.Equal(t, "/work/dir", provider.GetWorkDir())
+	_, err := provider.GetProcessSessionID("chat-panel")
+	require.NoError(t, err)
+}

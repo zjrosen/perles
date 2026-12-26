@@ -16,6 +16,7 @@ type ProcessRegistrySessionProvider struct {
 	registry *process.ProcessRegistry
 	workDir  string
 	port     int
+	noMCP    bool
 }
 
 // NewProcessRegistrySessionProvider creates a new ProcessRegistrySessionProvider.
@@ -34,6 +35,12 @@ func NewProcessRegistrySessionProvider(
 		workDir:  workDir,
 		port:     port,
 	}
+}
+
+// NewNoMCPSessionProvider creates a ProcessRegistrySessionProvider for processes that have no
+// MCP server (the chat panel): ProcessMCPServers returns none.
+func NewNoMCPSessionProvider(registry *process.ProcessRegistry, workDir string) *ProcessRegistrySessionProvider {
+	return &ProcessRegistrySessionProvider{registry: registry, workDir: workDir, noMCP: true}
 }
 
 // GetProcessSessionID returns the session ID for a process (coordinator or worker) from the registry.
@@ -71,6 +78,9 @@ func (p *ProcessRegistrySessionProvider) IsFreshSession(processID string) bool {
 // observer's, or a worker's with its ID. The provider that spawns the process renders them
 // in its own format, so a resumed process gets the format of the client it is resumed with.
 func (p *ProcessRegistrySessionProvider) ProcessMCPServers(processID string) ([]client.MCPServer, error) {
+	if p.noMCP {
+		return nil, nil
+	}
 	return mcp.ServersForRole(roleForProcessID(processID), p.port, processID)
 }
 
