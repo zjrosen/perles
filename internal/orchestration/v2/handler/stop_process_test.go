@@ -3,6 +3,8 @@ package handler_test
 import (
 	"context"
 	"errors"
+	"io"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/events"
+	"github.com/zjrosen/perles/internal/orchestration/internal/fakecli/fakeclitest"
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -165,7 +169,7 @@ func TestStopWorkerHandler_GracefulStop(t *testing.T) {
 	processRepo.AddProcess(worker)
 
 	// Create and register a live process
-	mockProc := newMockHeadlessProcess(1234)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -203,8 +207,25 @@ func TestStopWorkerHandler_ForceStop(t *testing.T) {
 	}
 	processRepo.AddProcess(worker)
 
-	// Create mock process with a PID
-	mockProc := newMockHeadlessProcess(12345)
+	// The mock's PID is a real CLI tree: a fakecli whose forked child ignores
+	// SIGTERM and holds stdout (D14). /stop --force must end both.
+	cli := exec.Command(fakeclitest.Build(t), "-fork", "-ignore-term")
+	stdout, err := cli.StdoutPipe()
+	require.NoError(t, err)
+	proctree.Prepare(cli)
+	require.NoError(t, cli.Start())
+	tree, err := proctree.Attach(cli)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tree.Release()) })
+	pids := fakeclitest.ReadReady(t, stdout, 10*time.Second, "cli", "child")
+	fakeclitest.KillOnCleanup(t, pids["cli"], pids["child"])
+	cliDone := make(chan error, 1)
+	go func() {
+		_, _ = io.Copy(io.Discard, stdout) //nolint:errcheck // drain only
+		cliDone <- cli.Wait()
+	}()
+
+	mockProc := newMockHeadlessProcess(pids["cli"])
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -225,6 +246,15 @@ func TestStopWorkerHandler_ForceStop(t *testing.T) {
 	// Verify result indicates force stop
 	stopResult := result.Data.(*handler.StopWorkerResult)
 	assert.False(t, stopResult.Graceful)
+
+	// The CLI and its forked grandchild are gone.
+	select {
+	case err := <-cliDone:
+		require.Error(t, err, "the cli was killed, not exited")
+	case <-time.After(10 * time.Second):
+		t.Fatal("cli still running after /stop --force")
+	}
+	fakeclitest.RequireGone(t, 5*time.Second, pids["child"])
 }
 
 func TestStopWorkerHandler_GracefulEscalation(t *testing.T) {
@@ -239,8 +269,9 @@ func TestStopWorkerHandler_GracefulEscalation(t *testing.T) {
 	}
 	processRepo.AddProcess(worker)
 
-	// Create mock process that doesn't respond to Cancel (simulates unresponsive process)
-	mockProc := newMockHeadlessProcess(9999)
+	// Create mock process that doesn't respond to Cancel (simulates unresponsive process).
+	// PID 0: the escalation to force stop must not SIGKILL a real process.
+	mockProc := newMockHeadlessProcess(0)
 	mockProc.waitBlocker = make(chan struct{})
 	mockProc.unresponsive = true // Cancel won't signal completion
 
@@ -327,8 +358,8 @@ func TestStopWorkerHandler_PhaseWarning_ForceOverride(t *testing.T) {
 	}
 	processRepo.AddProcess(worker)
 
-	// Create live process
-	mockProc := newMockHeadlessProcess(5555)
+	// Create live process (PID 0: force stop must not SIGKILL a real process)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -376,7 +407,7 @@ func TestStopWorkerHandler_TaskCleanup(t *testing.T) {
 	taskRepo.AddTask(task)
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(3333)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -506,7 +537,7 @@ func TestStopWorkerHandler_ConcurrentStopAndComplete(t *testing.T) {
 	}
 	processRepo.AddProcess(worker)
 
-	mockProc := newMockHeadlessProcess(7777)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -563,7 +594,7 @@ func TestStopWorkerHandler_EmitsProcessStatusChangeEvent(t *testing.T) {
 	}
 	processRepo.AddProcess(worker)
 
-	mockProc := newMockHeadlessProcess(8888)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -611,7 +642,7 @@ func TestStopWorkerHandler_ReviewerTaskCleanup(t *testing.T) {
 	taskRepo.AddTask(task)
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(4444)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-2", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -651,7 +682,7 @@ func TestStopWorkerHandler_DrainsQueuedMessages(t *testing.T) {
 	assert.Equal(t, 3, queue.Size())
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(5555)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -710,7 +741,7 @@ func TestStopWorkerHandler_Observer_UnsubscribesFromAllChannels(t *testing.T) {
 	mockUnsubscriber := &mockFabricUnsubscriber{}
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(6666)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("observer", repository.RoleObserver, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -750,7 +781,7 @@ func TestStopWorkerHandler_Worker_DoesNotCallUnsubscribe(t *testing.T) {
 	mockUnsubscriber := &mockFabricUnsubscriber{}
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(7777)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)
@@ -786,7 +817,7 @@ func TestStopWorkerHandler_Observer_UnsubscribeError_DoesNotBlockStop(t *testing
 	}
 
 	// Create live process
-	mockProc := newMockHeadlessProcess(8888)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("observer", repository.RoleObserver, mockProc, nil, nil)
 	liveProcess.Start()
 	registry.Register(liveProcess)

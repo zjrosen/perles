@@ -1872,7 +1872,7 @@ func TestProcessTurnCompleteHandler_FirstSuccessfulTurn_CapturesSessionRef(t *te
 	processRepo.AddProcess(coord)
 
 	// Create a live process and set session ID via init event (normal flow)
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New(repository.CoordinatorID, repository.RoleCoordinator, mockProc, nil, nil)
 	liveProcess.Start()
 	mockProc.SendInitEvent("session-xyz-123")
@@ -1916,7 +1916,7 @@ func TestProcessTurnCompleteHandler_SecondTurn_DoesNotRecaptureSessionRef(t *tes
 	processRepo.AddProcess(worker)
 
 	// Create a live process and set session ID via init event (simulating a new session after refresh)
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	mockProc.SendInitEvent("new-session")
@@ -1956,7 +1956,7 @@ func TestProcessTurnCompleteHandler_FailedFirstTurn_DoesNotCaptureSessionRef(t *
 	processRepo.AddProcess(worker)
 
 	// Create a live process and set session ID via init event
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	mockProc.SendInitEvent("some-session")
@@ -2029,7 +2029,7 @@ func TestProcessTurnCompleteHandler_MissingNotifier_GracefullySkipsCapture(t *te
 	processRepo.AddProcess(coord)
 
 	// Create a live process and set session ID via init event
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New(repository.CoordinatorID, repository.RoleCoordinator, mockProc, nil, nil)
 	liveProcess.Start()
 	mockProc.SendInitEvent("session-abc")
@@ -2066,7 +2066,7 @@ func TestProcessTurnCompleteHandler_EmptySessionRef_DoesNotCallNotifier(t *testi
 	processRepo.AddProcess(coord)
 
 	// Create a live process WITHOUT setting a session ID (empty string)
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New(repository.CoordinatorID, repository.RoleCoordinator, mockProc, nil, nil)
 	// Note: NOT calling SetSessionIDForTest - session ID remains empty
 	registry.Register(liveProcess)
@@ -2103,7 +2103,7 @@ func TestProcessTurnCompleteHandler_RepositorySessionID_SetOnFirstSuccessfulTurn
 	processRepo.AddProcess(worker)
 
 	// Create a live process and set session ID via init event
-	mockProc := newMockHeadlessProcess(12345)
+	mockProc := newMockHeadlessProcess(0)
 	liveProcess := process.New("worker-1", repository.RoleWorker, mockProc, nil, nil)
 	liveProcess.Start()
 	mockProc.SendInitEvent("repo-session-test")

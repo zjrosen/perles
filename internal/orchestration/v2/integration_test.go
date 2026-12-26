@@ -288,7 +288,9 @@ func (m *mockHeadlessProcessFull) SessionRef() string                { return m.
 func (m *mockHeadlessProcessFull) Status() client.ProcessStatus      { return m.status }
 func (m *mockHeadlessProcessFull) IsRunning() bool                   { return m.running }
 func (m *mockHeadlessProcessFull) WorkDir() string                   { return m.workDir }
-func (m *mockHeadlessProcessFull) PID() int                          { return 12345 }
+
+// PID is 0 (no OS process): force stop must not SIGKILL a real process.
+func (m *mockHeadlessProcessFull) PID() int { return 0 }
 func (m *mockHeadlessProcessFull) Cancel() error {
 	m.running = false
 	m.status = client.StatusCancelled

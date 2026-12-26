@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 )
 
 // Cross-platform test command helpers.
@@ -213,7 +215,7 @@ func TestSpawnBuilder_WithEnv_AppendsToOsEnviron(t *testing.T) {
 }
 
 // TestSpawnBuilder_WithEnv_Empty_UsesOsEnviron verifies that when no
-// custom environment is set, the process inherits os.Environ() (default behavior).
+// custom environment is set, the process gets os.Environ() plus the owner marker.
 func TestSpawnBuilder_WithEnv_Empty_UsesOsEnviron(t *testing.T) {
 	ctx := context.Background()
 	exe, args := echoCommand()
@@ -228,8 +230,10 @@ func TestSpawnBuilder_WithEnv_Empty_UsesOsEnviron(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, bp)
 
-	// When no env is set, cmd.Env is nil (inherits parent's environment)
-	require.Nil(t, bp.Cmd().Env)
+	// The environment is os.Environ() plus the owner marker, last so it wins.
+	env := bp.Cmd().Env
+	require.Len(t, env, len(os.Environ())+1)
+	require.Equal(t, proctree.OwnerEnv(), env[len(env)-1])
 
 	// Clean up
 	bp.Cancel()

@@ -7,13 +7,27 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 )
 
+// KillGracePeriod is how long a cancelled CLI's process tree gets between
+// SIGTERM and SIGKILL (Windows terminates the job at once).
+const KillGracePeriod = proctree.DefaultGracePeriod
+
+// waitDelaySlack is added to KillGracePeriod for cmd.WaitDelay, a backstop for a
+// CLI that is still running after cmd.Cancel (the tree stop) returned. The
+// WaitDelay timer only starts once Cancel returns, which takes up to
+// KillGracePeriod, so in the worst case Wait returns about
+// 2*KillGracePeriod + waitDelaySlack (~15s) after the cancel.
+const waitDelaySlack = 5 * time.Second
+
 // CommandFactoryFunc creates an exec.Cmd for testing purposes.
-// It receives the context, executable path, and arguments.
+// It receives the context, executable path, and arguments, and must build the
+// command with exec.CommandContext(ctx, ...): Build sets cmd.Cancel.
 type CommandFactoryFunc func(ctx context.Context, name string, args ...string) *exec.Cmd
 
 // SpawnBuilder provides a fluent API for spawning headless AI processes.
@@ -131,10 +145,16 @@ func (b *SpawnBuilder) WithCommandFactory(fn CommandFactoryFunc) *SpawnBuilder {
 // Build performs the following steps:
 //  1. Validates required fields (execPath, parser)
 //  2. Creates context with timeout (if configured) or cancel-only
-//  3. Creates exec.Cmd (using commandFactory if set)
+//  3. Creates exec.Cmd (using commandFactory if set) in its own process tree
+//     (process group on Unix, job object on Windows), marked with
+//     proctree.OwnerEnv so an ownership reclaim can find it after a crash
 //  4. Creates pipes (stdin if needsStdin, stdout, stderr)
 //  5. Delegates to NewBaseProcess() with configured options
 //  6. Starts the process and goroutines
+//
+// Cancelling the context (BaseProcess.Cancel, a timeout or the parent context)
+// stops the whole tree: SIGTERM, then SIGKILL after KillGracePeriod. When the
+// CLI exits, any descendant it left running is killed.
 //
 // On error, all created resources are cleaned up.
 func (b *SpawnBuilder) Build() (*BaseProcess, error) {
@@ -183,10 +203,22 @@ func (b *SpawnBuilder) Build() (*BaseProcess, error) {
 	}
 	cmd.Dir = b.workDir
 
-	// Set environment variables (append to os.Environ())
-	if len(b.env) > 0 {
-		cmd.Env = append(os.Environ(), b.env...)
+	// Environment: os.Environ(), the provider's variables, then the owner
+	// marker (last, so it wins over an inherited one).
+	cmd.Env = append(append(os.Environ(), b.env...), proctree.OwnerEnv())
+
+	// Run the CLI in its own process tree and stop the whole tree on cancel.
+	proctree.Prepare(cmd)
+	var tree atomic.Pointer[proctree.Tree]
+	cmd.Cancel = func() error {
+		t := tree.Load()
+		if t == nil {
+			// Cancelled before Attach: only the direct child exists yet.
+			return cmd.Process.Kill()
+		}
+		return t.Stop(KillGracePeriod)
 	}
+	cmd.WaitDelay = KillGracePeriod + waitDelaySlack
 
 	// Create stdin pipe if needed
 	if b.needsStdin {
@@ -261,6 +293,18 @@ func (b *SpawnBuilder) Build() (*BaseProcess, error) {
 		cleanup()
 		return nil, fmt.Errorf("spawn builder: failed to start %s process: %w", b.providerName, err)
 	}
+
+	t, err := proctree.Attach(cmd)
+	if err != nil {
+		killErr := cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		cleanup()
+		log.Debug(log.CatOrch, "Process tree setup failed",
+			"subsystem", b.providerName, "kill", killErr, "wait", waitErr)
+		return nil, fmt.Errorf("spawn builder: failed to set up %s process tree: %w", b.providerName, err)
+	}
+	tree.Store(t)
+	bp.releaseTree = t.Release
 
 	log.Debug(log.CatOrch, "Process started",
 		"subsystem", b.providerName,

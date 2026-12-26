@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -16,8 +17,10 @@ import (
 )
 
 // GracefulStopTimeout is the maximum time to wait for graceful termination
-// before escalating to forceful termination.
-const GracefulStopTimeout = 5 * time.Second
+// before escalating to forceful termination. It is a little longer than the
+// CLI's own SIGTERM-to-SIGKILL grace period, so a cancelled CLI normally ends
+// on its own before the force stop starts.
+const GracefulStopTimeout = client.KillGracePeriod + 2*time.Second
 
 // FabricUnsubscriber defines the interface for unsubscribing agents from channels.
 // This is used to clean up Observer subscriptions when stopped.
@@ -157,13 +160,19 @@ func (h *StopWorkerHandler) gracefulStop(ctx context.Context, proc *repository.P
 	}
 }
 
-// forceStop immediately terminates the worker forcefully.
-// On Unix, this sends SIGKILL. On Windows, this calls TerminateProcess.
+// forceStop immediately terminates the worker and its whole process tree.
+// On Unix, this sends SIGKILL to the process group. On Windows, this
+// terminates the process's job object. Only a CLI tree that is still attached
+// is killed: once the CLI has been waited for (an idle worker), its PID may
+// belong to an unrelated process and is left alone.
 func (h *StopWorkerHandler) forceStop(proc *repository.Process, liveProcess *process.Process) (*command.CommandResult, error) {
 	pid := liveProcess.PID()
 	if pid > 0 {
-		// Force kill the process (platform-specific implementation)
-		_ = killProcess(pid)
+		if err := killProcess(pid); err != nil {
+			// Best effort: the stop still completes and retires the process.
+			log.Warn(log.CatOrch, "Failed to kill process tree",
+				"processID", proc.ID, "pid", pid, "error", err)
+		}
 	}
 
 	return h.finishStop(proc, liveProcess, false)

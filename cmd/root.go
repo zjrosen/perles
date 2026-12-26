@@ -17,6 +17,7 @@ import (
 	"github.com/zjrosen/perles/internal/config"
 	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 	"github.com/zjrosen/perles/internal/paths"
 	appreg "github.com/zjrosen/perles/internal/registry/application"
 	"github.com/zjrosen/perles/internal/task"
@@ -374,6 +375,17 @@ func runApp(cmd *cobra.Command, args []string) error {
 		tea.WithAltScreen(),
 		tea.WithMouseAllMotion(),
 	)
+
+	// SIGHUP (terminal closed) or SIGTERM: quit through the normal exit path
+	// below, which stops the workflows and then every agent tree. A second
+	// signal force-exits; restore the terminal first so it isn't left raw.
+	stopExitWatch := proctree.NotifyExit(func(os.Signal) { p.Quit() }, func() {
+		if err := p.ReleaseTerminal(); err != nil {
+			log.Error(log.CatConfig, "Restoring the terminal before a forced exit", "error", err)
+		}
+	})
+	defer stopExitWatch()
+	defer stopAgentTrees()
 
 	finalModel, err := p.Run()
 

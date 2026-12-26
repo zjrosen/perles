@@ -540,6 +540,7 @@ The Kanban/Search chat panel (`ctrl+w`) bypasses the control plane: it creates i
 | `orchestration/metrics/` | Token usage and cost tracking |
 | `orchestration/tracing/` | OpenTelemetry tracing (enabled via `orchestration.tracing.enabled`) |
 | `orchestration/validation/` | Shared validation helpers (e.g. task IDs) |
+| `orchestration/proctree/` | Process-tree lifecycle for every CLI (`client.SpawnBuilder`): own process group (Unix, plus `Pdeathsig=SIGKILL` on Linux) or kill-on-close job object (Windows); cancel is SIGTERM → `DefaultGracePeriod` (5s) → SIGKILL; when a CLI exits, descendants it left running are killed too (`Tree.Release`). `KillPID` (`/stop --force`) only kills an attached, unreleased tree, never a bare PID. `StopAll` runs at every perles/daemon exit, and `NotifyExit` turns SIGHUP/SIGTERM into that exit (CLIs in their own group miss the terminal's SIGHUP). `KillOrphans` finds a dead owner's agents by the `PERLES_OWNER_PID` env marker for the ownership reclaim; `main` calls `DetachFromOwner` so a nested perles drops an inherited marker. Tests use the `internal/fakecli` stand-in CLI |
 
 ### Process Events
 

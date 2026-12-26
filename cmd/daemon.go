@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -19,6 +17,7 @@ import (
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
 	"github.com/zjrosen/perles/internal/orchestration/controlplane/api"
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 	"github.com/zjrosen/perles/internal/orchestration/session"
 	"github.com/zjrosen/perles/internal/orchestration/tracing"
 	"github.com/zjrosen/perles/internal/orchestration/workflow"
@@ -195,8 +194,14 @@ func runDaemon(_ *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// SIGINT, SIGTERM or SIGHUP (the agent CLIs run in their own process
+	// groups, so a closed terminal only reaches them through this shutdown).
+	// A second signal during the shutdown force-exits after killing every
+	// agent tree.
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	stopExitWatch := proctree.NotifyExit(func(s os.Signal) { sigCh <- s }, nil, os.Interrupt)
+	defer stopExitWatch()
+	defer stopAgentTrees()
 
 	// Start server in background
 	errCh := make(chan error, 1)

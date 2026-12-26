@@ -16,6 +16,7 @@ import (
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/mocks"
 	"github.com/zjrosen/perles/internal/orchestration/events"
+	"github.com/zjrosen/perles/internal/orchestration/internal/fakecli/fakeclitest"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/orchestration/v2/types"
@@ -37,8 +38,8 @@ func runWithLogger(m *testing.M) int {
 	if err != nil {
 		panic(err)
 	}
-	code := m.Run()
-	cleanup() // close the log file first so Windows can remove the directory
+	code := fakeclitest.Run(m) // also removes the fakecli build
+	cleanup()                  // close the log file first so Windows can remove the directory
 	if err := os.RemoveAll(dir); err != nil {
 		fmt.Fprintf(os.Stderr, "remove test log dir: %v\n", err)
 	}

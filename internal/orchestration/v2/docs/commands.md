@@ -200,7 +200,7 @@ Handles `CmdStopProcess`. Stops a process (coordinator, worker, or observer) wit
 type StopProcessCommand struct {
     *BaseCommand
     ProcessID string  // Process to stop (e.g., "coordinator", "worker-1")
-    Force     bool    // Skip graceful shutdown, go straight to SIGKILL
+    Force     bool    // Skip graceful shutdown, go straight to a process-tree SIGKILL
     Reason    string  // Optional reason for stopping
 }
 ```
@@ -209,8 +209,8 @@ type StopProcessCommand struct {
 1. Looks up process in repository
 2. If already stopped or retired, returns success (idempotent)
 3. If worker is in `Committing` phase and `Force=false`, returns warning without terminating
-4. Attempts graceful shutdown via `Cancel()` with 5s timeout (skipped when `Force=true`; if the process is not in the live registry, termination is skipped and it goes straight to steps 6-10)
-5. If the graceful timeout expires (or `Force=true`), sends `SIGKILL` (`TerminateProcess` on Windows). After a graceful or forced stop, the live process's event loop is stopped
+4. Attempts graceful shutdown via `Cancel()` with a `GracefulStopTimeout` of 7s (`client.KillGracePeriod` + 2s; skipped when `Force=true`; if the process is not in the live registry, termination is skipped and it goes straight to steps 6-10). `Cancel()` stops the CLI's whole process tree: SIGTERM to its process group, then SIGKILL after the 5s grace period (on Windows its job object is terminated at once)
+5. If the graceful timeout expires (or `Force=true`), kills the CLI's process tree with `proctree.KillPID`: SIGKILL to its process group (its job object is terminated on Windows). Only a tree that is still attached is killed; once the CLI has been waited for (an idle worker), its PID may belong to an unrelated process and nothing is signalled. After a graceful or forced stop, the live process's event loop is stopped
 6. For observers, unsubscribes from all Fabric channels (best effort)
 7. Cleans up task assignment (clears implementer/reviewer)
 8. Drains any queued messages for the process

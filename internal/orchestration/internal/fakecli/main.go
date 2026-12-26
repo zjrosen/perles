@@ -1,0 +1,183 @@
+// Command fakecli is a stand-in AI CLI for process-lifecycle tests. Tests build
+// it with fakeclitest.Build. Every process it starts prints one JSON line
+//
+//	{"type":"ready","role":"<role>","pid":<pid>}
+//
+// to stdout once it is set up, then blocks until it is signalled. Modes:
+//
+//	-fork         start a child (role "child") that shares and holds stdout
+//	-ignore-term  ignore SIGTERM (the child too); only SIGKILL ends it
+//	-signal-log F append "TERM <role>" to F for every SIGTERM received
+//	-pid-log F    also append the ready line to F (the child too), and a
+//	              {"type":"forked","role":"child",...} line as soon as the
+//	              child is started
+//	-exit         exit 0 right after the ready line (a forked child stays)
+//	-owner        act as a perles owner: start "fakecli -fork" (role "agent")
+//	              in its own process tree, marked with the owner's PID, the
+//	              way client.SpawnBuilder starts a CLI; on SIGHUP or SIGTERM
+//	              stop every tree (proctree.NotifyExit, StopAll) and exit, the
+//	              way perles shuts down
+//	-detach       call proctree.DetachFromOwner first, as perles's main does
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
+)
+
+type options struct {
+	role       string
+	fork       bool
+	ignoreTerm bool
+	signalLog  string
+	owner      bool
+	exit       bool
+	pidLog     string
+	detach     bool
+}
+
+func main() {
+	var o options
+	flag.StringVar(&o.role, "role", "cli", "role printed in the ready line")
+	flag.BoolVar(&o.fork, "fork", false, "start a child that holds stdout open")
+	flag.BoolVar(&o.ignoreTerm, "ignore-term", false, "ignore SIGTERM")
+	flag.StringVar(&o.signalLog, "signal-log", "", "file to append received SIGTERMs to")
+	flag.BoolVar(&o.owner, "owner", false, "start a forking agent in its own process tree")
+	flag.StringVar(&o.pidLog, "pid-log", "", "file to append the ready line to")
+	flag.BoolVar(&o.exit, "exit", false, "exit right after the ready line")
+	flag.BoolVar(&o.detach, "detach", false, "drop an inherited owner marker first")
+	flag.Parse()
+
+	if o.detach {
+		if err := proctree.DetachFromOwner(); err != nil {
+			fmt.Fprintln(os.Stderr, "fakecli:", err)
+			os.Exit(2)
+		}
+	}
+	if err := run(o); err != nil {
+		fmt.Fprintln(os.Stderr, "fakecli:", err)
+		os.Exit(2)
+	}
+}
+
+func run(o options) error {
+	terms := make(chan os.Signal, 1)
+	if o.owner {
+		// Shut down like perles: stop every agent tree, then exit.
+		proctree.NotifyExit(func(os.Signal) {
+			code := 0
+			if err := proctree.StopAll(time.Second); err != nil {
+				fmt.Fprintln(os.Stderr, "fakecli: stop agents:", err)
+				code = 3
+			}
+			os.Exit(code)
+		}, nil)
+		if err := startAgent(); err != nil {
+			return err
+		}
+	} else {
+		signal.Notify(terms, syscall.SIGTERM)
+	}
+	if o.fork {
+		pid, err := startChild(o)
+		if err != nil {
+			return err
+		}
+		forked, err := json.Marshal(map[string]any{"type": "forked", "role": "child", "pid": pid})
+		if err != nil {
+			return err
+		}
+		if err := appendLine(o.pidLog, string(forked)); err != nil {
+			return err
+		}
+	}
+	ready, err := json.Marshal(map[string]any{"type": "ready", "role": o.role, "pid": os.Getpid()})
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(os.Stdout, "%s\n", ready); err != nil {
+		return err
+	}
+	if err := appendLine(o.pidLog, string(ready)); err != nil {
+		return err
+	}
+	if o.exit {
+		return nil
+	}
+
+	for {
+		select {
+		case <-terms:
+			if err := logSignal(o); err != nil {
+				return err
+			}
+			if !o.ignoreTerm {
+				os.Exit(0)
+			}
+		case <-time.After(time.Hour):
+		}
+	}
+}
+
+func startChild(o options) (int, error) {
+	args := []string{"-role", "child"}
+	if o.ignoreTerm {
+		args = append(args, "-ignore-term")
+	}
+	if o.signalLog != "" {
+		args = append(args, "-signal-log", o.signalLog)
+	}
+	if o.pidLog != "" {
+		args = append(args, "-pid-log", o.pidLog)
+	}
+	child := exec.Command(os.Args[0], args...) //nolint:gosec,noctx // test helper re-executing itself
+	child.Stdout = os.Stdout                   // holds the CLI's stdout open
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil {
+		return 0, err
+	}
+	return child.Process.Pid, nil
+}
+
+func startAgent() error {
+	agent := exec.Command(os.Args[0], "-role", "agent", "-fork") //nolint:gosec,noctx // test helper re-executing itself
+	agent.Stdout = os.Stdout
+	agent.Stderr = os.Stderr
+	agent.Env = append(os.Environ(), proctree.OwnerEnv())
+	proctree.Prepare(agent)
+	if err := agent.Start(); err != nil {
+		return err
+	}
+	if _, err := proctree.Attach(agent); err != nil {
+		return err
+	}
+	return nil
+}
+
+func logSignal(o options) error {
+	return appendLine(o.signalLog, "TERM "+o.role)
+}
+
+// appendLine appends line to path; an empty path is a no-op.
+func appendLine(path, line string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // test-chosen log file
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(f, line); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	return f.Close()
+}

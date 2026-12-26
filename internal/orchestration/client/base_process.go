@@ -114,6 +114,10 @@ type BaseProcess struct {
 	parseEventFn     ParseEventFunc
 	extractSessionFn SessionExtractorFunc
 	onInitEventFn    OnInitEventFunc
+
+	// releaseTree ends whatever the CLI left running in its process tree once
+	// the CLI has exited. Set by SpawnBuilder; nil for a bare NewBaseProcess.
+	releaseTree func() error
 }
 
 // NewBaseProcess creates a new BaseProcess with the given configuration.
@@ -465,6 +469,14 @@ func (bp *BaseProcess) waitForCompletion() {
 	defer close(bp.errors)
 
 	err := bp.cmd.Wait()
+
+	// The CLI has exited: end anything it left running in its process tree.
+	if bp.releaseTree != nil {
+		if relErr := bp.releaseTree(); relErr != nil {
+			log.Debug(log.CatOrch, "process tree release failed",
+				"subsystem", bp.providerName, "error", relErr)
+		}
+	}
 
 	// Wait for both output parsers to complete before accessing shared state
 	// or closing the errors channel. This prevents:

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/proctree"
 	"github.com/zjrosen/perles/internal/sessions/domain"
 )
 
@@ -143,8 +145,10 @@ func (r *DurableRegistry) Update(id WorkflowID, fn func(*WorkflowInstance)) erro
 // with runtime data for active workflows.
 //
 // Ownership checking: For each workflow, if owner_current_pid refers to a
-// dead process, we claim ownership by updating it to the current PID.
-// If it refers to a live process that isn't us, IsLocked is set to true.
+// dead process, we claim ownership by updating it to the current PID, after
+// killing the agent process trees the dead owner left running (so two agents
+// never resume one session). If it refers to a live process that isn't us,
+// IsLocked is set to true.
 func (r *DurableRegistry) List(q ListQuery) []*WorkflowInstance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -163,6 +167,7 @@ func (r *DurableRegistry) List(q ListQuery) []*WorkflowInstance {
 	}
 
 	currentPID := os.Getpid()
+	reaped := make(map[int]bool) // dead owners whose orphans this call already killed
 
 	// Convert sessions to workflow instances, merging with runtime data
 	var results []*WorkflowInstance
@@ -179,14 +184,22 @@ func (r *DurableRegistry) List(q ListQuery) []*WorkflowInstance {
 		// Check ownership and claim orphaned sessions
 		if ownerPID := session.OwnerCurrentPID(); ownerPID != nil {
 			if *ownerPID != currentPID {
-				if isProcessAlive(*ownerPID) {
+				if proctree.Alive(*ownerPID) {
 					// Another live process owns this workflow
 					inst.IsLocked = true
 				} else {
-					// Owner process is dead - claim ownership
+					// Owner process is dead - end what it left running, then claim ownership
+					if !reaped[*ownerPID] {
+						reaped[*ownerPID] = true
+						killDeadOwnerTree(*ownerPID)
+					}
+					inst.IsLocked = false // a runtime instance may carry it from an earlier List
 					session.SetOwnerCurrentPID(&currentPID)
-					//nolint:errcheck // Best-effort update, don't fail List
-					_ = r.sessionRepo.Save(session)
+					if err := r.sessionRepo.Save(session); err != nil {
+						// Best effort: don't fail List. The next List tries the reclaim again.
+						log.Warn(log.CatOrch, "Failed to persist ownership reclaim",
+							"workflowID", session.GUID(), "error", err)
+					}
 				}
 			}
 			// If ownerPID == currentPID, we already own it, IsLocked stays false
@@ -210,6 +223,21 @@ func (r *DurableRegistry) List(q ListQuery) []*WorkflowInstance {
 	}
 
 	return results
+}
+
+// killDeadOwnerTree kills the agent process trees left running by a dead
+// owner (best effort: a failure is logged and the reclaim goes ahead).
+func killDeadOwnerTree(ownerPID int) {
+	n, err := proctree.KillOrphans(ownerPID)
+	if err != nil {
+		log.Warn(log.CatOrch, "Failed to kill dead owner's process tree",
+			"ownerPID", ownerPID, "found", n, "error", err)
+		return
+	}
+	if n > 0 {
+		log.Info(log.CatOrch, "Killed dead owner's orphaned agent processes",
+			"ownerPID", ownerPID, "count", n)
+	}
 }
 
 // Remove deletes a workflow from the registry. Returns an error if
