@@ -138,6 +138,5 @@ func (r *ProcessRegistry) ResumeProcess(processID string, proc client.HeadlessPr
 		return fmt.Errorf("process not found: %s", processID)
 	}
 
-	p.Resume(proc)
-	return nil
+	return p.Resume(proc)
 }

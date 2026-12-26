@@ -2341,3 +2341,111 @@ func (m *lockedMockProcess) Status() client.ProcessStatus {
 func (m *lockedMockProcess) IsRunning() bool {
 	return m.Status() == client.StatusRunning
 }
+
+// waitBlockingProcess is a finished turn whose Wait blocks until release is closed, which
+// holds its event loop in handleProcessComplete. It reports entering Wait and its first
+// Cancel on channels.
+type waitBlockingProcess struct {
+	*lockedMockProcess
+	waiting   chan struct{}
+	release   chan struct{}
+	cancelled chan struct{}
+	once      sync.Once
+}
+
+func newWaitBlockingProcess() *waitBlockingProcess {
+	m := &waitBlockingProcess{
+		lockedMockProcess: &lockedMockProcess{mockProcess: newMockHeadlessProcess()},
+		waiting:           make(chan struct{}),
+		release:           make(chan struct{}),
+		cancelled:         make(chan struct{}),
+	}
+	m.status = client.StatusCompleted
+	m.Complete()
+	return m
+}
+
+func (m *waitBlockingProcess) Wait() error {
+	close(m.waiting)
+	<-m.release
+	return nil
+}
+
+func (m *waitBlockingProcess) Cancel() error {
+	m.once.Do(func() { close(m.cancelled) })
+	return m.lockedMockProcess.Cancel()
+}
+
+// TestResume_StopDuringResumeCancelsNewProcess pins perles-cef: a Stop that lands while
+// Resume waits for the previous event loop only sees the old handles. Resume must then
+// cancel the new process instead of attaching it, and start no event loop for it.
+func TestResume_StopDuringResumeCancelsNewProcess(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	oldProc := newWaitBlockingProcess()
+	p := New("worker-1", repository.RoleWorker, oldProc, submitter, nil)
+	p.Start()
+	<-oldProc.waiting // the old loop is in handleProcessComplete, so Resume will wait for it
+
+	newProc := &lockedMockProcess{mockProcess: newMockHeadlessProcess()} // a turn that never ends
+	resumed := make(chan error, 1)
+	go func() { resumed <- p.Resume(newProc) }()
+	require.Eventually(t, func() bool {
+		p.mu.RLock()
+		defer p.mu.RUnlock()
+		return p.ctx.Err() != nil // Resume cancelled the old loop and is waiting for it
+	}, 2*time.Second, time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() {
+		p.Stop()
+		close(stopped)
+	}()
+	<-oldProc.cancelled // Stop has taken its snapshot of the old handles
+	close(oldProc.release)
+
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "Stop did not return")
+	}
+	select {
+	case err := <-resumed:
+		require.ErrorIs(t, err, ErrStopped)
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "Resume did not return")
+	}
+
+	require.Equal(t, client.StatusCancelled, newProc.Status(), "the new process tree is cancelled")
+	p.mu.RLock()
+	attached := p.proc
+	eventDone := p.eventDone
+	p.mu.RUnlock()
+	require.NotSame(t, newProc, attached, "the new process is not attached")
+	select {
+	case <-eventDone:
+	default:
+		require.FailNow(t, "an event loop is still running after Stop returned")
+	}
+	require.Len(t, submitter.getSubmitted(), 1, "only the old turn completed")
+}
+
+// TestResume_AfterStopRestarts: a Resume that begins after Stop returned restarts the
+// process (a paused or stopped process gets a new turn when a message is delivered).
+func TestResume_AfterStopRestarts(t *testing.T) {
+	submitter := &mockCommandSubmitter{}
+	p := NewDormant("worker-1", repository.RoleWorker, "saved-session", submitter, nil)
+	p.Stop()
+
+	newProc := newMockHeadlessProcess()
+	newProc.status = client.StatusCompleted
+	newProc.Complete()
+	require.NoError(t, p.Resume(newProc))
+	<-p.eventDone
+
+	require.False(t, newProc.cancelled)
+	cmds := submitter.getSubmitted()
+	require.Len(t, cmds, 1)
+	turn, ok := cmds[0].(*command.ProcessTurnCompleteCommand)
+	require.True(t, ok)
+	require.True(t, turn.Succeeded)
+}

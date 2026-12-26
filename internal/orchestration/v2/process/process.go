@@ -58,7 +58,12 @@ type Process struct {
 	timeoutErr           error             // ErrTurnIdleTimeout or ErrTurnMaxDuration once the watchdog ended this turn
 	clientType           client.ClientType // Client the session was created with ("" = the role's configured client)
 	freshSession         bool              // Restored with no resumable session: the next delivery starts a new one
+	stops                uint64            // Number of Stop calls so far: Resume refuses to attach if one began during it
 }
+
+// ErrStopped is returned by Resume when Stop ran while it was waiting for the previous
+// event loop: the new AI process is cancelled instead of attached (perles-cef).
+var ErrStopped = errors.New("process was stopped while resuming")
 
 // New creates a Process. Call Start() to begin the event loop.
 //
@@ -143,7 +148,10 @@ func (p *Process) Start() {
 func (p *Process) Stop() {
 	// Snapshot proc, cancel and eventDone under the lock: Resume replaces all three on the
 	// processor goroutine, and Stop runs from shutdown on another one (perles-042).
+	// Counting the Stop in the same critical section tells a Resume that has not attached its
+	// new process yet that this Stop only saw the old handles, so it must not attach (perles-cef).
 	p.mu.Lock()
+	p.stops++
 	proc := p.proc
 	cancel := p.cancel
 	eventDone := p.eventDone
@@ -163,16 +171,30 @@ func (p *Process) Stop() {
 // Called when delivering a queued message to a Ready process.
 // Note: Status change to Working is handled by DeliverQueuedHandler BEFORE
 // calling Resume, so Process doesn't need to emit that event.
-func (p *Process) Resume(proc client.HeadlessProcess) {
+//
+// A Stop that begins while Resume waits for the previous event loop snapshots the old
+// handles, so it could not stop the new process. Resume then cancels proc (its whole process
+// tree) instead of attaching it, starts no turn and returns ErrStopped. A Resume that begins
+// after a Stop restarts the process as usual.
+func (p *Process) Resume(proc client.HeadlessProcess) error {
 	p.mu.Lock()
+	stops := p.stops
 	// Cancel previous event loop if still running
 	p.cancel()
+	prevDone := p.eventDone
 	p.mu.Unlock()
 
 	// Wait for previous event loop to complete
-	<-p.eventDone
+	<-prevDone
 
 	p.mu.Lock()
+	if p.stops != stops {
+		p.mu.Unlock()
+		if err := proc.Cancel(); err != nil {
+			log.Warn(log.CatOrch, "cancelling a process resumed during Stop failed", "id", p.ID, "error", err)
+		}
+		return ErrStopped
+	}
 	p.proc = proc
 	p.resetTurnStateLocked()
 	// Create fresh context and done channel for the new event loop
@@ -182,6 +204,7 @@ func (p *Process) Resume(proc client.HeadlessProcess) {
 
 	// Start new event loop goroutine
 	go p.eventLoop()
+	return nil
 }
 
 // eventLoop processes AI events and publishes them to the event bus.
