@@ -29,7 +29,10 @@ func (c *GeminiClient) Type() client.ClientType {
 // If cfg.SessionID is set, resumes an existing session.
 // If cfg.SessionID is empty, creates a new session.
 func (c *GeminiClient) Spawn(ctx context.Context, cfg client.Config) (client.HeadlessProcess, error) {
-	geminiCfg := configFromClient(cfg)
+	geminiCfg, err := configFromClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.SessionID != "" {
 		return Resume(ctx, cfg.SessionID, geminiCfg)
 	}

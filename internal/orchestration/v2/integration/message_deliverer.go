@@ -22,17 +22,16 @@ var _ handler.MessageDeliverer = (*ProcessSessionDeliverer)(nil)
 // This prevents blocking the FIFO processor on slow session resume operations.
 const DefaultDeliveryTimeout = 3 * time.Second
 
-// SessionProvider provides access to process session information and MCP config generation.
+// SessionProvider provides access to process session information and MCP servers.
 // This abstracts the session-related functionality for both coordinator and workers.
 type SessionProvider interface {
 	// GetProcessSessionID returns the session ID for a process (coordinator or worker).
 	// Returns an error if the process doesn't exist or has no session.
 	GetProcessSessionID(processID string) (string, error)
 
-	// GenerateProcessMCPConfig generates the MCP config JSON for a process.
-	// For coordinator, generates coordinator MCP config.
-	// For workers, generates worker MCP config with their ID.
-	GenerateProcessMCPConfig(processID string) (string, error)
+	// ProcessMCPServers returns the MCP servers for a process: the coordinator's, the
+	// observer's, or a worker's with its ID.
+	ProcessMCPServers(processID string) ([]client.MCPServer, error)
 
 	// GetWorkDir returns the working directory for processes.
 	GetWorkDir() string
@@ -168,7 +167,7 @@ func NewProcessSessionDeliverer(
 //
 // The delivery process:
 // 1. Get the process's session ID
-// 2. Generate MCP config for the process (coordinator or worker specific)
+// 2. Get the MCP servers for the process (coordinator, observer or worker specific)
 // 3. Spawn/resume the session with the message as prompt
 // 4. Resume the process to handle events
 //
@@ -201,13 +200,13 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 		return fmt.Errorf("timeout exceeded before spawn for process %s", processID)
 	}
 
-	// 2. Generate MCP config for the process (handles coordinator vs worker internally)
-	mcpConfig, err := d.sessionProvider.GenerateProcessMCPConfig(processID)
+	// 2. Get the MCP servers for the process (handles coordinator vs worker internally)
+	mcpServers, err := d.sessionProvider.ProcessMCPServers(processID)
 	if err != nil {
-		return fmt.Errorf("failed to generate MCP config for process %s: %w", processID, err)
+		return fmt.Errorf("failed to build MCP servers for process %s: %w", processID, err)
 	}
 
-	// Check if we've exceeded timeout after config generation
+	// Check if we've exceeded timeout after the MCP server lookup
 	if time.Now().After(spawnDeadline) {
 		return fmt.Errorf("timeout exceeded before spawn for process %s", processID)
 	}
@@ -230,7 +229,7 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 		BeadsDir:        d.beadsDir,
 		SessionID:       sessionID,
 		Prompt:          content,
-		MCPConfig:       mcpConfig,
+		MCPServers:      mcpServers,
 		SkipPermissions: true,
 		DisallowedTools: []string{"AskUserQuestion"},
 		Extensions:      extensions,

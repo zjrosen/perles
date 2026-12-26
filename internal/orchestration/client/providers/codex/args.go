@@ -29,8 +29,8 @@ func buildArgs(cfg Config, isResume bool) []string {
 		args = append(args, "resume", cfg.SessionID)
 
 		// MCP configuration via -c flag (supported in resume)
-		if cfg.MCPConfig != "" {
-			args = append(args, "-c", cfg.MCPConfig)
+		for _, c := range cfg.MCPConfig {
+			args = append(args, "-c", c)
 		}
 
 		// Prompt as optional final argument when resuming
@@ -64,8 +64,8 @@ func buildArgs(cfg Config, isResume bool) []string {
 
 		// MCP configuration via -c flag with TOML syntax
 		// Format: mcp_servers.perles-worker={url="http://localhost:PORT/worker/ID"}
-		if cfg.MCPConfig != "" {
-			args = append(args, "-c", cfg.MCPConfig)
+		for _, c := range cfg.MCPConfig {
+			args = append(args, "-c", c)
 		}
 
 		// Prompt as final positional argument

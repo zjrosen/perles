@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	fabricmcp "github.com/zjrosen/perles/internal/orchestration/fabric/mcp"
 	mcptypes "github.com/zjrosen/perles/internal/orchestration/mcp/types"
@@ -70,7 +71,7 @@ func NewWorkerServer(workerID string) *WorkerServer {
 	instructions := prompt.WorkerMCPInstructions(workerID)
 
 	ws := &WorkerServer{
-		Server: NewServer("perles-worker", "1.0.0",
+		Server: NewServer(client.WorkerServerName, "1.0.0",
 			WithInstructions(instructions),
 			WithCallerInfo("worker", workerID),
 		),

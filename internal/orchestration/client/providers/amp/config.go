@@ -21,7 +21,12 @@ type Config struct {
 }
 
 // configFromClient converts a client.Config to an amp.Config.
-func configFromClient(cfg client.Config) Config {
+func configFromClient(cfg client.Config) (Config, error) {
+	mcpConfig, err := formatMCPServers(cfg.MCPServers)
+	if err != nil {
+		return Config{}, err
+	}
+
 	// Amp doesn't have a separate system prompt flag, so prefix the prompt
 	prompt := cfg.Prompt
 	if cfg.SystemPrompt != "" {
@@ -37,9 +42,9 @@ func configFromClient(cfg client.Config) Config {
 		Mode:            cfg.GetExtensionString(ExtAmpMode),
 		SkipPermissions: cfg.SkipPermissions,
 		Timeout:         cfg.Timeout,
-		MCPConfig:       cfg.MCPConfig,
+		MCPConfig:       mcpConfig,
 		DisableIDE:      true, // Always disable IDE in headless mode
-	}
+	}, nil
 }
 
 // Extension keys for Amp-specific configuration.

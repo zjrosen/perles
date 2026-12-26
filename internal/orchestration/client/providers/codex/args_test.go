@@ -147,7 +147,7 @@ func TestBuildArgs_MCPConfig(t *testing.T) {
 	// MCP config uses TOML syntax via -c flag
 	mcpConfig := `mcp_servers.perles-worker={url="http://localhost:8765/worker/WORKER-1"}`
 	cfg := Config{
-		MCPConfig: mcpConfig,
+		MCPConfig: []string{mcpConfig},
 		Prompt:    "Hello",
 	}
 
@@ -163,7 +163,7 @@ func TestBuildArgs_FullConfigCombination(t *testing.T) {
 		Prompt:      "Implement a feature",
 		Model:       "o3",
 		SandboxMode: "workspace-write",
-		MCPConfig:   mcpConfig,
+		MCPConfig:   []string{mcpConfig},
 	}
 
 	args := buildArgs(cfg, false)
@@ -268,7 +268,7 @@ func TestBuildArgs_ArgumentOrdering(t *testing.T) {
 		Model:       "o4-mini",
 		SandboxMode: "read-only",
 		WorkDir:     "/test/dir",
-		MCPConfig:   mcpConfig,
+		MCPConfig:   []string{mcpConfig},
 		Prompt:      "Final prompt",
 	}
 

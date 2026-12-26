@@ -803,18 +803,19 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "MCP config",
 			cfg: client.Config{
-				WorkDir:   "/project",
-				MCPConfig: `{"servers":{}}`,
+				WorkDir:    "/project",
+				MCPServers: testMCPServers,
 			},
 			validate: func(t *testing.T, c Config) {
-				require.Equal(t, `{"servers":{}}`, c.MCPConfig)
+				require.Equal(t, `{"perles-orchestrator":{"url":"http://localhost:9000/mcp"}}`, c.MCPConfig)
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ampCfg := configFromClient(tt.cfg)
+			ampCfg, err := configFromClient(tt.cfg)
+			require.NoError(t, err)
 			tt.validate(t, ampCfg)
 		})
 	}
@@ -1101,3 +1102,6 @@ func TestAmp_SpawnBuilder_NoPromptNoTrailingArg(t *testing.T) {
 	// Last arg should be -x (execute flag, added at end before prompt)
 	require.Equal(t, "-x", lastArg)
 }
+
+// testMCPServers is a coordinator MCP server for configFromClient tests.
+var testMCPServers = []client.MCPServer{{Name: "perles-orchestrator", URL: "http://localhost:9000/mcp"}}

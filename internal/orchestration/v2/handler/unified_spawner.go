@@ -10,6 +10,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt/roles"
@@ -164,16 +165,16 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 		return nil, fmt.Errorf("client is nil for role %s", role)
 	}
 
+	mcpServers, err := mcp.ServersForRole(role, s.port, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build %s MCP servers: %w", role, err)
+	}
+
 	// Generate appropriate config based on role
 	var cfg client.Config
 	switch role {
 	case repository.RoleCoordinator:
 		// Coordinator uses coordinator system prompt and MCP config
-		mcpConfig, err := s.generateCoordinatorMCPConfig()
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate coordinator MCP config: %w", err)
-		}
-
 		// Apply system prompt override or use default
 		var systemPrompt string
 		if opts.SystemPromptOverride != "" {
@@ -209,18 +210,13 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 			BeadsDir:        s.beadsDir,
 			SystemPrompt:    systemPrompt,
 			Prompt:          initialPrompt,
-			MCPConfig:       mcpConfig,
+			MCPServers:      mcpServers,
 			SkipPermissions: true,
 			DisallowedTools: []string{"AskUserQuestion"},
 			Extensions:      extensions,
 		}
 	case repository.RoleObserver:
 		// Observer uses observer-specific system prompt and MCP config
-		mcpConfig, err := s.generateObserverMCPConfig()
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate observer MCP config: %w", err)
-		}
-
 		systemPrompt := roles.ObserverSystemPrompt()
 		initialPrompt := roles.ObserverIdlePrompt()
 
@@ -238,18 +234,13 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 			BeadsDir:        s.beadsDir,
 			SystemPrompt:    systemPrompt,
 			Prompt:          initialPrompt,
-			MCPConfig:       mcpConfig,
+			MCPServers:      mcpServers,
 			SkipPermissions: true,
 			DisallowedTools: []string{"AskUserQuestion"},
 			Extensions:      extensions,
 		}
 	default:
 		// Worker uses role-specific prompts based on AgentType
-		mcpConfig, err := s.generateWorkerMCPConfig(id)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate MCP config: %w", err)
-		}
-
 		// Compose prompts using three-tier resolution:
 		// 1. Base prompts from roles registry (based on AgentType)
 		// 2. Workflow override (if WorkflowConfig.SystemPromptOverride is set)
@@ -262,7 +253,7 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 			BeadsDir:        s.beadsDir,
 			Prompt:          initialPrompt,
 			SystemPrompt:    systemPrompt,
-			MCPConfig:       mcpConfig,
+			MCPServers:      mcpServers,
 			SkipPermissions: true,
 			DisallowedTools: []string{"AskUserQuestion"},
 			Extensions:      extensions,
@@ -293,19 +284,4 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 	proc.Start()
 
 	return proc, nil
-}
-
-// generateCoordinatorMCPConfig returns the appropriate MCP config for the coordinator.
-func (s *UnifiedProcessSpawnerImpl) generateCoordinatorMCPConfig() (string, error) {
-	return coordinatorMCPConfig(client.TypeOf(s.coordinatorClient), s.port)
-}
-
-// generateWorkerMCPConfig returns the appropriate MCP config format for workers based on client type.
-func (s *UnifiedProcessSpawnerImpl) generateWorkerMCPConfig(processID string) (string, error) {
-	return workerMCPConfig(client.TypeOf(s.workerClient), s.port, processID)
-}
-
-// generateObserverMCPConfig returns the appropriate MCP config format for the observer based on client type.
-func (s *UnifiedProcessSpawnerImpl) generateObserverMCPConfig() (string, error) {
-	return observerMCPConfig(client.TypeOf(s.observerClient), s.port)
 }

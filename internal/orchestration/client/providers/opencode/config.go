@@ -19,7 +19,12 @@ type Config struct {
 }
 
 // configFromClient converts a client.Config to an opencode.Config.
-func configFromClient(cfg client.Config) Config {
+func configFromClient(cfg client.Config) (Config, error) {
+	mcpConfig, err := formatMCPServers(cfg.MCPServers)
+	if err != nil {
+		return Config{}, err
+	}
+
 	// OpenCode doesn't have a --append-system-prompt flag, so prefix the prompt
 	prompt := cfg.Prompt
 	if cfg.SystemPrompt != "" {
@@ -34,6 +39,6 @@ func configFromClient(cfg client.Config) Config {
 		SessionID:       cfg.SessionID,
 		SkipPermissions: cfg.SkipPermissions,
 		Timeout:         cfg.Timeout,
-		MCPConfig:       cfg.MCPConfig,
-	}
+		MCPConfig:       mcpConfig,
+	}, nil
 }

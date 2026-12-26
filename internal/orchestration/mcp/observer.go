@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	"github.com/zjrosen/perles/internal/orchestration/fabric/domain"
 	fabricmcp "github.com/zjrosen/perles/internal/orchestration/fabric/mcp"
@@ -27,7 +28,7 @@ func NewObserverServer(observerID string) *ObserverServer {
 	instructions := prompt.ObserverMCPInstructions()
 
 	os := &ObserverServer{
-		Server: NewServer("perles-observer", "1.0.0",
+		Server: NewServer(client.ObserverServerName, "1.0.0",
 			WithInstructions(instructions),
 			WithCallerInfo("observer", observerID),
 		),

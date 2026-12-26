@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 )
@@ -18,11 +19,11 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "basic fields pass through",
 			input: client.Config{
-				WorkDir:   "/work/dir",
-				BeadsDir:  "/path/to/beads",
-				Prompt:    "Hello",
-				Timeout:   5 * time.Minute,
-				MCPConfig: `{"servers":{}}`,
+				WorkDir:    "/work/dir",
+				BeadsDir:   "/path/to/beads",
+				Prompt:     "Hello",
+				Timeout:    5 * time.Minute,
+				MCPServers: testMCPServers,
 			},
 			expected: Config{
 				WorkDir:   "/work/dir",
@@ -30,7 +31,7 @@ func TestConfigFromClient(t *testing.T) {
 				Prompt:    "Hello",
 				Model:     "gemini-3.8-flash", // default model
 				Timeout:   5 * time.Minute,
-				MCPConfig: `{"servers":{}}`,
+				MCPConfig: `{"mcpServers":{"perles-orchestrator":{"httpUrl":"http://localhost:9000/mcp"}}}`,
 			},
 		},
 		{
@@ -109,10 +110,10 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "MCPConfig passed through",
 			input: client.Config{
-				MCPConfig: `{"servers":{"test":{"command":"test-server"}}}`,
+				MCPServers: testMCPServers,
 			},
 			expected: Config{
-				MCPConfig: `{"servers":{"test":{"command":"test-server"}}}`,
+				MCPConfig: `{"mcpServers":{"perles-orchestrator":{"httpUrl":"http://localhost:9000/mcp"}}}`,
 				Model:     "gemini-3.8-flash",
 			},
 		},
@@ -135,7 +136,6 @@ func TestConfigFromClient(t *testing.T) {
 				Model:           "gemini-3.8-flash",
 				SkipPermissions: false,
 				Timeout:         0,
-				MCPConfig:       "",
 			},
 		},
 		{
@@ -156,7 +156,7 @@ func TestConfigFromClient(t *testing.T) {
 				Prompt:          "Build the feature",
 				SystemPrompt:    "You are a Go expert.",
 				Timeout:         10 * time.Minute,
-				MCPConfig:       `{"test":true}`,
+				MCPServers:      testMCPServers,
 				SkipPermissions: true,
 				Extensions: map[string]any{
 					client.ExtGeminiModel: "gemini-2.5-flash",
@@ -168,14 +168,15 @@ func TestConfigFromClient(t *testing.T) {
 				Model:           "gemini-2.5-flash",
 				SkipPermissions: true,
 				Timeout:         10 * time.Minute,
-				MCPConfig:       `{"test":true}`,
+				MCPConfig:       `{"mcpServers":{"perles-orchestrator":{"httpUrl":"http://localhost:9000/mcp"}}}`,
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := configFromClient(tt.input)
+			result, err := configFromClient(tt.input)
+			require.NoError(t, err)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -189,7 +190,8 @@ func TestConfigFromClient_SystemPromptPrepending(t *testing.T) {
 			Prompt:       "User message",
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		// Should be separated by double newline, matching Amp/Codex pattern
 		assert.Equal(t, "System message\n\nUser message", result.Prompt)
@@ -202,7 +204,8 @@ func TestConfigFromClient_ModelDefaulting(t *testing.T) {
 			Prompt: "Test prompt",
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		assert.Equal(t, "gemini-3.8-flash", result.Model)
 	})
@@ -215,7 +218,8 @@ func TestConfigFromClient_ModelDefaulting(t *testing.T) {
 			},
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		assert.Equal(t, "gemini-2.5-flash", result.Model)
 	})
@@ -228,8 +232,12 @@ func TestConfigFromClient_ModelDefaulting(t *testing.T) {
 			},
 		}
 
-		result := configFromClient(cfg)
+		result, err := configFromClient(cfg)
+		require.NoError(t, err)
 
 		assert.Equal(t, "gemini-3.8-flash", result.Model)
 	})
 }
+
+// testMCPServers is a coordinator MCP server for configFromClient tests.
+var testMCPServers = []client.MCPServer{{Name: "perles-orchestrator", URL: "http://localhost:9000/mcp"}}

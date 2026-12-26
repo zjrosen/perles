@@ -29,7 +29,10 @@ func (c *OpenCodeClient) Type() client.ClientType {
 // If cfg.SessionID is set, resumes an existing session.
 // If cfg.SessionID is empty, creates a new session.
 func (c *OpenCodeClient) Spawn(ctx context.Context, cfg client.Config) (client.HeadlessProcess, error) {
-	opencodeCfg := configFromClient(cfg)
+	opencodeCfg, err := configFromClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.SessionID != "" {
 		return Resume(ctx, cfg.SessionID, opencodeCfg)
 	}

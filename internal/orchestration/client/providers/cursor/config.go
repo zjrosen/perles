@@ -21,7 +21,12 @@ type Config struct {
 // configFromClient converts a client.Config to a cursor.Config.
 // Cursor CLI doesn't support --append-system-prompt, so the system prompt
 // is prepended to the main prompt (same pattern as OpenCode).
-func configFromClient(cfg client.Config) Config {
+func configFromClient(cfg client.Config) (Config, error) {
+	mcpConfig, err := formatMCPServers(cfg.MCPServers)
+	if err != nil {
+		return Config{}, err
+	}
+
 	prompt := cfg.Prompt
 	if cfg.SystemPrompt != "" && cfg.Prompt != "" {
 		prompt = cfg.SystemPrompt + "\n\n" + cfg.Prompt
@@ -37,6 +42,6 @@ func configFromClient(cfg client.Config) Config {
 		SessionID:       cfg.SessionID,
 		SkipPermissions: cfg.SkipPermissions,
 		Timeout:         cfg.Timeout,
-		MCPConfig:       cfg.MCPConfig,
-	}
+		MCPConfig:       mcpConfig,
+	}, nil
 }

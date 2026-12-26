@@ -143,66 +143,97 @@ func TestUnifiedProcessSpawner_SpawnProcess_WithAgentType(t *testing.T) {
 	}
 }
 
-func TestUnifiedProcessSpawner_GenerateMCPConfig_HTTP(t *testing.T) {
-	mockClient := mock.NewClient()
-	spawner := &UnifiedProcessSpawnerImpl{
-		workerClient: mockClient,
-		port:         9999,
-		workDir:      "/test",
-	}
-
-	config, err := spawner.generateWorkerMCPConfig("worker-1")
-	require.NoError(t, err)
-	assert.Contains(t, config, "9999")
-	assert.Contains(t, config, "worker-1")
-}
-
-// openCodeMockClient is a mock client that returns ClientOpenCode type.
-type openCodeMockClient struct {
+// typedMockClient is a mock client that reports clientType.
+type typedMockClient struct {
 	*mock.Client
+	clientType client.ClientType
 }
 
-func (c *openCodeMockClient) Type() client.ClientType {
-	return client.ClientOpenCode
+func (c *typedMockClient) Type() client.ClientType {
+	return c.clientType
 }
 
-func TestUnifiedProcessSpawner_GenerateMCPConfig_OpenCode(t *testing.T) {
-	mockClient := &openCodeMockClient{Client: mock.NewClient()}
-	spawner := &UnifiedProcessSpawnerImpl{
-		workerClient: mockClient,
-		port:         9999,
-		workDir:      "/test",
+// TestUnifiedProcessSpawner_MCPServersPerRole pins the role-to-endpoint wiring of the
+// spawn path: whatever the provider, each role's process gets its own MCP server (the
+// provider goldens pin how each provider renders it).
+func TestUnifiedProcessSpawner_MCPServersPerRole(t *testing.T) {
+	roles := []struct {
+		id   string
+		role repository.ProcessRole
+		want []client.MCPServer
+	}{
+		{repository.CoordinatorID, repository.RoleCoordinator,
+			[]client.MCPServer{{Name: "perles-orchestrator", URL: "http://localhost:9999/mcp"}}},
+		{"worker-3", repository.RoleWorker,
+			[]client.MCPServer{{Name: "perles-worker", URL: "http://localhost:9999/worker/worker-3"}}},
+		{repository.ObserverID, repository.RoleObserver,
+			[]client.MCPServer{{Name: "perles-observer", URL: "http://localhost:9999/observer"}}},
 	}
+	clientTypes := []client.ClientType{client.ClientClaude, client.ClientAmp, client.ClientCodex,
+		client.ClientCursor, client.ClientGemini, client.ClientOpenCode}
 
-	config, err := spawner.generateWorkerMCPConfig("worker-1")
-	require.NoError(t, err)
-	// OpenCode format uses {"mcp": {...}} wrapper, not {"mcpServers": {...}}
-	assert.Contains(t, config, `"mcp"`)
-	assert.Contains(t, config, `"perles-worker"`)
-	assert.Contains(t, config, `"type":"remote"`)
-	assert.Contains(t, config, "9999")
-	assert.Contains(t, config, "worker-1")
-	// Should NOT contain mcpServers (that's Claude format)
-	assert.NotContains(t, config, "mcpServers")
+	for _, ct := range clientTypes {
+		for _, r := range roles {
+			t.Run(string(ct)+"/"+string(r.role), func(t *testing.T) {
+				var captured client.Config
+				aiClient := &typedMockClient{Client: mock.NewClient(), clientType: ct}
+				aiClient.SpawnFunc = func(_ context.Context, cfg client.Config) (client.HeadlessProcess, error) {
+					captured = cfg
+					return mock.NewProcess(), nil
+				}
+				spawner := NewUnifiedProcessSpawner(UnifiedSpawnerConfig{
+					CoordinatorClient: aiClient,
+					WorkerClient:      aiClient,
+					ObserverClient:    aiClient,
+					Port:              9999,
+					Submitter:         &mockCommandSubmitter{},
+					EventBus:          pubsub.NewBroker[any](),
+				})
+
+				proc, err := spawner.SpawnProcess(context.Background(), r.id, r.role, SpawnOptions{})
+				require.NoError(t, err)
+				t.Cleanup(proc.Stop)
+				require.Equal(t, r.want, captured.MCPServers)
+			})
+		}
+	}
 }
 
-func TestUnifiedProcessSpawner_GenerateCoordinatorMCPConfig_OpenCode(t *testing.T) {
-	mockClient := &openCodeMockClient{Client: mock.NewClient()}
-	spawner := &UnifiedProcessSpawnerImpl{
-		coordinatorClient: mockClient,
-		port:              9999,
-		workDir:           "/test",
+func TestUnifiedProcessSpawner_InvalidMCPServersFailsSpawn(t *testing.T) {
+	tests := []struct {
+		name    string
+		port    int
+		id      string
+		role    repository.ProcessRole
+		wantErr string
+	}{
+		{"port 0", 0, "worker-1", repository.RoleWorker, "invalid MCP server port 0"},
+		{"empty worker ID", 9999, "", repository.RoleWorker, "worker MCP server needs a process ID"},
+		{"unknown role", 9999, "x", repository.ProcessRole("bogus"), `unknown process role "bogus"`},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spawned := false
+			aiClient := mock.NewClient()
+			aiClient.SpawnFunc = func(context.Context, client.Config) (client.HeadlessProcess, error) {
+				spawned = true
+				return mock.NewProcess(), nil
+			}
+			spawner := NewUnifiedProcessSpawner(UnifiedSpawnerConfig{
+				CoordinatorClient: aiClient,
+				WorkerClient:      aiClient,
+				ObserverClient:    aiClient,
+				Port:              tt.port,
+				Submitter:         &mockCommandSubmitter{},
+				EventBus:          pubsub.NewBroker[any](),
+			})
 
-	config, err := spawner.generateCoordinatorMCPConfig()
-	require.NoError(t, err)
-	// OpenCode format uses {"mcp": {...}} wrapper
-	assert.Contains(t, config, `"mcp"`)
-	assert.Contains(t, config, `"perles-orchestrator"`)
-	assert.Contains(t, config, `"type":"remote"`)
-	assert.Contains(t, config, "9999")
-	// Should NOT contain mcpServers (that's Claude format)
-	assert.NotContains(t, config, "mcpServers")
+			proc, err := spawner.SpawnProcess(context.Background(), tt.id, tt.role, SpawnOptions{})
+			require.ErrorContains(t, err, tt.wantErr)
+			require.Nil(t, proc)
+			require.False(t, spawned, "no process is spawned without its MCP servers")
+		})
+	}
 }
 
 func TestUnifiedProcessSpawner_SpawnCoordinator_UsesSystemPromptOverride(t *testing.T) {

@@ -16,7 +16,7 @@ type Config struct {
 	SandboxMode     string // "read-only", "workspace-write", "danger-full-access"
 	SkipPermissions bool
 	Timeout         time.Duration
-	MCPConfig       string // JSON string for -c flag TOML conversion
+	MCPConfig       []string // TOML values, one -c flag each (mcp_servers.NAME={url="..."})
 }
 
 // configFromClient converts a client.Config to a codex.Config.
@@ -45,6 +45,6 @@ func configFromClient(cfg client.Config) Config {
 		SandboxMode:     sandboxMode,
 		SkipPermissions: cfg.SkipPermissions,
 		Timeout:         cfg.Timeout,
-		MCPConfig:       cfg.MCPConfig,
+		MCPConfig:       formatMCPServers(cfg.MCPServers),
 	}
 }

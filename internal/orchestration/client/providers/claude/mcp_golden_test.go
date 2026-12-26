@@ -8,6 +8,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/claude"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -33,34 +34,21 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		out, err := mcp.GenerateCoordinatorConfigHTTP(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleWorker:
-		out, err := mcp.GenerateWorkerConfigHTTP(port, processID)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleObserver:
-		out, err := mcp.GenerateObserverConfigHTTP(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   "/golden/workdir",
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    "/golden/workdir",
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 
 // mcpOutput returns the --mcp-config argv value.
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
-	args := claude.BuildArgs(claude.ConfigFromClient(cfg))
+	c, err := claude.ConfigFromClient(cfg)
+	require.NoError(t, err)
+	args := claude.BuildArgs(c)
 	return []byte(flagValue(t, args, "--mcp-config"))
 }
 

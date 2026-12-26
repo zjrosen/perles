@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 )
@@ -102,8 +103,8 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "MCPConfig passed through",
 			input: client.Config{
-				Prompt:    "test",
-				MCPConfig: `{"mcpServers":{"perles-orchestrator":{"url":"http://localhost:9000/mcp"}}}`,
+				Prompt:     "test",
+				MCPServers: testMCPServers,
 			},
 			expected: Config{
 				Prompt:    "test",
@@ -117,7 +118,7 @@ func TestConfigFromClient(t *testing.T) {
 				BeadsDir:        "/beads",
 				Prompt:          "Build the feature",
 				SystemPrompt:    "You are a Go expert.",
-				MCPConfig:       `{"mcpServers":{"perles-orchestrator":{"url":"http://localhost:9000/mcp"}}}`,
+				MCPServers:      testMCPServers,
 				Timeout:         10 * time.Minute,
 				SkipPermissions: true,
 				Extensions: map[string]any{
@@ -148,8 +149,12 @@ func TestConfigFromClient(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := configFromClient(tt.input)
+			result, err := configFromClient(tt.input)
+			require.NoError(t, err)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
+
+// testMCPServers is a coordinator MCP server for configFromClient tests.
+var testMCPServers = []client.MCPServer{{Name: "perles-orchestrator", URL: "http://localhost:9000/mcp"}}

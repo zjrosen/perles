@@ -9,6 +9,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/opencode"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -34,27 +35,12 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		out, err := mcp.GenerateCoordinatorConfigOpenCode(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleWorker:
-		out, err := mcp.GenerateWorkerConfigOpenCode(port, processID)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleObserver:
-		out, err := mcp.GenerateObserverConfigOpenCode(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   "/golden/workdir",
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    "/golden/workdir",
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 
@@ -62,8 +48,10 @@ func mcpInputFor(t *testing.T, role string, port int, processID string) client.C
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
 	const prefix = "OPENCODE_CONFIG_CONTENT="
+	c, err := opencode.ConfigFromClient(cfg)
+	require.NoError(t, err)
 	var found []string
-	for _, kv := range opencode.BuildEnv(opencode.ConfigFromClient(cfg)) {
+	for _, kv := range opencode.BuildEnv(c) {
 		if strings.HasPrefix(kv, prefix) {
 			found = append(found, kv)
 		}

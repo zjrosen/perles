@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
-	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt/roles"
@@ -78,6 +77,7 @@ func TestUnifiedSpawner_RecordIdentityFailureDoesNotFailSpawn(t *testing.T) {
 	recorder := &fakeIdentityRecorder{err: errors.New("disk full")}
 	spawner := NewUnifiedProcessSpawner(UnifiedSpawnerConfig{
 		CoordinatorClient: worker,
+		Port:              8080,
 		Submitter:         &mockCommandSubmitter{},
 		EventBus:          pubsub.NewBroker[any](),
 		IdentityRecorder:  recorder,
@@ -94,6 +94,7 @@ func TestUnifiedSpawner_SpawnFailureRecordsNothing(t *testing.T) {
 	recorder := &fakeIdentityRecorder{}
 	spawner := NewUnifiedProcessSpawner(UnifiedSpawnerConfig{
 		CoordinatorClient: worker,
+		Port:              8080,
 		IdentityRecorder:  recorder,
 	})
 
@@ -102,47 +103,9 @@ func TestUnifiedSpawner_SpawnFailureRecordsNothing(t *testing.T) {
 	require.Empty(t, recorder.calls)
 }
 
-func TestSessionProvider_MCPConfigFollowsRecordedClient(t *testing.T) {
-	// The role clients are claude, but each process was recorded with another client:
-	// its MCP config must be in its recorded client's format.
-	registry := process.NewProcessRegistry()
-	claudeClient := &mockHeadlessClient{clientType: client.ClientClaude}
-	provider := NewProcessRegistrySessionProvider(registry, claudeClient, claudeClient, claudeClient, "/w", 8765)
-
-	registry.Register(process.NewDormant(repository.CoordinatorID, repository.RoleCoordinator, "c", nil, nil,
-		process.WithClientType(client.ClientCodex)))
-	registry.Register(process.NewDormant(repository.ObserverID, repository.RoleObserver, "o", nil, nil,
-		process.WithClientType(client.ClientOpenCode)))
-	registry.Register(process.NewDormant("worker-1", repository.RoleWorker, "w", nil, nil,
-		process.WithClientType(client.ClientGemini)))
-	registry.Register(process.NewDormant("worker-2", repository.RoleWorker, "w2", nil, nil)) // nothing recorded
-
-	got, err := provider.GenerateProcessMCPConfig(repository.CoordinatorID)
-	require.NoError(t, err)
-	require.Equal(t, mcp.GenerateCoordinatorConfigCodex(8765), got)
-
-	got, err = provider.GenerateProcessMCPConfig(repository.ObserverID)
-	require.NoError(t, err)
-	want, err := mcp.GenerateObserverConfigOpenCode(8765)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-
-	got, err = provider.GenerateProcessMCPConfig("worker-1")
-	require.NoError(t, err)
-	want, err = mcp.GenerateWorkerConfigGemini(8765, "worker-1")
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-
-	got, err = provider.GenerateProcessMCPConfig("worker-2")
-	require.NoError(t, err)
-	want, err = mcp.GenerateWorkerConfigHTTP(8765, "worker-2")
-	require.NoError(t, err)
-	require.Equal(t, want, got, "no recorded client: the role's (claude) format")
-}
-
 func TestSessionProvider_ClientTypeAndFreshSession(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/w", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/w", 8765)
 	registry.Register(process.NewDormant("worker-1", repository.RoleWorker, "", nil, nil,
 		process.WithClientType(client.ClientCodex), process.WithFreshSession()))
 	registry.Register(process.NewDormant("worker-2", repository.RoleWorker, "ref", nil, nil))
@@ -160,24 +123,6 @@ func TestSessionProvider_ClientTypeAndFreshSession(t *testing.T) {
 	_, err = provider.GetProcessClientType("missing")
 	require.ErrorContains(t, err, "process missing not found")
 	require.False(t, provider.IsFreshSession("missing"))
-}
-
-func TestMCPConfigHelpers_AllClientTypes(t *testing.T) {
-	types := []client.ClientType{"", client.ClientClaude, client.ClientAmp, client.ClientCodex,
-		client.ClientCursor, client.ClientGemini, client.ClientOpenCode}
-	for _, ct := range types {
-		t.Run(string(ct), func(t *testing.T) {
-			c, err := coordinatorMCPConfig(ct, 9000)
-			require.NoError(t, err)
-			require.NotEmpty(t, c)
-			w, err := workerMCPConfig(ct, 9000, "worker-7")
-			require.NoError(t, err)
-			require.Contains(t, w, "worker-7")
-			o, err := observerMCPConfig(ct, 9000)
-			require.NoError(t, err)
-			require.NotEmpty(t, o)
-		})
-	}
 }
 
 func TestFreshSessionSystemPrompt(t *testing.T) {

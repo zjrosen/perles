@@ -8,6 +8,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/codex"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -33,21 +34,12 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		mcpConfig = mcp.GenerateCoordinatorConfigCodex(port)
-	case roleWorker:
-		mcpConfig = mcp.GenerateWorkerConfigCodex(port, processID)
-	case roleObserver:
-		mcpConfig = mcp.GenerateObserverConfigCodex(port)
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   "/golden/workdir",
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    "/golden/workdir",
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 

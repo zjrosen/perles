@@ -236,7 +236,6 @@ func (s *simpleProcessSpawner) SpawnProcess(ctx context.Context, id string, role
 		BeadsDir:        s.beadsDir,
 		SystemPrompt:    s.systemPrompt,
 		Prompt:          s.initialPrompt,
-		MCPConfig:       "", // No MCP tools
 		SkipPermissions: true,
 		DisallowedTools: []string{"AskUserQuestion"},
 		Extensions:      s.provider.Extensions(),
@@ -311,7 +310,6 @@ func (d *simpleMessageDeliverer) Deliver(_ context.Context, processID, content s
 		BeadsDir:        d.beadsDir,
 		SessionID:       sessionID,
 		Prompt:          content,
-		MCPConfig:       "", // No MCP tools for simple chat
 		SkipPermissions: true,
 		DisallowedTools: []string{"AskUserQuestion"},
 		Extensions:      d.provider.Extensions(),

@@ -496,7 +496,7 @@ func registerHandlers(
 
 	// MessageDeliverer for delivering messages to processes via session resume
 	// Uses role-based client selection (coordinator vs worker vs observer)
-	sessionProvider := handler.NewProcessRegistrySessionProvider(processRegistry, coordinatorClient, workerClient, observerClient, workDir, port)
+	sessionProvider := handler.NewProcessRegistrySessionProvider(processRegistry, workDir, port)
 
 	messageDeliverer := integration.NewProcessSessionDeliverer(
 		sessionProvider,

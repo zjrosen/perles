@@ -17,12 +17,12 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "basic fields pass through",
 			input: client.Config{
-				WorkDir:   "/work/dir",
-				BeadsDir:  "/path/to/beads",
-				Prompt:    "Hello",
-				SessionID: "session-123",
-				Timeout:   5 * time.Minute,
-				MCPConfig: `{"servers":{}}`,
+				WorkDir:    "/work/dir",
+				BeadsDir:   "/path/to/beads",
+				Prompt:     "Hello",
+				SessionID:  "session-123",
+				Timeout:    5 * time.Minute,
+				MCPServers: testMCPServers,
 			},
 			expected: Config{
 				WorkDir:   "/work/dir",
@@ -31,7 +31,7 @@ func TestConfigFromClient(t *testing.T) {
 				SessionID: "session-123",
 				Model:     "gpt-6-sol", // default model
 				Timeout:   5 * time.Minute,
-				MCPConfig: `{"servers":{}}`,
+				MCPConfig: []string{`mcp_servers.perles-orchestrator={url="http://localhost:9000/mcp"}`},
 			},
 		},
 		{
@@ -138,10 +138,10 @@ func TestConfigFromClient(t *testing.T) {
 		{
 			name: "MCPConfig passed through",
 			input: client.Config{
-				MCPConfig: `{"servers":{"test":{"command":"test-server"}}}`,
+				MCPServers: testMCPServers,
 			},
 			expected: Config{
-				MCPConfig: `{"servers":{"test":{"command":"test-server"}}}`,
+				MCPConfig: []string{`mcp_servers.perles-orchestrator={url="http://localhost:9000/mcp"}`},
 				Model:     "gpt-6-sol",
 			},
 		},
@@ -156,7 +156,6 @@ func TestConfigFromClient(t *testing.T) {
 				SandboxMode:     "",
 				SkipPermissions: false,
 				Timeout:         0,
-				MCPConfig:       "",
 			},
 		},
 		{
@@ -178,7 +177,7 @@ func TestConfigFromClient(t *testing.T) {
 				SystemPrompt:    "You are a Go expert.",
 				SessionID:       "sess-456",
 				Timeout:         10 * time.Minute,
-				MCPConfig:       `{"test":true}`,
+				MCPServers:      testMCPServers,
 				SkipPermissions: false,
 				Extensions: map[string]any{
 					client.ExtCodexModel:   "o3",
@@ -193,7 +192,7 @@ func TestConfigFromClient(t *testing.T) {
 				SandboxMode:     "workspace-write",
 				SkipPermissions: false,
 				Timeout:         10 * time.Minute,
-				MCPConfig:       `{"test":true}`,
+				MCPConfig:       []string{`mcp_servers.perles-orchestrator={url="http://localhost:9000/mcp"}`},
 			},
 		},
 	}
@@ -247,3 +246,6 @@ func TestConfigFromClient_SandboxModeLogic(t *testing.T) {
 		assert.Equal(t, "danger-full-access", result.SandboxMode)
 	})
 }
+
+// testMCPServers is a coordinator MCP server for configFromClient tests.
+var testMCPServers = []client.MCPServer{{Name: "perles-orchestrator", URL: "http://localhost:9000/mcp"}}

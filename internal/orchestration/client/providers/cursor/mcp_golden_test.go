@@ -10,6 +10,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/cursor"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -35,34 +36,20 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		out, err := mcp.GenerateCoordinatorConfigCursor(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleWorker:
-		out, err := mcp.GenerateWorkerConfigCursor(port, processID)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleObserver:
-		out, err := mcp.GenerateObserverConfigCursor(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   t.TempDir(),
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    t.TempDir(),
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 
 // mcpOutput returns the bytes of {workDir}/.cursor/mcp.json (cursor-agent takes no MCP flag, only --approve-mcps).
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
-	c := cursor.ConfigFromClient(cfg)
+	c, err := cursor.ConfigFromClient(cfg)
+	require.NoError(t, err)
 	// spawnProcess writes the file from these two fields before it starts cursor-agent.
 	require.NoError(t, cursor.WriteMCPConfigFile(c.WorkDir, c.MCPConfig))
 	require.Contains(t, cursor.BuildArgs(c), "--approve-mcps")

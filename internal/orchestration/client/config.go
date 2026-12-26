@@ -21,9 +21,9 @@ type Config struct {
 	// How this is applied is provider-specific (e.g., --append-system-prompt for Claude).
 	SystemPrompt string
 
-	// MCPConfig is the MCP server configuration as a JSON string.
-	// Used to configure MCP servers for the AI process.
-	MCPConfig string
+	// MCPServers are the MCP servers the AI process connects to. Each provider renders them
+	// in its own format (flag, env var or file); empty means no MCP servers.
+	MCPServers []MCPServer
 
 	// SessionID is the session identifier for resume operations.
 	// How this is interpreted is provider-specific.
@@ -46,6 +46,24 @@ type Config struct {
 	// Extensions holds provider-specific configuration.
 	// Use the Ext* constants for standard keys.
 	Extensions map[string]any
+}
+
+// Perles MCP server names. An agent's MCP tool names are qualified with them
+// (e.g. mcp__perles-worker__fabric_send), so they are part of the prompt contract.
+const (
+	CoordinatorServerName = "perles-orchestrator"
+	WorkerServerName      = "perles-worker"
+	ObserverServerName    = "perles-observer"
+)
+
+// MCPServer is one HTTP MCP server endpoint.
+type MCPServer struct {
+	// Name is the server name, which the agent's MCP tool names are qualified with.
+	Name string
+	// URL is the server's streamable HTTP endpoint.
+	URL string
+	// Headers are extra HTTP headers sent to the server (optional).
+	Headers map[string]string
 }
 
 // Extension keys for provider-specific configuration.

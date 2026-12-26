@@ -15,7 +15,6 @@ import (
 	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/amp"
 	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/codex"
 	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/gemini"
-	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/session"
 	v2 "github.com/zjrosen/perles/internal/orchestration/v2"
 	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
@@ -130,7 +129,7 @@ func coldRestore(t *testing.T, sessionDir string, configured client.ClientType) 
 func newD16Deliverer(registry *process.ProcessRegistry, clients d16Clients, configured client.ClientType) *integration.ProcessSessionDeliverer {
 	roleClient := clients[configured]
 	return integration.NewProcessSessionDeliverer(
-		handler.NewProcessRegistrySessionProvider(registry, roleClient, roleClient, roleClient, "/work", 9999),
+		handler.NewProcessRegistrySessionProvider(registry, "/work", 9999),
 		roleClient, roleClient, roleClient,
 		noopResumer{},
 		nil, nil, nil,
@@ -189,8 +188,9 @@ func TestColdResume_D16_ChangedRoleConfigResumesWithRecordedClients(t *testing.T
 	require.Equal(t, []string{"gemini-observer-ref"}, refs(client.ClientGemini))
 	require.Equal(t, []string{"codex-w1-ref", "codex-w2-ref"}, refs(client.ClientCodex))
 
-	// The MCP config is in the recorded client's format, not the configured client's.
-	require.Equal(t, mcp.GenerateWorkerConfigCodex(9999, "worker-1"), clients[client.ClientCodex].spawned()[0].MCPConfig)
+	// The recorded client gets the process's MCP servers and renders them in its own format.
+	require.Equal(t, []client.MCPServer{{Name: client.WorkerServerName, URL: "http://localhost:9999/worker/worker-1"}},
+		clients[client.ClientCodex].spawned()[0].MCPServers)
 }
 
 func TestColdResume_D16_UnavailableRecordedClientStartsFreshSession(t *testing.T) {

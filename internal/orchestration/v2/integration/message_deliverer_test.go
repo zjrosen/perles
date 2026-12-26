@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,12 +14,15 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/client"
 )
 
+// testMCPServers are the MCP servers the mock session providers return.
+var testMCPServers = []client.MCPServer{{Name: "perles-worker", URL: "http://localhost:1/worker/w"}}
+
 // mockSessionProvider implements SessionProvider for testing.
 type mockSessionProvider struct {
 	sessionID     string
 	sessionErr    error
-	mcpConfig     string
-	mcpConfigErr  error
+	mcpServers    []client.MCPServer
+	mcpServersErr error
 	workDir       string
 	clientType    client.ClientType
 	clientTypeErr error
@@ -37,8 +41,8 @@ func (m *mockSessionProvider) GetProcessSessionID(processID string) (string, err
 	return m.sessionID, m.sessionErr
 }
 
-func (m *mockSessionProvider) GenerateProcessMCPConfig(processID string) (string, error) {
-	return m.mcpConfig, m.mcpConfigErr
+func (m *mockSessionProvider) ProcessMCPServers(processID string) ([]client.MCPServer, error) {
+	return m.mcpServers, m.mcpServersErr
 }
 
 func (m *mockSessionProvider) GetWorkDir() string {
@@ -47,10 +51,10 @@ func (m *mockSessionProvider) GetWorkDir() string {
 
 // slowMockSessionProvider implements SessionProvider with configurable delays for timeout testing.
 type slowMockSessionProvider struct {
-	sessionID string
-	mcpConfig string
-	workDir   string
-	delay     time.Duration
+	sessionID  string
+	mcpServers []client.MCPServer
+	workDir    string
+	delay      time.Duration
 }
 
 func (m *slowMockSessionProvider) GetProcessSessionID(processID string) (string, error) {
@@ -58,8 +62,8 @@ func (m *slowMockSessionProvider) GetProcessSessionID(processID string) (string,
 	return m.sessionID, nil
 }
 
-func (m *slowMockSessionProvider) GenerateProcessMCPConfig(processID string) (string, error) {
-	return m.mcpConfig, nil
+func (m *slowMockSessionProvider) ProcessMCPServers(processID string) ([]client.MCPServer, error) {
+	return m.mcpServers, nil
 }
 
 func (m *slowMockSessionProvider) GetWorkDir() string {
@@ -152,9 +156,9 @@ func (m *mockProcessResumer) ResumeProcess(processID string, proc client.Headles
 func TestProcessSessionDeliverer_Deliver_Success(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{"servers":[]}`,
-		workDir:   "/test/workdir",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test/workdir",
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -165,7 +169,7 @@ func TestProcessSessionDeliverer_Deliver_Success(t *testing.T) {
 	mockClient.On("Spawn", mock.Anything, mock.MatchedBy(func(cfg client.Config) bool {
 		return cfg.SessionID == "session-123" &&
 			cfg.WorkDir == "/test/workdir" &&
-			cfg.MCPConfig == `{"servers":[]}` &&
+			reflect.DeepEqual(cfg.MCPServers, testMCPServers) &&
 			cfg.Prompt == "Hello worker!" &&
 			cfg.SkipPermissions == true
 	})).Return(mockProc, nil)
@@ -239,11 +243,11 @@ func TestProcessSessionDeliverer_Deliver_EmptySessionID(t *testing.T) {
 	assert.Contains(t, err.Error(), "has no session ID")
 }
 
-func TestProcessSessionDeliverer_Deliver_MCPConfigError(t *testing.T) {
+func TestProcessSessionDeliverer_Deliver_MCPServersError(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID:    "session-123",
-		mcpConfigErr: errors.New("config generation failed"),
+		sessionID:     "session-123",
+		mcpServersErr: errors.New("invalid MCP server port 0"),
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -259,15 +263,16 @@ func TestProcessSessionDeliverer_Deliver_MCPConfigError(t *testing.T) {
 
 	// Assert
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to generate MCP config")
+	assert.Contains(t, err.Error(), "failed to build MCP servers for process worker-1: invalid MCP server port 0")
+	mockClient.AssertNotCalled(t, "Spawn", mock.Anything, mock.Anything)
 }
 
 func TestProcessSessionDeliverer_Deliver_SpawnError(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{}`,
-		workDir:   "/test",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test",
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -292,9 +297,9 @@ func TestProcessSessionDeliverer_Deliver_SpawnError(t *testing.T) {
 func TestProcessSessionDeliverer_Deliver_ResumeProcessError(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{}`,
-		workDir:   "/test",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test",
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -326,9 +331,9 @@ func TestProcessSessionDeliverer_Deliver_ResumeProcessError(t *testing.T) {
 func TestProcessSessionDeliverer_Deliver_ContextCancellation(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{}`,
-		workDir:   "/test",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test",
 	}
 
 	// Note: We don't need to set up mockClient.On("Spawn") because
@@ -358,10 +363,10 @@ func TestProcessSessionDeliverer_Deliver_ContextCancellation(t *testing.T) {
 func TestProcessSessionDeliverer_Deliver_Timeout(t *testing.T) {
 	// Setup - use a slow session provider to trigger timeout
 	slowSessionProvider := &slowMockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{}`,
-		workDir:   "/test",
-		delay:     100 * time.Millisecond, // Delay longer than timeout
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test",
+		delay:      100 * time.Millisecond, // Delay longer than timeout
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -405,9 +410,9 @@ func TestDefaultDeliveryTimeout(t *testing.T) {
 func TestProcessSessionDeliverer_Deliver_PassesExtensions(t *testing.T) {
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{"servers":[]}`,
-		workDir:   "/test/workdir",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test/workdir",
 	}
 
 	mockClient := &mockHeadlessClient{}
@@ -467,9 +472,9 @@ func TestProcessSessionDeliverer_Deliver_ExtensionsDefensiveCopy(t *testing.T) {
 
 	// Setup
 	sessionProvider := &mockSessionProvider{
-		sessionID: "session-123",
-		mcpConfig: `{}`,
-		workDir:   "/test",
+		sessionID:  "session-123",
+		mcpServers: testMCPServers,
+		workDir:    "/test",
 	}
 
 	mockClient := &mockHeadlessClient{}

@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 )
 
-// mcpFileConfig mirrors the mcp.MCPConfig structure for reading/writing .cursor/mcp.json.
-// We use a local type to avoid import cycles with the mcp package.
+// mcpFileConfig is the mcpServers part of .cursor/mcp.json, read and written by the merge.
 type mcpFileConfig struct {
 	MCPServers map[string]json.RawMessage `json:"mcpServers"` //nolint:tagliatelle // Cursor's mcp.json uses camelCase
 }

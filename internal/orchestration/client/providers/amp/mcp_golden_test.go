@@ -8,6 +8,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/amp"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -33,37 +34,24 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		out, err := mcp.GenerateCoordinatorConfigAmp(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleWorker:
-		out, err := mcp.GenerateWorkerConfigAmp(port, processID)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleObserver:
-		out, err := mcp.GenerateObserverConfigAmp(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   "/golden/workdir",
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    "/golden/workdir",
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 
 // mcpOutput returns the --mcp-config argv value.
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
-	args := amp.BuildArgs(amp.ConfigFromClient(cfg), false)
+	c, err := amp.ConfigFromClient(cfg)
+	require.NoError(t, err)
+	args := amp.BuildArgs(c, false)
 	value := flagValue(t, args, "--mcp-config")
 	// A resumed thread (threads continue) passes the same flag value.
-	resumeCfg := amp.ConfigFromClient(cfg)
+	resumeCfg := c
 	resumeCfg.ThreadID = "T-golden"
 	require.Equal(t, value, flagValue(t, amp.BuildArgs(resumeCfg, true), "--mcp-config"))
 	return []byte(value)

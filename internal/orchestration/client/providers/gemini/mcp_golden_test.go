@@ -10,6 +10,7 @@ import (
 
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/client/providers/gemini"
+	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
 )
 
@@ -35,34 +36,21 @@ const (
 // from an MCP server on port. Only this helper knows how the MCP config is produced.
 func mcpInputFor(t *testing.T, role string, port int, processID string) client.Config {
 	t.Helper()
-	var mcpConfig string
-	switch role {
-	case roleCoordinator:
-		out, err := mcp.GenerateCoordinatorConfigGemini(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleWorker:
-		out, err := mcp.GenerateWorkerConfigGemini(port, processID)
-		require.NoError(t, err)
-		mcpConfig = out
-	case roleObserver:
-		out, err := mcp.GenerateObserverConfigGemini(port)
-		require.NoError(t, err)
-		mcpConfig = out
-	default:
-		t.Fatalf("unknown role %q", role)
-	}
+	servers, err := mcp.ServersForRole(events.ProcessRole(role), port, processID)
+	require.NoError(t, err)
 	return client.Config{
-		WorkDir:   t.TempDir(),
-		Prompt:    "golden prompt",
-		MCPConfig: mcpConfig,
+		WorkDir:    t.TempDir(),
+		Prompt:     "golden prompt",
+		MCPServers: servers,
 	}
 }
 
 // mcpOutput returns the bytes of {workDir}/.gemini/settings.json.
 func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
-	require.NoError(t, gemini.SetupMCPConfig(gemini.ConfigFromClient(cfg)))
+	c, err := gemini.ConfigFromClient(cfg)
+	require.NoError(t, err)
+	require.NoError(t, gemini.SetupMCPConfig(c))
 	data, err := os.ReadFile(filepath.Join(cfg.WorkDir, ".gemini", "settings.json"))
 	require.NoError(t, err)
 	return data

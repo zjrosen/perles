@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/fabric"
 	fabricmcp "github.com/zjrosen/perles/internal/orchestration/fabric/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/v2/adapter"
@@ -55,7 +56,7 @@ func NewCoordinatorServerWithV2Adapter(
 	v2Adapter *adapter.V2Adapter,
 ) *CoordinatorServer {
 	cs := &CoordinatorServer{
-		Server:        NewServer("perles-orchestrator", "1.0.0", WithInstructions(coordinatorInstructions)),
+		Server:        NewServer(client.CoordinatorServerName, "1.0.0", WithInstructions(coordinatorInstructions)),
 		workDir:       workDir,
 		port:          port,
 		beadsExecutor: beadsExec,

@@ -12,16 +12,14 @@ import (
 
 func TestProcessRegistrySessionProvider_New(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientClaude}
-
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/work/dir", 8765)
 
 	require.NotNil(t, provider)
 }
 
 func TestProcessRegistrySessionProvider_GetProcessSessionID(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/work/dir", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/work/dir", 8765)
 
 	// Create a mock headless process and wrap it in a Process
 	mockProc := newMockHeadlessProcess("session-ref")
@@ -38,7 +36,7 @@ func TestProcessRegistrySessionProvider_GetProcessSessionID(t *testing.T) {
 
 func TestProcessRegistrySessionProvider_GetProcessSessionID_NotFound(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/work/dir", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/work/dir", 8765)
 
 	sessionID, err := provider.GetProcessSessionID("nonexistent")
 	require.Error(t, err)
@@ -48,7 +46,7 @@ func TestProcessRegistrySessionProvider_GetProcessSessionID_NotFound(t *testing.
 
 func TestProcessRegistrySessionProvider_GetProcessSessionID_EmptyID(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/work/dir", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/work/dir", 8765)
 
 	sessionID, err := provider.GetProcessSessionID("")
 	require.Error(t, err)
@@ -56,108 +54,44 @@ func TestProcessRegistrySessionProvider_GetProcessSessionID_EmptyID(t *testing.T
 	require.Empty(t, sessionID)
 }
 
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Worker_HTTP(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientClaude}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 8765)
+func TestProcessRegistrySessionProvider_ProcessMCPServers(t *testing.T) {
+	provider := NewProcessRegistrySessionProvider(process.NewProcessRegistry(), "/work/dir", 9999)
 
-	config, err := provider.GenerateProcessMCPConfig("worker-1")
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:8765/worker/worker-1")
-	require.Contains(t, config, "perles-worker")
-	require.Contains(t, config, "mcpServers") // Claude format includes mcpServers wrapper
+	tests := []struct {
+		processID string
+		want      client.MCPServer
+	}{
+		{repository.CoordinatorID, client.MCPServer{Name: "perles-orchestrator", URL: "http://localhost:9999/mcp"}},
+		{repository.ObserverID, client.MCPServer{Name: "perles-observer", URL: "http://localhost:9999/observer"}},
+		{"worker-2", client.MCPServer{Name: "perles-worker", URL: "http://localhost:9999/worker/worker-2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.processID, func(t *testing.T) {
+			servers, err := provider.ProcessMCPServers(tt.processID)
+			require.NoError(t, err)
+			require.Equal(t, []client.MCPServer{tt.want}, servers)
+		})
+	}
 }
 
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Worker_Amp(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientAmp}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 9999)
+func TestProcessRegistrySessionProvider_ProcessMCPServers_InvalidPort(t *testing.T) {
+	provider := NewProcessRegistrySessionProvider(process.NewProcessRegistry(), "/work/dir", 0)
 
-	config, err := provider.GenerateProcessMCPConfig("worker-2")
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:9999/worker/worker-2")
-	require.Contains(t, config, "perles-worker")
-	// Amp format doesn't have mcpServers wrapper
-	require.NotContains(t, config, "mcpServers")
-}
-
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Coordinator_HTTP(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientClaude}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 8765)
-
-	// Use the well-known coordinator ID
-	config, err := provider.GenerateProcessMCPConfig(repository.CoordinatorID)
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:8765/mcp")
-	require.Contains(t, config, "perles-orchestrator") // Coordinator server name
-	require.Contains(t, config, "mcpServers")          // Claude format includes mcpServers wrapper
-}
-
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Coordinator_Amp(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientAmp}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 9999)
-
-	config, err := provider.GenerateProcessMCPConfig(repository.CoordinatorID)
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:9999/mcp")
-	require.Contains(t, config, "perles-orchestrator") // Coordinator server name
-	// Amp format doesn't have mcpServers wrapper
-	require.NotContains(t, config, "mcpServers")
-}
-
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Observer_HTTP(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientClaude}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 8765)
-
-	// Use the well-known observer ID
-	config, err := provider.GenerateProcessMCPConfig(repository.ObserverID)
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:8765/observer")
-	require.Contains(t, config, "perles-observer") // Observer server name
-	require.Contains(t, config, "mcpServers")      // Claude format includes mcpServers wrapper
-	// Ensure it's NOT pointing to worker endpoint (this was the bug!)
-	require.NotContains(t, config, "/worker/")
-}
-
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_Observer_Amp(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientAmp}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/work/dir", 9999)
-
-	config, err := provider.GenerateProcessMCPConfig(repository.ObserverID)
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:9999/observer")
-	require.Contains(t, config, "perles-observer")
-	// Amp format doesn't have mcpServers wrapper
-	require.NotContains(t, config, "mcpServers")
-	// Ensure it's NOT pointing to worker endpoint
-	require.NotContains(t, config, "/worker/")
-}
-
-func TestProcessRegistrySessionProvider_GenerateProcessMCPConfig_NilClient(t *testing.T) {
-	registry := process.NewProcessRegistry()
-	// nil client should default to HTTP format
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/work/dir", 8765)
-
-	config, err := provider.GenerateProcessMCPConfig("worker-1")
-	require.NoError(t, err)
-	require.Contains(t, config, "http://localhost:8765/worker/worker-1")
-	require.Contains(t, config, "mcpServers") // Default is Claude/HTTP format
+	servers, err := provider.ProcessMCPServers("worker-1")
+	require.ErrorContains(t, err, "invalid MCP server port 0")
+	require.Nil(t, servers)
 }
 
 func TestProcessRegistrySessionProvider_GetWorkDir(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/my/work/dir", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/my/work/dir", 8765)
 
 	require.Equal(t, "/my/work/dir", provider.GetWorkDir())
 }
 
 func TestProcessRegistrySessionProvider_GetWorkDir_Empty(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "", 8765)
 
 	require.Equal(t, "", provider.GetWorkDir())
 }
@@ -166,12 +100,12 @@ func TestProcessRegistrySessionProvider_GetWorkDir_Empty(t *testing.T) {
 // by checking it has all the required methods via a local interface definition.
 func TestProcessRegistrySessionProvider_ImplementsSessionProvider(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	provider := NewProcessRegistrySessionProvider(registry, nil, nil, nil, "/work", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/work", 8765)
 
 	// Define a local interface matching the integration.SessionProvider
 	type SessionProvider interface {
 		GetProcessSessionID(processID string) (string, error)
-		GenerateProcessMCPConfig(processID string) (string, error)
+		ProcessMCPServers(processID string) ([]client.MCPServer, error)
 		GetWorkDir() string
 	}
 
@@ -182,8 +116,7 @@ func TestProcessRegistrySessionProvider_ImplementsSessionProvider(t *testing.T) 
 
 func TestProcessRegistrySessionProvider_SessionCorrectlyWrapsProcess(t *testing.T) {
 	registry := process.NewProcessRegistry()
-	aiClient := &mockHeadlessClient{clientType: client.ClientClaude}
-	provider := NewProcessRegistrySessionProvider(registry, aiClient, aiClient, aiClient, "/project", 8765)
+	provider := NewProcessRegistrySessionProvider(registry, "/project", 8765)
 
 	// Create and register a process
 	mockProc := newMockHeadlessProcess("session-ref")
@@ -196,10 +129,10 @@ func TestProcessRegistrySessionProvider_SessionCorrectlyWrapsProcess(t *testing.
 	// Session ID is empty initially (would be set by init event)
 	require.Empty(t, sessionID)
 
-	// MCP config should work regardless of session ID
-	config, err := provider.GenerateProcessMCPConfig("worker-session-test")
+	// MCP servers should work regardless of session ID
+	servers, err := provider.ProcessMCPServers("worker-session-test")
 	require.NoError(t, err)
-	require.Contains(t, config, "worker-session-test")
+	require.Equal(t, []client.MCPServer{{Name: "perles-worker", URL: "http://localhost:8765/worker/worker-session-test"}}, servers)
 
 	// Work dir should be consistent
 	require.Equal(t, "/project", provider.GetWorkDir())

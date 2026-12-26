@@ -583,6 +583,12 @@ The observer (`orchestration/mcp/observer.go`) gets `fabric_inbox`, `fabric_hist
 `fabric_subscribe`, `fabric_ack`, `fabric_attach` and `fabric_react`, plus `fabric_send` restricted to
 `#observer` and `fabric_reply` restricted to `#observer` threads.
 
+Each process reaches its endpoint (`/mcp`, `/worker/<id>` or `/observer` on the perles HTTP MCP server)
+through `mcp.ServersForRole` (`orchestration/mcp/endpoints.go`), which fills `client.Config.MCPServers`
+for the spawner and the message deliverer. Each provider renders those servers in its own format
+(`formatMCPServers` in `client/providers/<name>/mcp.go`), and the `testdata/TestMCPGolden/` goldens pin
+the bytes.
+
 ### Workflow Templates
 
 There are two kinds of workflow templates:

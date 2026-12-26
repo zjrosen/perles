@@ -29,7 +29,10 @@ func (c *CursorClient) Type() client.ClientType {
 // If cfg.SessionID is set, resumes an existing session.
 // If cfg.SessionID is empty, creates a new session.
 func (c *CursorClient) Spawn(ctx context.Context, cfg client.Config) (client.HeadlessProcess, error) {
-	cursorCfg := configFromClient(cfg)
+	cursorCfg, err := configFromClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.SessionID != "" {
 		return Resume(ctx, cfg.SessionID, cursorCfg)
 	}

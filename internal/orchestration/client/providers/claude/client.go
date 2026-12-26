@@ -29,7 +29,10 @@ func (c *ClaudeClient) Type() client.ClientType {
 // If cfg.SessionID is set, resumes an existing session.
 // If cfg.SessionID is empty, creates a new session.
 func (c *ClaudeClient) Spawn(ctx context.Context, cfg client.Config) (client.HeadlessProcess, error) {
-	claudeCfg := configFromClient(cfg)
+	claudeCfg, err := configFromClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.SessionID != "" {
 		return ResumeWithConfig(ctx, cfg.SessionID, claudeCfg)
 	}
@@ -37,7 +40,12 @@ func (c *ClaudeClient) Spawn(ctx context.Context, cfg client.Config) (client.Hea
 }
 
 // configFromClient converts a client.Config to a claude.Config.
-func configFromClient(cfg client.Config) Config {
+func configFromClient(cfg client.Config) (Config, error) {
+	mcpConfig, err := formatMCPServers(cfg.MCPServers)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return Config{
 		WorkDir:            cfg.WorkDir,
 		BeadsDir:           cfg.BeadsDir,
@@ -49,9 +57,9 @@ func configFromClient(cfg client.Config) Config {
 		DisallowedTools:    cfg.DisallowedTools,
 		SkipPermissions:    cfg.SkipPermissions,
 		Timeout:            cfg.Timeout,
-		MCPConfig:          cfg.MCPConfig,
+		MCPConfig:          mcpConfig,
 		Env:                cfg.ClaudeEnv(),
-	}
+	}, nil
 }
 
 // Ensure ClaudeClient implements client.HeadlessClient at compile time.
