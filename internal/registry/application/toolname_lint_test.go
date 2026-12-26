@@ -1,16 +1,67 @@
 package registry
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/zjrosen/perles/internal/log"
 )
+
+// TestMain initializes the process-wide logger once for this package, so tests can
+// subscribe to it with log.NewListener (log.Init only takes effect once per process).
+func TestMain(m *testing.M) {
+	os.Exit(runWithLogger(m))
+}
+
+func runWithLogger(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "registry-test-log")
+	if err != nil {
+		panic(err)
+	}
+	cleanup, err := log.Init(filepath.Join(dir, "debug.log"))
+	if err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	cleanup() // close the log file first so Windows can remove the directory
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "remove test log dir: %v\n", err)
+	}
+	return code
+}
+
+// collectLogUntil subscribes to the logger, runs fn, then logs a sentinel and returns every
+// entry logged before it, so the caller sees all of fn's output and nothing is left unread.
+func collectLogUntil(t *testing.T, fn func()) []string {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	listener := log.NewListener(ctx)
+	require.NotNil(t, listener, "logger not initialized")
+
+	fn()
+	sentinel := "collectLogUntil sentinel " + t.Name()
+	log.Info(log.CatConfig, sentinel)
+
+	var entries []string
+	for {
+		event, ok := listener.Listen()().(log.LogEvent)
+		require.True(t, ok, "timed out waiting for log sentinel")
+		if strings.Contains(event.Payload, sentinel) {
+			return entries
+		}
+		entries = append(entries, event.Payload)
+	}
+}
 
 // writeUserWorkflow writes ~/.perles/workflows/<dir>/template.yaml (key = dir) plus the
 // given template files under baseDir.
@@ -32,14 +83,7 @@ func writeUserWorkflow(t *testing.T, baseDir, dir, yamlTail string, files map[st
 	}
 }
 
-// TestNewRegistryService_WarnsOnUnknownTools is the only test in this package that calls
-// log.Init (it initializes the process-wide logger once), so every lint case runs here.
 func TestNewRegistryService_WarnsOnUnknownTools(t *testing.T) {
-	logPath := filepath.Join(t.TempDir(), "debug.log")
-	cleanup, err := log.Init(logPath)
-	require.NoError(t, err)
-	t.Cleanup(cleanup) // runs before t.TempDir removal, so Windows can delete the file
-
 	userDir := t.TempDir()
 	writeUserWorkflow(t, userDir, "unknown-tool", `    system_prompt: "coordinator.md"
     nodes:
@@ -77,8 +121,12 @@ func TestNewRegistryService_WarnsOnUnknownTools(t *testing.T) {
 		"workflows/builtin/builtin-step1.md": &fstest.MapFile{Data: []byte("query_builtin_only\n")},
 	}
 
-	svc, err := NewRegistryService(builtinFS, nil, userDir)
-	require.NoError(t, err)
+	var svc *RegistryService
+	entries := collectLogUntil(t, func() {
+		var err error
+		svc, err = NewRegistryService(builtinFS, nil, userDir)
+		require.NoError(t, err)
+	})
 
 	// Every workflow still loads.
 	for _, key := range []string{"unknown-tool", "real-tools", "builtin-wf"} {
@@ -86,12 +134,10 @@ func TestNewRegistryService_WarnsOnUnknownTools(t *testing.T) {
 		require.NoError(t, err, key)
 	}
 
-	data, err := os.ReadFile(logPath)
-	require.NoError(t, err)
 	var warnings []string
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, "workflow template names unknown tools") {
-			warnings = append(warnings, line)
+	for _, entry := range entries {
+		if strings.Contains(entry, "workflow template names unknown tools") {
+			warnings = append(warnings, entry)
 		}
 	}
 
@@ -102,6 +148,7 @@ func TestNewRegistryService_WarnsOnUnknownTools(t *testing.T) {
 		require.Contains(t, w, "[WARN]")
 		require.Contains(t, w, "key=unknown-tool")
 	}
-	require.Contains(t, string(data), "template=workflows/unknown-tool/coordinator.md tools=query_workflow_state")
-	require.Contains(t, string(data), "template=workflows/unknown-tool/step1.md tools=notifiy_user")
+	all := strings.Join(warnings, "")
+	require.Contains(t, all, "template=workflows/unknown-tool/coordinator.md tools=query_workflow_state")
+	require.Contains(t, all, "template=workflows/unknown-tool/step1.md tools=notifiy_user")
 }

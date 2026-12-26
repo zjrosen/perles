@@ -10,6 +10,7 @@ import (
 
 	"github.com/zjrosen/perles/communityworkflows"
 	"github.com/zjrosen/perles/internal/orchestration/mcp"
+	"github.com/zjrosen/perles/internal/orchestration/workflow"
 )
 
 // unknownToolsInFS returns, per file, the tool-like words in every workflow template
@@ -45,6 +46,8 @@ func TestTemplates_NameOnlyRealTools(t *testing.T) {
 	sources := map[string]fs.FS{
 		"built-in":  RegistryFS(),
 		"community": communityworkflows.RegistryFS(),
+		// Chat panel (and target_mode: orchestration) markdown workflows.
+		"chat-panel": workflow.BuiltinTemplatesFS(),
 	}
 	for name, fsys := range sources {
 		t.Run(name, func(t *testing.T) {
