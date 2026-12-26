@@ -141,9 +141,12 @@ func (p *Process) Start() {
 // Stop cancels the event loop context and waits for it to finish.
 // This is useful for graceful shutdown. Safe to call multiple times.
 func (p *Process) Stop() {
-	// Get proc reference under lock to terminate the AI subprocess
+	// Snapshot proc, cancel and eventDone under the lock: Resume replaces all three on the
+	// processor goroutine, and Stop runs from shutdown on another one (perles-042).
 	p.mu.Lock()
 	proc := p.proc
+	cancel := p.cancel
+	eventDone := p.eventDone
 	p.mu.Unlock()
 
 	// Kill the AI subprocess first - this closes its Events() channel
@@ -152,8 +155,8 @@ func (p *Process) Stop() {
 	}
 
 	// Stop the event loop
-	p.cancel()
-	<-p.eventDone
+	cancel()
+	<-eventDone
 }
 
 // Resume attaches a new AI process and restarts the event loop.

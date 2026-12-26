@@ -560,3 +560,43 @@ func TestMemoryProcessRepository_ConcurrentReadWrite(t *testing.T) {
 func processID(n int) string {
 	return workerID(n) // Reuse the existing helper
 }
+
+// TestMemoryProcessRepository_SaveDoesNotAliasCallerPointer pins perles-042: handlers keep
+// mutating the pointer they passed to Save (SpawnProcessHandler saves a Pending process,
+// spawns, then sets Status on the same pointer), so the repository must not store or hand
+// out that pointer. Under -race this fails if Save stores the caller's pointer.
+func TestMemoryProcessRepository_SaveDoesNotAliasCallerPointer(t *testing.T) {
+	repo := NewMemoryProcessRepository()
+	proc := &Process{ID: "worker-1", Role: RoleWorker, Status: StatusPending}
+	require.NoError(t, repo.Save(proc))
+
+	readers := []func() ProcessStatus{
+		func() ProcessStatus { p, _ := repo.Get("worker-1"); return p.Status },
+		func() ProcessStatus { return repo.List()[0].Status },
+		func() ProcessStatus { return repo.Workers()[0].Status },
+	}
+	var wg sync.WaitGroup
+	for _, read := range readers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				_ = read()
+			}
+		}()
+	}
+	for range 100 {
+		proc.Status = StatusWorking // unsynchronized caller write after Save
+	}
+	wg.Wait()
+
+	got, err := repo.Get("worker-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusPending, got.Status, "a write after Save must not reach the stored process")
+
+	listed := repo.List()[0]
+	listed.Status = StatusFailed
+	got, err = repo.Get("worker-1")
+	require.NoError(t, err)
+	require.Equal(t, StatusPending, got.Status, "a List result must not alias the stored process")
+}

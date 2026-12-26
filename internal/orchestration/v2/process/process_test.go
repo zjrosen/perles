@@ -2285,3 +2285,59 @@ func TestProcess_SessionClientOptions(t *testing.T) {
 	assert.Equal(t, client.ClientType(""), plain.ClientType(), "not recorded: the role's client is used")
 	assert.False(t, plain.FreshSession())
 }
+
+// TestStop_ConcurrentWithResume pins perles-042: shutdown calls Stop from its own goroutine
+// while the processor goroutine may be in Resume, which replaces cancel and eventDone. Stop
+// must read them under the lock; under -race this fails if it does not.
+func TestStop_ConcurrentWithResume(t *testing.T) {
+	for range 50 {
+		p := NewDormant("worker-1", repository.RoleWorker, "saved-session", nil, nil)
+		newProc := &lockedMockProcess{mockProcess: newMockHeadlessProcess()}
+		newProc.Complete() // the resumed event loop exits as soon as it starts
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			p.Resume(newProc)
+		}()
+		go func() {
+			defer wg.Done()
+			p.Stop()
+		}()
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			require.FailNow(t, "Stop and Resume did not both return")
+		}
+	}
+}
+
+// lockedMockProcess guards mockProcess's Cancel/Status, which Stop and the event loop call
+// from different goroutines (real HeadlessProcess implementations synchronize them).
+type lockedMockProcess struct {
+	*mockProcess
+	mu sync.Mutex
+}
+
+func (m *lockedMockProcess) Cancel() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mockProcess.Cancel()
+}
+
+func (m *lockedMockProcess) Status() client.ProcessStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mockProcess.Status()
+}
+
+func (m *lockedMockProcess) IsRunning() bool {
+	return m.Status() == client.StatusRunning
+}

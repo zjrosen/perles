@@ -229,9 +229,7 @@ func (r *MemoryProcessRepository) Get(processID string) (*Process, error) {
 	if !ok {
 		return nil, ErrProcessNotFound
 	}
-	// Return a copy to avoid races with handler modifications
-	copy := *process
-	return &copy, nil
+	return cloneProcess(process), nil
 }
 
 // Save persists a process. Creates new or updates existing.
@@ -239,7 +237,7 @@ func (r *MemoryProcessRepository) Save(process *Process) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.processes[process.ID] = process
+	r.processes[process.ID] = cloneProcess(process)
 	return nil
 }
 
@@ -250,7 +248,7 @@ func (r *MemoryProcessRepository) List() []*Process {
 
 	result := make([]*Process, 0, len(r.processes))
 	for _, process := range r.processes {
-		result = append(result, process)
+		result = append(result, cloneProcess(process))
 	}
 	return result
 }
@@ -263,7 +261,7 @@ func (r *MemoryProcessRepository) GetCoordinator() (*Process, error) {
 
 	for _, process := range r.processes {
 		if process.Role == RoleCoordinator {
-			return process, nil
+			return cloneProcess(process), nil
 		}
 	}
 	return nil, ErrProcessNotFound
@@ -277,7 +275,7 @@ func (r *MemoryProcessRepository) Workers() []*Process {
 	result := make([]*Process, 0)
 	for _, process := range r.processes {
 		if process.Role == RoleWorker {
-			result = append(result, process)
+			result = append(result, cloneProcess(process))
 		}
 	}
 	return result
@@ -291,7 +289,7 @@ func (r *MemoryProcessRepository) ActiveWorkers() []*Process {
 	result := make([]*Process, 0)
 	for _, process := range r.processes {
 		if process.Role == RoleWorker && process.Status != StatusRetired && process.Status != StatusFailed {
-			result = append(result, process)
+			result = append(result, cloneProcess(process))
 		}
 	}
 	return result
@@ -307,7 +305,7 @@ func (r *MemoryProcessRepository) ReadyWorkers() []*Process {
 		if process.Role == RoleWorker && process.Status == StatusReady {
 			// Check if Phase is nil or Idle
 			if process.Phase == nil || *process.Phase == events.ProcessPhaseIdle {
-				result = append(result, process)
+				result = append(result, cloneProcess(process))
 			}
 		}
 	}
@@ -322,7 +320,7 @@ func (r *MemoryProcessRepository) RetiredWorkers() []*Process {
 	result := make([]*Process, 0)
 	for _, process := range r.processes {
 		if process.Role == RoleWorker && process.Status == StatusRetired {
-			result = append(result, process)
+			result = append(result, cloneProcess(process))
 		}
 	}
 	return result
@@ -336,10 +334,19 @@ func (r *MemoryProcessRepository) FailedWorkers() []*Process {
 	result := make([]*Process, 0)
 	for _, process := range r.processes {
 		if process.Role == RoleWorker && process.Status == StatusFailed {
-			result = append(result, process)
+			result = append(result, cloneProcess(process))
 		}
 	}
 	return result
+}
+
+// cloneProcess returns a shallow copy of a process. The repository stores and hands out
+// copies so a caller that keeps mutating its pointer after Save (handlers do) never writes
+// memory another goroutine is reading (perles-042). Phase and Metrics are shared: they are
+// replaced, never mutated in place.
+func cloneProcess(p *Process) *Process {
+	c := *p
+	return &c
 }
 
 // Reset clears all state from the repository. Useful for test setup/teardown.
