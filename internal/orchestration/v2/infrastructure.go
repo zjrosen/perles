@@ -435,6 +435,7 @@ func registerHandlers(
 			handler.WithReportVerdictSoundService(soundService)))
 	cmdProcessor.RegisterHandler(command.CmdProcessTurnComplete,
 		handler.NewProcessTurnCompleteHandler(processRepo, queueRepo,
+			handler.WithTurnCompleteTaskRepository(taskRepo),
 			handler.WithProcessTurnEnforcer(turnEnforcer),
 			handler.WithTurnCompleteProcessRegistry(processRegistry),
 			handler.WithSessionRefNotifier(sessionRefNotifier),
@@ -505,6 +506,7 @@ func registerHandlers(
 			handler.WithFabricUnsubscriber(fabricService)))
 	cmdProcessor.RegisterHandler(command.CmdReplaceProcess,
 		handler.NewReplaceProcessHandler(processRepo, processRegistry,
+			handler.WithReplaceTaskRepository(taskRepo),
 			handler.WithReplaceSpawner(processSpawner),
 			handler.WithWorkflowStateProvider(workflowStateProvider),
 			handler.WithSessionDirProvider(&sessionDirProvider{sessionDir: sessionDir})))

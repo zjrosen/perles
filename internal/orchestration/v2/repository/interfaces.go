@@ -143,6 +143,10 @@ const (
 	TaskCommitting TaskStatus = "committing"
 	// TaskCompleted means the task is complete.
 	TaskCompleted TaskStatus = "completed"
+	// TaskInterrupted means the worker holding the task was replaced or ran out of context
+	// before finishing it. The entry is no longer active, and assign_task may give the task
+	// to another worker (the new assignment overwrites this entry).
+	TaskInterrupted TaskStatus = "interrupted"
 )
 
 // TaskAssignment represents a task assigned to workers for implementation and review.

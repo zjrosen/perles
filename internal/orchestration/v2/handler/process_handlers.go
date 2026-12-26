@@ -387,6 +387,7 @@ type DeliverProcessQueuedResult struct {
 type ProcessTurnCompleteHandler struct {
 	processRepo     repository.ProcessRepository
 	queueRepo       repository.QueueRepository
+	taskRepo        repository.TaskRepository
 	enforcer        TurnCompletionEnforcer
 	registry        *process.ProcessRegistry
 	sessionNotifier SessionRefNotifier
@@ -402,6 +403,14 @@ type ProcessTurnCompleteHandlerOption func(*ProcessTurnCompleteHandler)
 func WithProcessTurnEnforcer(enforcer TurnCompletionEnforcer) ProcessTurnCompleteHandlerOption {
 	return func(h *ProcessTurnCompleteHandler) {
 		h.enforcer = enforcer
+	}
+}
+
+// WithTurnCompleteTaskRepository sets the task repository, so a worker that runs out of
+// context releases its task as interrupted. Without it the task entry is left as is.
+func WithTurnCompleteTaskRepository(taskRepo repository.TaskRepository) ProcessTurnCompleteHandlerOption {
+	return func(h *ProcessTurnCompleteHandler) {
+		h.taskRepo = taskRepo
 	}
 }
 
@@ -478,7 +487,10 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 	// ===========================================================================
 	// Context Exceeded Error Handling
 	// ===========================================================================
-	if turnCmd.Error != nil && proc.Role == repository.RoleWorker {
+	// Only after the worker's first successful turn: a context-exceeded error on the startup
+	// turn means the worker never established a session (and holds no task), so it takes the
+	// startup-failure branch below instead.
+	if turnCmd.Error != nil && proc.Role == repository.RoleWorker && proc.HasCompletedTurn {
 		if _, ok := errors.AsType[*process.ContextExceededError](turnCmd.Error); ok {
 			coordinator, err := h.processRepo.GetCoordinator()
 			if err != nil {
@@ -495,7 +507,11 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 				return nil, fmt.Errorf("failed to enqueue context exceeded message: %w", err)
 			}
 
-			// Transition to Worker to failed since they cannot respond
+			// Transition the worker to Failed since it cannot respond, with no phase or task,
+			// and release its task as interrupted so it can be reassigned (D9). The prompt
+			// above already captured the task ID for the coordinator.
+			oldTaskID := proc.TaskID
+			forceIdle(proc)
 			proc.Status = repository.StatusFailed
 			proc.LastActivityAt = time.Now()
 
@@ -504,6 +520,9 @@ func (h *ProcessTurnCompleteHandler) Handle(ctx context.Context, cmd command.Com
 
 			if err := h.processRepo.Save(proc); err != nil {
 				return nil, fmt.Errorf("failed to save process: %w", err)
+			}
+			if err := releaseTask(h.taskRepo, oldTaskID); err != nil {
+				return nil, err
 			}
 
 			// Create DeliverProcessQueuedCommand to deliver the reminder
@@ -1065,7 +1084,7 @@ func (h *SpawnProcessHandler) handleSpawn(ctx context.Context, spawnCmd *command
 		}
 	default:
 		// Worker-specific logic
-		processID = h.generateWorkerID()
+		processID = nextWorkerID(h.processRepo)
 	}
 
 	// Override with provided ProcessID if specified
@@ -1143,12 +1162,12 @@ func (h *SpawnProcessHandler) handleSpawn(ctx context.Context, spawnCmd *command
 	return SuccessWithEvents(result, event), nil
 }
 
-// generateWorkerID generates a unique worker ID.
-func (h *SpawnProcessHandler) generateWorkerID() string {
-	// Find the next available worker number
-	workers := h.processRepo.Workers()
+// nextWorkerID returns the next worker ID, worker-N with N one more than the highest worker
+// number in processRepo. Workers() includes retired and failed workers, so an ID is never
+// reused. Spawn and replace both use it (D12).
+func nextWorkerID(processRepo repository.ProcessRepository) string {
 	maxNum := 0
-	for _, w := range workers {
+	for _, w := range processRepo.Workers() {
 		var num int
 		if _, err := fmt.Sscanf(w.ID, "worker-%d", &num); err == nil {
 			if num > maxNum {
@@ -1194,6 +1213,7 @@ type SessionDirProvider interface {
 // - Worker: simple retire and spawn replacement
 type ReplaceProcessHandler struct {
 	processRepo           repository.ProcessRepository
+	taskRepo              repository.TaskRepository
 	registry              *process.ProcessRegistry
 	spawner               UnifiedProcessSpawner
 	workflowStateProvider WorkflowStateProvider
@@ -1207,6 +1227,14 @@ type ReplaceProcessHandlerOption func(*ReplaceProcessHandler)
 func WithReplaceSpawner(spawner UnifiedProcessSpawner) ReplaceProcessHandlerOption {
 	return func(h *ReplaceProcessHandler) {
 		h.spawner = spawner
+	}
+}
+
+// WithReplaceTaskRepository sets the task repository, so replacing a worker releases its task
+// as interrupted. Without it the task entry is left as is.
+func WithReplaceTaskRepository(taskRepo repository.TaskRepository) ReplaceProcessHandlerOption {
+	return func(h *ReplaceProcessHandler) {
+		h.taskRepo = taskRepo
 	}
 }
 
@@ -1500,18 +1528,7 @@ func (h *ReplaceProcessHandler) replaceObserver(ctx context.Context, proc *repos
 // no context to hand off - the coordinator maintains all orchestration state and will simply
 // assign new work to the replacement worker.
 func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *repository.Process, _ string) (*command.CommandResult, error) {
-	// Generate new worker ID
-	workers := h.processRepo.Workers()
-	maxNum := 0
-	for _, w := range workers {
-		var num int
-		if _, err := fmt.Sscanf(w.ID, "worker-%d", &num); err == nil {
-			if num > maxNum {
-				maxNum = num
-			}
-		}
-	}
-	newWorkerID := fmt.Sprintf("worker-%d", maxNum+1)
+	newWorkerID := nextWorkerID(h.processRepo)
 
 	// Stop the old worker
 	if h.registry != nil {
@@ -1522,11 +1539,17 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 		}
 	}
 
-	// Mark old as retired
+	// Mark old as retired, with no phase or task, and release its task as interrupted so the
+	// task can be assigned to the replacement (D8). The task ID is kept for the retired event.
+	oldTaskID := proc.TaskID
+	forceIdle(proc)
 	proc.Status = repository.StatusRetired
 	proc.RetiredAt = time.Now()
 	if err := h.processRepo.Save(proc); err != nil {
 		return nil, fmt.Errorf("failed to retire old worker: %w", err)
+	}
+	if err := releaseTask(h.taskRepo, oldTaskID); err != nil {
+		return nil, fmt.Errorf("failed to release old worker's task: %w", err)
 	}
 
 	// Create new worker entity
@@ -1558,7 +1581,9 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 
 	// Update status to Ready (spawner success or no spawner = ready for tests)
 	newProc.Status = repository.StatusReady
-	_ = h.processRepo.Save(newProc)
+	if err := h.processRepo.Save(newProc); err != nil {
+		return nil, fmt.Errorf("failed to save new worker as ready: %w", err)
+	}
 
 	// Emit events
 	var resultEvents []any
@@ -1566,7 +1591,7 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	// Old worker retired
 	retiredEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, events.RoleWorker).
 		WithStatus(events.ProcessStatusRetired).
-		WithTaskID(proc.TaskID)
+		WithTaskID(oldTaskID)
 	resultEvents = append(resultEvents, retiredEvent)
 
 	// New worker spawned

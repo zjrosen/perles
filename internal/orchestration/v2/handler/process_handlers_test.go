@@ -961,6 +961,8 @@ func TestProcessTurnCompleteHandler_WorkerContextExceeded_TraceIDPropagated(t *t
 		ID:     "worker-1",
 		Role:   repository.RoleWorker,
 		Status: repository.StatusWorking,
+		// Past the startup turn: a context-exceeded startup turn takes the startup-failure path.
+		HasCompletedTurn: true,
 	}
 	processRepo.AddProcess(worker)
 

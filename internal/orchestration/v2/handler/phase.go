@@ -25,6 +25,7 @@ package handler
 // validate and write.
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -81,7 +82,7 @@ func setPhaseUnguarded(proc *repository.Process, to events.ProcessPhase) {
 }
 
 // forceIdle resets proc to Idle with no task, regardless of ValidTransitions. It is for
-// stop, mark-complete and (later) release paths, where the worker must end up assignable
+// stop, mark-complete and the release paths (with releaseTask), where the worker must end up assignable
 // whatever phase it was in. A nil phase stays nil, so the coordinator and observer, which
 // have no phase, never gain one; nil already counts as Idle everywhere.
 func forceIdle(proc *repository.Process) {
@@ -97,4 +98,29 @@ func writePhase(proc *repository.Process, to events.ProcessPhase) {
 	if to == events.ProcessPhaseIdle {
 		proc.TaskID = ""
 	}
+}
+
+// releaseTask marks taskID's assignment TaskInterrupted, so the task is no longer held by the
+// worker that was released (replaced, or out of context) and can be assigned again. Release
+// paths call it together with forceIdle on that worker, passing the TaskID read before
+// forceIdle cleared it.
+//
+// It is a no-op when there is nothing to release: an empty taskID, a nil taskRepo (handlers
+// built without one) or a task with no entry. Any other Get or Save error is returned.
+func releaseTask(taskRepo repository.TaskRepository, taskID string) error {
+	if taskID == "" || taskRepo == nil {
+		return nil
+	}
+	task, err := taskRepo.Get(taskID)
+	if errors.Is(err, repository.ErrTaskNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to get task %s: %w", taskID, err)
+	}
+	task.Status = repository.TaskInterrupted
+	if err := taskRepo.Save(task); err != nil {
+		return fmt.Errorf("failed to release task %s: %w", taskID, err)
+	}
+	return nil
 }

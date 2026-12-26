@@ -53,7 +53,7 @@ The first diagram shows the common paths. Details it leaves out:
 - **Message delivery** is only refused for `Retired` and `Working` processes, so sending a message to a `Paused` or `Stopped` process also moves it to `Working`.
 - **Early Ready:** `ReportComplete`, `ReportVerdict` and `MarkTaskComplete` set workers to `Ready` without waiting for the current turn to end.
 - **Replacements skip `Working`:** a new coordinator/observer is saved directly as `Ready`, and a replacement worker goes `Pending` → `Ready`, although its first turn is running.
-- **Context exhaustion** in a coordinator or observer goes `Working` → `Failed`, then follows the replacement path automatically.
+- **Context exhaustion** in a coordinator or observer goes `Working` → `Failed`, then follows the replacement path automatically. A worker only takes the context-exhaustion path after its first successful turn; a context-exceeded error on its startup turn is a startup failure.
 - With no spawner configured (tests), `SpawnProcess` saves `Ready` instead of `Working`.
 
 ### Status Definitions
@@ -70,7 +70,7 @@ The first diagram shows the common paths. Details it leaves out:
 | `Retired` | Gracefully shut down | Yes |
 | `Failed` | Turn failed. Startup (first-turn) failures and context-exhausted processes are effectively unrecoverable. Mid-session failures (`HasCompletedTurn=true`) still accept messages: the next delivery moves the process to `Working` | Treated as terminal by `IsTerminal()` and Pause/Resume, but not by Send/Deliver/Stop |
 
-On a mid-session failure the repository status is `Failed`, but the emitted `ProcessError` event carries status `Ready`, and a `DeliverProcessQueued` follow-up delivers any messages queued during the failed turn. The session continues, and the next clean turn returns the process to `Ready`. A context-exhausted coordinator or observer is auto-replaced; a context-exhausted worker stays `Failed` and the coordinator is sent an out-of-context message.
+On a mid-session failure the repository status is `Failed`, but the emitted `ProcessError` event carries status `Ready`, and a `DeliverProcessQueued` follow-up delivers any messages queued during the failed turn. The session continues, and the next clean turn returns the process to `Ready`. A context-exhausted coordinator or observer is auto-replaced; a context-exhausted worker stays `Failed`, its task is released (see [Releasing a task](#releasing-a-task)) and the coordinator is sent an out-of-context message.
 
 ## Worker Phase State Machine
 
@@ -98,7 +98,19 @@ stateDiagram-v2
 - A new worker's `Phase` is nil until its first assignment; handlers treat nil as `Idle`.
 - `MarkTaskComplete` resets the implementer and reviewer to `Idle` from whatever phase they are in, not only from `Committing`, unless they have moved on to another task.
 - `StopProcess` resets the worker to `Idle` from any phase (`Committing` needs `Force`).
+- Replacing a worker and a worker's context exhaustion also reset it to `Idle` from any phase and release its task (below).
 - `ValidTransitions` below also allows `Implementing`, `AwaitingReview` and `AddressingFeedback` to go straight to `Idle` (cancel or error). No handler consults that table; each handler checks the current phase itself.
+
+### Releasing a task
+
+When a worker is replaced (`ReplaceProcess`) or runs out of context, it can no longer finish its task. Both paths release it:
+
+1. `forceIdle` resets the worker's phase to `Idle` (a nil phase stays nil) and clears its `TaskID`. The worker is then `Retired` (replace) or `Failed` (context exhausted).
+2. `releaseTask` marks the task's `TaskAssignment` as `TaskInterrupted`, keeping its implementer and reviewer. It is a no-op when the worker held no task or the task has no entry.
+
+An interrupted task can be given to another worker with `AssignTask`, which overwrites the entry with a new `TaskImplementing` assignment. The bd issue is not changed by a release; it stays `in_progress`. The retired event of a replaced worker and the coordinator's out-of-context message still name the released task.
+
+Task assignment statuses (`repository.TaskStatus`): `implementing`, `in_review`, `approved`, `denied`, `committing`, `completed` and `interrupted`.
 
 ### Phase Definitions
 
