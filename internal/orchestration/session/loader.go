@@ -190,6 +190,11 @@ type ResumableSession struct {
 
 	// RetiredWorkers are workers that have been retired, sorted by RetiredAt ascending (oldest first).
 	RetiredWorkers []WorkerMetadata
+
+	// ResumeClients is the client each restored process resumes with, by process ID (see
+	// PlanResumeClients). Restore leaves the client unset (the role's configured one) for a
+	// process without an entry, as before per-process identities existed.
+	ResumeClients map[string]ResumeClient
 }
 
 // LoadResumableSession loads all session data needed for resumption.

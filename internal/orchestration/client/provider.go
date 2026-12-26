@@ -45,6 +45,12 @@ func (p AgentProviders) Observer() AgentProvider {
 	return p.Worker()
 }
 
+// ProviderFactory builds the AgentProvider for a role with a given client type, with that
+// role's configured extensions for that client (model, mode, env). It is used to resume a
+// process with the client recorded at its spawn when the role's configured client has since
+// changed.
+type ProviderFactory func(role AgentProviderRole, clientType ClientType) AgentProvider
+
 // AgentProvider creates and configures AI agent processes.
 // It combines the client factory with provider-specific configuration,
 // providing a single object that can be passed through the orchestration

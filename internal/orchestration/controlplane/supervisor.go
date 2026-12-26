@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -173,6 +175,12 @@ type SupervisorConfig struct {
 	// restored on a cold resume (orchestration.turn_idle_timeout and
 	// orchestration.turn_max_duration). The zero value disables both limits.
 	TurnTimeouts process.TurnTimeouts
+
+	// ProviderFactory builds the client for a process resumed with a recorded client other
+	// than its role's configured one (D16), with that client's configured extensions
+	// (config.OrchestrationConfig.ProviderFor). Optional - if nil, such a process is resumed
+	// with its recorded client and no extensions.
+	ProviderFactory client.ProviderFactory
 }
 
 // defaultSupervisor is the default implementation of Supervisor.
@@ -190,6 +198,7 @@ type defaultSupervisor struct {
 	taskExecutor          taskpkg.TaskExecutor
 	tracer                trace.Tracer
 	turnTimeouts          process.TurnTimeouts
+	providerFactory       client.ProviderFactory
 }
 
 // NewSupervisor creates a new Supervisor with the given configuration.
@@ -235,6 +244,7 @@ func NewSupervisor(cfg SupervisorConfig) (Supervisor, error) {
 		taskExecutor:          cfg.TaskExecutor,
 		tracer:                cfg.Tracer,
 		turnTimeouts:          cfg.TurnTimeouts,
+		providerFactory:       cfg.ProviderFactory,
 	}, nil
 }
 
@@ -480,6 +490,8 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 		UncommittedChangesChecker: s.uncommittedChangesChecker(inst, workDir),
 		Tracer:                    s.tracer, // nil when tracing disabled - middleware handles this gracefully
 		TurnTimeouts:              s.turnTimeouts,
+		ProviderFactory:           s.providerFactory,
+		ProcessIdentityRecorder:   sess,
 		CommandPersistenceProvider: func() processor.CommandWriter {
 			return sess
 		},
@@ -842,6 +854,12 @@ func (s *defaultSupervisor) restoreProcessStateFromSession(inst *WorkflowInstanc
 		}
 	}
 
+	// Decide each process's client before restoring it: its recorded client, or a fresh
+	// session when that client can no longer be resolved (D16).
+	resumableSession.ResumeClients = session.PlanResumeClients(resumableSession, s.configuredClientType,
+		client.ProcessIdentity.Resolve)
+	inst.FreshSessions = s.recordResumeIdentities(inst, resumableSession.ResumeClients)
+
 	// Restore ProcessRepository (used by command handlers)
 	if inst.Infrastructure.Repositories.ProcessRepo != nil {
 		restored, err := session.RestoreProcessRepository(inst.Infrastructure.Repositories.ProcessRepo, resumableSession)
@@ -894,6 +912,92 @@ func (s *defaultSupervisor) restoreProcessStateFromSession(inst *WorkflowInstanc
 	// before MCP servers are created, to ensure channels exist.
 
 	return nil
+}
+
+// configuredClientType is the client currently configured for role, "" when no providers
+// are configured (the role's client is then whatever the infrastructure was built with).
+func (s *defaultSupervisor) configuredClientType(role repository.ProcessRole) client.ClientType {
+	if _, ok := s.agentProviders[client.RoleCoordinator]; !ok {
+		return ""
+	}
+	switch role {
+	case repository.RoleCoordinator:
+		return s.agentProviders.Coordinator().Type()
+	case repository.RoleObserver:
+		return s.agentProviders.Observer().Type()
+	default:
+		return s.agentProviders.Worker().Type()
+	}
+}
+
+// recordResumeIdentities records in the session metadata the client each restored process
+// of plan resumes with, and returns the processes that start a fresh session, coordinator
+// first, then the observer, then workers by number.
+//
+//   - A fresh-session process is logged, and its new client is recorded with its old ref
+//     cleared, so a later resume never passes that ref to the new client.
+//   - A process resumed without an identity of its own (a session written before A3b) gets
+//     the client it resumes with recorded, so a later *_client change keeps it on that client.
+//
+// A process with no client type (no providers configured) is not recorded.
+func (s *defaultSupervisor) recordResumeIdentities(inst *WorkflowInstance, plan map[string]session.ResumeClient) []session.ResumeClient {
+	ordered := make([]session.ResumeClient, 0, len(plan))
+	for _, rc := range plan {
+		ordered = append(ordered, rc)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return resumeClientLess(ordered[i], ordered[j]) })
+
+	var fresh []session.ResumeClient
+	for _, rc := range ordered {
+		if rc.Fresh {
+			fresh = append(fresh, rc)
+			log.Warn(log.CatOrch, "Process cannot resume its recorded session; starting a fresh session",
+				"subsystem", "supervisor", "workflowID", inst.ID, "processID", rc.ProcessID,
+				"recordedClient", rc.Recorded.ClientType, "client", rc.ClientType, "reason", rc.Reason)
+		}
+		if inst.Session == nil || rc.ClientType == "" || (!rc.Fresh && !rc.Backfill) {
+			continue
+		}
+
+		identity := client.CLIIdentity(rc.ClientType)
+		record := inst.Session.RecordProcessIdentity
+		if rc.Fresh {
+			record = inst.Session.RecordFreshProcessSession
+		}
+		if err := record(rc.ProcessID, identity); err != nil {
+			log.Warn(log.CatOrch, "Failed to record resumed process client in session metadata",
+				"subsystem", "supervisor", "workflowID", inst.ID, "processID", rc.ProcessID, "error", err)
+		}
+	}
+	return fresh
+}
+
+// resumeClientLess orders the coordinator first, then the observer, then workers by their
+// number (worker-2 before worker-10), then any other ID by name.
+func resumeClientLess(a, b session.ResumeClient) bool {
+	ra, na := resumeClientRank(a.ProcessID)
+	rb, nb := resumeClientRank(b.ProcessID)
+	if ra != rb {
+		return ra < rb
+	}
+	if na != nb {
+		return na < nb
+	}
+	return a.ProcessID < b.ProcessID
+}
+
+// resumeClientRank returns the sort group of a process ID and, for workers, its number.
+func resumeClientRank(id string) (rank, number int) {
+	switch id {
+	case repository.CoordinatorID:
+		return 0, 0
+	case repository.ObserverID:
+		return 1, 0
+	}
+	if n, err := strconv.Atoi(strings.TrimPrefix(id, "worker-")); err == nil && strings.HasPrefix(id, "worker-") {
+		return 2, n
+	}
+	return 3, 0
 }
 
 // restoreFabricState loads and replays persisted Fabric events to restore messaging state.
@@ -959,6 +1063,7 @@ Based on what you find:
 
 If you are still unsure how to proceed then you MUST call the notify_user tool and summarize your findings so the user can help unblock you.`
 	message += s.restoredWorkersSection(inst)
+	message += freshSessionsSection(inst)
 
 	// Submit send-to-process command for the coordinator
 	sendCmd := command.NewSendToProcessCommand(
@@ -979,7 +1084,29 @@ If you are still unsure how to proceed then you MUST call the notify_user tool a
 
 	// The restored state has been reported; a later warm resume must not repeat it.
 	inst.RestoredWorkers = nil
+	inst.FreshSessions = nil
 	return nil
+}
+
+// freshSessionsSection tells the coordinator, in the cold-resume message, which processes
+// could not resume their recorded session (D16) and now run a new session without their
+// earlier conversation. It returns "" when every process resumed its own session.
+func freshSessionsSection(inst *WorkflowInstance) string {
+	if len(inst.FreshSessions) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	b.WriteString("\n\nThese processes could not resume their previous session and were started in a new session, ")
+	b.WriteString("with none of their earlier conversation:\n")
+	for _, rc := range inst.FreshSessions {
+		fmt.Fprintf(&b, "- %s: now on client %s; %s.\n", rc.ProcessID, rc.ClientType, rc.Reason)
+	}
+	if inst.SessionDir != "" {
+		fmt.Fprintf(&b, "Their earlier conversations are in %s (coordinator/, workers/<id>/, observer/ messages.jsonl). ", inst.SessionDir)
+	}
+	b.WriteString("Re-brief any such worker before relying on what it knew.\n")
+	return b.String()
 }
 
 // restoredWorkersSection describes, for the cold-resume message, what each restored worker

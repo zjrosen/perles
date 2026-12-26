@@ -96,6 +96,13 @@ type InfrastructureConfig struct {
 	// TurnTimeouts bounds every turn of every process (orchestration.turn_idle_timeout and
 	// orchestration.turn_max_duration). The zero value disables both limits.
 	TurnTimeouts process.TurnTimeouts
+	// ProviderFactory builds the client for a process whose recorded client (D16) differs
+	// from its role's configured one. Optional - if nil, such a process is resumed with its
+	// recorded client and no extensions.
+	ProviderFactory client.ProviderFactory
+	// ProcessIdentityRecorder records each spawned process's client identity in the session
+	// metadata, at spawn. Optional - if nil, identities are not recorded.
+	ProcessIdentityRecorder handler.ProcessIdentityRecorder
 }
 
 // Validate checks that all required configuration is provided.
@@ -275,6 +282,8 @@ func NewInfrastructure(cfg InfrastructureConfig) (*Infrastructure, error) {
 		cfg.WorkflowStateProvider,
 		fabricService,
 		cfg.UncommittedChangesChecker,
+		cfg.ProviderFactory,
+		cfg.ProcessIdentityRecorder,
 	)
 
 	// Create command submitter adapter
@@ -408,6 +417,8 @@ func registerHandlers(
 	workflowStateProvider handler.WorkflowStateProvider,
 	fabricService *fabric.Service,
 	uncommittedCheck handler.UncommittedChangesChecker,
+	providerFactory client.ProviderFactory,
+	identityRecorder handler.ProcessIdentityRecorder,
 ) {
 	// Create shared infrastructure components
 	cmdSubmitter := handler.NewProcessorSubmitterAdapter(cmdProcessor)
@@ -480,6 +491,7 @@ func registerHandlers(
 		BeadsDir:              beadsDir,
 		SessionDir:            sessionDir,
 		TurnTimeouts:          turnTimeouts,
+		IdentityRecorder:      identityRecorder,
 	})
 
 	// MessageDeliverer for delivering messages to processes via session resume
@@ -496,6 +508,7 @@ func registerHandlers(
 		workerExtensions,
 		observerExtensions,
 		integration.WithBeadsDir(beadsDir),
+		integration.WithProviderFactory(providerFactory),
 	)
 
 	cmdProcessor.RegisterHandler(command.CmdSpawnProcess,

@@ -127,6 +127,12 @@
   color: var(--text-muted);
 }
 
+.worker-client {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
 .worker-details {
   display: flex;
   justify-content: space-between;

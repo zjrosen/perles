@@ -14,6 +14,8 @@ export interface SessionMetadata {
   resumable: boolean;
   workers: WorkerMeta[];
   client_type: string;
+  coordinator_client_type?: string;  // Client the coordinator was spawned with (absent in older sessions)
+  observer_client_type?: string;     // Client the observer was spawned with (absent in older sessions)
   token_usage: TokenUsage;
   coordinator_token_usage?: TokenUsage;
   application_name: string;
@@ -27,6 +29,7 @@ export interface WorkerMeta {
   spawned_at: string;
   headless_session_ref: string;
   work_dir: string;
+  client_type?: string;  // Client the worker was spawned with (absent in older sessions)
   token_usage?: TokenUsage;
 }
 

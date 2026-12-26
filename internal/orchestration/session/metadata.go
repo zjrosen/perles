@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/zjrosen/perles/internal/orchestration/client"
 )
 
 const metadataFilename = "metadata.json"
@@ -40,6 +42,14 @@ type Metadata struct {
 	// (e.g., Claude Code session ID) for resuming the coordinator.
 	CoordinatorSessionRef string `json:"coordinator_session_ref,omitempty"`
 
+	// CoordinatorClientType, CoordinatorTransport and CoordinatorAgentIdentity are the
+	// coordinator's ProcessIdentity (see there), recorded at spawn. Sessions written before
+	// they existed have none and resume with the session-level ClientType, else the
+	// configured coordinator_client.
+	CoordinatorClientType    string `json:"coordinator_client_type,omitempty"`
+	CoordinatorTransport     string `json:"coordinator_transport,omitempty"`
+	CoordinatorAgentIdentity string `json:"coordinator_agent_identity,omitempty"`
+
 	// Resumable indicates this session can be resumed.
 	// Set to true after first successful coordinator turn when session ref is captured.
 	Resumable bool `json:"resumable,omitempty"`
@@ -47,7 +57,8 @@ type Metadata struct {
 	// Workers contains metadata for each spawned worker.
 	Workers []WorkerMetadata `json:"workers"`
 
-	// ClientType is the AI client type (e.g., "claude").
+	// ClientType is the session-level AI client type (e.g., "claude"). Each process's own
+	// client is in its ProcessIdentity; this is only the fallback for processes without one.
 	ClientType string `json:"client_type"`
 
 	// Model is the AI model used (e.g., "sonnet").
@@ -88,8 +99,27 @@ type Metadata struct {
 	Observer *ObserverMetadata `json:"observer,omitempty"`
 }
 
+// ProcessIdentity is the client a process was spawned with, recorded in metadata.json at
+// spawn so a resume uses the same client even after the role's configured client changed
+// (D16). Its fields are omitted when empty: sessions written before they existed resume
+// with the session-level client_type, else the role's configured client.
+type ProcessIdentity struct {
+	// ClientType is the provider that created the process's session (e.g. "claude", "codex").
+	ClientType string `json:"client_type,omitempty"`
+
+	// Transport is how the provider is driven: "cli" (every provider today). Empty means "cli".
+	Transport string `json:"transport,omitempty"`
+
+	// AgentIdentity names the agent behind a non-CLI transport (a preset name or a hash of
+	// its command). Empty for "cli".
+	AgentIdentity string `json:"agent_identity,omitempty"`
+}
+
 // ObserverMetadata tracks the observer agent lifecycle.
 type ObserverMetadata struct {
+	// ProcessIdentity is the observer's client, recorded at spawn.
+	ProcessIdentity
+
 	// HeadlessSessionRef is the AI client session reference for resuming the observer.
 	HeadlessSessionRef string `json:"headless_session_ref,omitempty"`
 
@@ -121,6 +151,9 @@ type WorkerMetadata struct {
 
 	// HeadlessSessionRef is the AI client session reference for resuming this worker.
 	HeadlessSessionRef string `json:"headless_session_ref,omitempty"`
+
+	// ProcessIdentity is the worker's client, recorded at spawn.
+	ProcessIdentity
 
 	// WorkDir is this worker's working directory.
 	// Currently same as session WorkDir, but supports future per-worker worktrees.
@@ -184,4 +217,38 @@ func Load(dir string) (*Metadata, error) {
 	}
 
 	return &m, nil
+}
+
+// identityFromClient converts a client.ProcessIdentity to its metadata.json form.
+func identityFromClient(id client.ProcessIdentity) ProcessIdentity {
+	return ProcessIdentity{
+		ClientType:    string(id.ClientType),
+		Transport:     string(id.Transport),
+		AgentIdentity: id.AgentIdentity,
+	}
+}
+
+// Client converts the recorded identity to a client.ProcessIdentity.
+func (p ProcessIdentity) Client() client.ProcessIdentity {
+	return client.ProcessIdentity{
+		ClientType:    client.ClientType(p.ClientType),
+		Transport:     client.Transport(p.Transport),
+		AgentIdentity: p.AgentIdentity,
+	}
+}
+
+// CoordinatorIdentity returns the coordinator's recorded identity (empty if none).
+func (m *Metadata) CoordinatorIdentity() ProcessIdentity {
+	return ProcessIdentity{
+		ClientType:    m.CoordinatorClientType,
+		Transport:     m.CoordinatorTransport,
+		AgentIdentity: m.CoordinatorAgentIdentity,
+	}
+}
+
+// setCoordinatorIdentity writes the coordinator's identity fields.
+func (m *Metadata) setCoordinatorIdentity(id ProcessIdentity) {
+	m.CoordinatorClientType = id.ClientType
+	m.CoordinatorTransport = id.Transport
+	m.CoordinatorAgentIdentity = id.AgentIdentity
 }

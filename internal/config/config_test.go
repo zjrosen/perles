@@ -3144,3 +3144,30 @@ func TestDefaultConfigTemplate_Comments(t *testing.T) {
 		require.NotContains(t, template, stale)
 	}
 }
+
+func TestProviderFor_UsesRecordedClientWithRoleExtensions(t *testing.T) {
+	// worker_client is claude now, but a resumed worker recorded codex: ProviderFor gives
+	// codex with the codex settings, and each role gets its own extension rules.
+	cfg := OrchestrationConfig{
+		CoordinatorClient: "claude",
+		WorkerClient:      "claude",
+		Claude:            ClaudeClientConfig{Model: "opus"},
+		ClaudeWorker:      ClaudeClientConfig{Model: "sonnet", Env: map[string]string{"K": "v"}},
+		ClaudeObserver:    ClaudeClientConfig{Model: "haiku"},
+		Codex:             CodexClientConfig{Model: "gpt-x"},
+	}
+
+	worker := cfg.ProviderFor(client.RoleWorker, client.ClientCodex)
+	require.Equal(t, client.ClientCodex, worker.Type())
+	require.Equal(t, map[string]any{client.ExtCodexModel: "gpt-x"}, worker.Extensions())
+
+	require.Equal(t, "sonnet", cfg.ProviderFor(client.RoleWorker, client.ClientClaude).Extensions()[client.ExtClaudeModel])
+	coord := cfg.ProviderFor(client.RoleCoordinator, client.ClientClaude)
+	require.Equal(t, "opus", coord.Extensions()[client.ExtClaudeModel])
+	require.NotContains(t, coord.Extensions(), client.ExtClaudeEnv)
+	require.Equal(t, "haiku", cfg.ProviderFor(client.RoleObserver, client.ClientClaude).Extensions()[client.ExtClaudeModel])
+
+	// AgentProviders is built from ProviderFor, so the two agree.
+	providers := cfg.AgentProviders()
+	require.Equal(t, cfg.ProviderFor(client.RoleWorker, client.ClientClaude).Extensions(), providers[client.RoleWorker].Extensions())
+}

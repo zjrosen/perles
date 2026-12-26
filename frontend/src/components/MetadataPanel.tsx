@@ -118,6 +118,18 @@ export default function MetadataPanel({ metadata, session, onNavigateToWorker, o
                 <label>Resumable</label>
                 <span>{metadata.resumable ? '✅ Yes' : '❌ No'}</span>
               </div>
+              {metadata.coordinator_client_type && (
+                <div className="meta-item">
+                  <label>Coordinator Client</label>
+                  <span>{metadata.coordinator_client_type}</span>
+                </div>
+              )}
+              {metadata.observer_client_type && (
+                <div className="meta-item">
+                  <label>Observer Client</label>
+                  <span>{metadata.observer_client_type}</span>
+                </div>
+              )}
             </div>
           </section>
 
@@ -207,6 +219,7 @@ export default function MetadataPanel({ metadata, session, onNavigateToWorker, o
                   <div key={worker.id} className="worker-card">
                     <div className="worker-header">
                       <span className="worker-id" style={{ color: hashColor(worker.id) }}>{worker.id}</span>
+                      {worker.client_type && <span className="worker-client">{worker.client_type}</span>}
                       <span className="worker-time">{formatTime(worker.spawned_at)}</span>
                     </div>
                     <div className="worker-details">

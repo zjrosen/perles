@@ -248,6 +248,11 @@ type WorkflowInstance struct {
 	// coordinator's resume message, and cleared once that message is sent.
 	RestoredWorkers []session.RestoredWorkerState
 
+	// FreshSessions are the processes a cold resume started in a new session because their
+	// recorded session could not be resumed (D16). Set with RestoredWorkers, reported in the
+	// coordinator's resume message, and cleared with it.
+	FreshSessions []session.ResumeClient
+
 	// Runtime (owned by this instance, set when workflow is started)
 	Infrastructure *v2.Infrastructure
 	Session        *session.Session

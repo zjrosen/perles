@@ -56,14 +56,18 @@ type LoadSessionResponse struct {
 // Field names use snake_case JSON tags to match the existing metadata.json format
 // that the backend writes.
 type SessionMetadata struct {
-	SessionID             string            `json:"session_id"`
-	StartTime             string            `json:"start_time"`
-	Status                string            `json:"status"`
-	SessionDir            string            `json:"session_dir"`
-	CoordinatorSessionRef string            `json:"coordinator_session_ref"`
-	Resumable             bool              `json:"resumable"`
-	Workers               []WorkerMeta      `json:"workers"`
-	ClientType            string            `json:"client_type"`
+	SessionID             string       `json:"session_id"`
+	StartTime             string       `json:"start_time"`
+	Status                string       `json:"status"`
+	SessionDir            string       `json:"session_dir"`
+	CoordinatorSessionRef string       `json:"coordinator_session_ref"`
+	Resumable             bool         `json:"resumable"`
+	Workers               []WorkerMeta `json:"workers"`
+	ClientType            string       `json:"client_type"`
+	// CoordinatorClientType and ObserverClientType are the clients those processes were
+	// spawned with (D16), omitted for sessions that did not record them.
+	CoordinatorClientType string            `json:"coordinator_client_type,omitempty"`
+	ObserverClientType    string            `json:"observer_client_type,omitempty"`
 	TokenUsage            TokenUsageSummary `json:"token_usage"`
 	ApplicationName       string            `json:"application_name"`
 	WorkDir               string            `json:"work_dir"`
@@ -73,11 +77,13 @@ type SessionMetadata struct {
 
 // WorkerMeta contains worker metadata.
 type WorkerMeta struct {
-	ID                 string             `json:"id"`
-	SpawnedAt          string             `json:"spawned_at"`
-	HeadlessSessionRef string             `json:"headless_session_ref"`
-	WorkDir            string             `json:"work_dir"`
-	TokenUsage         *TokenUsageSummary `json:"token_usage,omitempty"`
+	ID                 string `json:"id"`
+	SpawnedAt          string `json:"spawned_at"`
+	HeadlessSessionRef string `json:"headless_session_ref"`
+	WorkDir            string `json:"work_dir"`
+	// ClientType is the client the worker was spawned with, omitted when not recorded.
+	ClientType string             `json:"client_type,omitempty"`
+	TokenUsage *TokenUsageSummary `json:"token_usage,omitempty"`
 }
 
 // TokenUsageSummary aggregates token usage for display.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/message"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -60,6 +61,7 @@ func RestoreProcessRepository(repo repository.ProcessRepository, session *Resuma
 		LastActivityAt:   meta.EndTime,
 		HasCompletedTurn: true, // Had previous turns
 	}
+	session.applyResumeClientToEntity(coordinator)
 	if err := repo.Save(coordinator); err != nil {
 		return nil, fmt.Errorf("failed to save coordinator: %w", err)
 	}
@@ -73,6 +75,7 @@ func RestoreProcessRepository(repo repository.ProcessRepository, session *Resuma
 			SessionID:        meta.Observer.HeadlessSessionRef,
 			HasCompletedTurn: true,
 		}
+		session.applyResumeClientToEntity(observer)
 		if err := repo.Save(observer); err != nil {
 			return nil, fmt.Errorf("failed to save observer: %w", err)
 		}
@@ -82,6 +85,7 @@ func RestoreProcessRepository(repo repository.ProcessRepository, session *Resuma
 	restored := make([]RestoredWorkerState, 0, len(session.ActiveWorkers))
 	for _, w := range session.ActiveWorkers {
 		proc, prior := workerMetadataToProcess(w, repository.StatusReady)
+		session.applyResumeClientToEntity(proc)
 		if err := repo.Save(proc); err != nil {
 			return nil, fmt.Errorf("failed to save worker %s: %w", w.ID, err)
 		}
@@ -133,25 +137,27 @@ func RestoreProcessRegistry(
 	}
 
 	// Restore coordinator as dormant process
+	ref, procOpts := session.dormantResumeOptions(repository.CoordinatorID, meta.CoordinatorSessionRef, opts)
 	coordinator := process.NewDormant(
 		repository.CoordinatorID,
 		repository.RoleCoordinator,
-		meta.CoordinatorSessionRef,
+		ref,
 		submitter,
 		eventBus,
-		opts...,
+		procOpts...,
 	)
 	registry.Register(coordinator)
 
 	// Restore observer as dormant process if it existed
 	if meta.Observer != nil && meta.Observer.HeadlessSessionRef != "" {
+		ref, procOpts := session.dormantResumeOptions(repository.ObserverID, meta.Observer.HeadlessSessionRef, opts)
 		observer := process.NewDormant(
 			repository.ObserverID,
 			repository.RoleObserver,
-			meta.Observer.HeadlessSessionRef,
+			ref,
 			submitter,
 			eventBus,
-			opts...,
+			procOpts...,
 		)
 		registry.Register(observer)
 	}
@@ -159,18 +165,151 @@ func RestoreProcessRegistry(
 	// Restore active workers as dormant processes
 	// Retired workers are NOT added - they can't receive messages
 	for _, w := range session.ActiveWorkers {
+		ref, procOpts := session.dormantResumeOptions(w.ID, w.HeadlessSessionRef, opts)
 		worker := process.NewDormant(
 			w.ID,
 			repository.RoleWorker,
-			w.HeadlessSessionRef,
+			ref,
 			submitter,
 			eventBus,
-			opts...,
+			procOpts...,
 		)
 		registry.Register(worker)
 	}
 
 	return nil
+}
+
+// ResumeClient is the client a restored process resumes with (D16).
+type ResumeClient struct {
+	// ProcessID is the restored process.
+	ProcessID string
+	// Role is the process's role.
+	Role repository.ProcessRole
+	// Recorded is the identity the process's session belongs to: its own recorded identity,
+	// else the session-level client_type with transport cli. It is empty when neither was
+	// recorded (sessions written before A3b).
+	Recorded client.ProcessIdentity
+	// ClientType is the client the process resumes with: Recorded's client when it can
+	// still be resolved, whatever the role is configured with now; else the role's
+	// configured client.
+	ClientType client.ClientType
+	// Fresh means the recorded session cannot be resumed: Recorded can no longer be resolved,
+	// or no session ref was recorded for it. The process starts a new session with
+	// ClientType and its old session ref is never passed to a resume flag.
+	Fresh bool
+	// Reason says why the process starts a fresh session ("" unless Fresh).
+	Reason string
+	// Backfill means the process resumes its session but has no identity of its own in
+	// metadata.json (a session written before A3b): the client it resumes with should be
+	// recorded now, so a later *_client change cannot send its ref to another client.
+	Backfill bool
+}
+
+// PlanResumeClients decides the client each process restored from session resumes with:
+// the coordinator, the observer (when it has a session ref, as RestoreProcessRegistry
+// requires) and every active worker.
+//
+//   - A process resumes with the client recorded for it, even if its role's configured
+//     client (configured) has changed since: a session ref only means something to the
+//     client that created it.
+//   - A process with no recorded identity uses the session-level client_type, else its
+//     role's configured client, which is how sessions written before A3b resume.
+//   - A recorded identity that resolve rejects (the client is unknown or unavailable in this
+//     build) cannot resume: the process starts a fresh session with its role's configured
+//     client. So does a process with a recorded identity but no session ref.
+//
+// resolve is normally client.ProcessIdentity.Resolve.
+func PlanResumeClients(
+	session *ResumableSession,
+	configured func(repository.ProcessRole) client.ClientType,
+	resolve func(client.ProcessIdentity) error,
+) map[string]ResumeClient {
+	if session == nil || session.Metadata == nil {
+		return nil
+	}
+	meta := session.Metadata
+
+	plan := make(map[string]ResumeClient, len(session.ActiveWorkers)+2)
+	add := func(id string, role repository.ProcessRole, own ProcessIdentity, ref string) {
+		plan[id] = planResumeClient(id, role, own, ref, meta.ClientType, configured(role), resolve)
+	}
+
+	add(repository.CoordinatorID, repository.RoleCoordinator, meta.CoordinatorIdentity(), meta.CoordinatorSessionRef)
+	if meta.Observer != nil && meta.Observer.HeadlessSessionRef != "" {
+		add(repository.ObserverID, repository.RoleObserver, meta.Observer.ProcessIdentity, meta.Observer.HeadlessSessionRef)
+	}
+	for _, w := range session.ActiveWorkers {
+		add(w.ID, repository.RoleWorker, w.ProcessIdentity, w.HeadlessSessionRef)
+	}
+	return plan
+}
+
+// planResumeClient applies PlanResumeClients' rules to one process.
+func planResumeClient(
+	id string,
+	role repository.ProcessRole,
+	own ProcessIdentity,
+	ref string,
+	sessionClientType string,
+	configured client.ClientType,
+	resolve func(client.ProcessIdentity) error,
+) ResumeClient {
+	rc := ResumeClient{ProcessID: id, Role: role, Recorded: own.Client()}
+	if rc.Recorded.ClientType == "" && sessionClientType != "" {
+		rc.Recorded = client.CLIIdentity(client.ClientType(sessionClientType))
+	}
+
+	if rc.Recorded.ClientType == "" {
+		// Nothing recorded at all: resume as before A3b, with the role's configured client.
+		rc.ClientType = configured
+		rc.Backfill = ref != ""
+		return rc
+	}
+
+	if err := resolve(rc.Recorded); err != nil {
+		rc.ClientType = configured
+		rc.Fresh = true
+		rc.Reason = fmt.Sprintf("its recorded client %s could not be used (%v)", rc.Recorded.ClientType, err)
+		return rc
+	}
+
+	rc.ClientType = rc.Recorded.ClientType
+	switch {
+	case own.ClientType == "":
+		// Resolved through the session-level client_type.
+		rc.Backfill = ref != ""
+	case ref == "":
+		rc.Fresh = true
+		rc.Reason = "no session was recorded for it"
+	}
+	return rc
+}
+
+// applyResumeClientToEntity drops the session ref of a restored process entity that starts a
+// fresh session, and marks it as having no completed turn so the new session's ref is
+// captured after its first turn.
+func (s *ResumableSession) applyResumeClientToEntity(proc *repository.Process) {
+	if rc, ok := s.ResumeClients[proc.ID]; ok && rc.Fresh {
+		proc.SessionID = ""
+		proc.HasCompletedTurn = false
+	}
+}
+
+// dormantResumeOptions returns the session ref and options for a dormant restored process:
+// the client to resume with, and for a fresh session no ref at all plus WithFreshSession.
+func (s *ResumableSession) dormantResumeOptions(processID, ref string, opts []process.Option) (string, []process.Option) {
+	rc, ok := s.ResumeClients[processID]
+	if !ok {
+		return ref, opts
+	}
+	procOpts := make([]process.Option, 0, len(opts)+2)
+	procOpts = append(procOpts, opts...)
+	procOpts = append(procOpts, process.WithClientType(rc.ClientType))
+	if rc.Fresh {
+		return "", append(procOpts, process.WithFreshSession())
+	}
+	return ref, procOpts
 }
 
 // workerMetadataToProcess converts WorkerMetadata to a repository.Process entity.

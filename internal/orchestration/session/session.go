@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/message"
 	"github.com/zjrosen/perles/internal/orchestration/v2/processor"
@@ -78,6 +79,10 @@ type Session struct {
 	observerSessionRef    string
 	observerSpawnedAt     time.Time
 	resumable             bool
+
+	// Client identities recorded at spawn (D16); workers keep theirs in workers.
+	coordinatorIdentity ProcessIdentity
+	observerIdentity    ProcessIdentity
 
 	// Application context fields (set via options).
 	applicationName string
@@ -457,12 +462,24 @@ func Reopen(sessionID, sessionDir string, opts ...SessionOption) (*Session, erro
 		tokenUsage:            meta.TokenUsage,            // Load prior aggregate - see comment above for why this is safe
 		coordinatorTokenUsage: meta.CoordinatorTokenUsage, // Load prior coordinator usage
 		coordinatorSessionRef: meta.CoordinatorSessionRef,
+		coordinatorIdentity:   meta.CoordinatorIdentity(),
 		resumable:             meta.Resumable,
 		applicationName:       meta.ApplicationName,
 		workDir:               meta.WorkDir,
 		datePartition:         meta.DatePartition,
 		workflowID:            meta.WorkflowID,
 		closed:                false,
+	}
+
+	// Restore the observer's state too: every metadata save rebuilds the observer block
+	// from it, so leaving it empty would erase the observer's session ref and identity.
+	if meta.Observer != nil {
+		sess.observerSessionRef = meta.Observer.HeadlessSessionRef
+		sess.observerIdentity = meta.Observer.ProcessIdentity
+		sess.observerTokenUsage = meta.Observer.TokenUsage
+		if spawnedAt, err := time.Parse(time.RFC3339, meta.Observer.SpawnedAt); err == nil {
+			sess.observerSpawnedAt = spawnedAt
+		}
 	}
 
 	// Apply any provided options
@@ -722,15 +739,11 @@ func (s *Session) Close(status Status) error {
 	meta.CoordinatorSessionRef = s.coordinatorSessionRef
 	meta.CoordinatorTokenUsage = s.coordinatorTokenUsage
 
+	meta.setCoordinatorIdentity(s.coordinatorIdentity)
+
 	// Update observer metadata if observer was spawned
-	if s.observerSessionRef != "" || !s.observerSpawnedAt.IsZero() || s.observerTokenUsage != (TokenUsageSummary{}) {
-		meta.Observer = &ObserverMetadata{
-			HeadlessSessionRef: s.observerSessionRef,
-			TokenUsage:         s.observerTokenUsage,
-		}
-		if !s.observerSpawnedAt.IsZero() {
-			meta.Observer.SpawnedAt = s.observerSpawnedAt.Format(time.RFC3339)
-		}
+	if observer := s.observerMetadataLocked(); observer != nil {
+		meta.Observer = observer
 	}
 
 	if err := meta.Save(s.Dir); err != nil && firstErr == nil {
@@ -1658,18 +1671,115 @@ func (s *Session) saveMetadataLocked() error {
 	meta.CoordinatorTokenUsage = s.coordinatorTokenUsage
 	meta.WorkflowID = s.workflowID
 
+	meta.setCoordinatorIdentity(s.coordinatorIdentity)
+
 	// Update observer metadata if observer was spawned
-	if s.observerSessionRef != "" || !s.observerSpawnedAt.IsZero() || s.observerTokenUsage != (TokenUsageSummary{}) {
-		meta.Observer = &ObserverMetadata{
-			HeadlessSessionRef: s.observerSessionRef,
-			TokenUsage:         s.observerTokenUsage,
-		}
-		if !s.observerSpawnedAt.IsZero() {
-			meta.Observer.SpawnedAt = s.observerSpawnedAt.Format(time.RFC3339)
-		}
+	if observer := s.observerMetadataLocked(); observer != nil {
+		meta.Observer = observer
 	}
 
 	return meta.Save(s.Dir)
+}
+
+// observerMetadataLocked builds the observer block of metadata.json from the in-memory
+// state, or returns nil if the observer was never spawned.
+// Caller must hold s.mu.
+func (s *Session) observerMetadataLocked() *ObserverMetadata {
+	if s.observerSessionRef == "" && s.observerSpawnedAt.IsZero() &&
+		s.observerTokenUsage == (TokenUsageSummary{}) && s.observerIdentity == (ProcessIdentity{}) {
+		return nil
+	}
+	observer := &ObserverMetadata{
+		ProcessIdentity:    s.observerIdentity,
+		HeadlessSessionRef: s.observerSessionRef,
+		TokenUsage:         s.observerTokenUsage,
+	}
+	if !s.observerSpawnedAt.IsZero() {
+		observer.SpawnedAt = s.observerSpawnedAt.Format(time.RFC3339)
+	}
+	return observer
+}
+
+// RecordProcessIdentity records the client a process was spawned with and persists it to
+// metadata.json at once, so it survives a crash before Close (D16). It implements
+// handler.ProcessIdentityRecorder and is called at spawn, before the first turn, so a
+// worker not yet in the metadata is added. It also backfills, on a cold resume, the
+// identity of a process from a session written before identities were recorded.
+//
+// The session ref stored for the process always belongs to its recorded client: when a
+// recorded identity changes (e.g. the coordinator is replaced on another client), the old
+// ref is cleared. A first record (no identity before) keeps the ref. An identity with no
+// client type is not recorded at all.
+func (s *Session) RecordProcessIdentity(processID string, identity client.ProcessIdentity) error {
+	return s.recordIdentity(processID, identity, false)
+}
+
+// RecordFreshProcessSession records the client a restored process starts a fresh session
+// with, because its recorded session could not be resumed (D16), and always clears its old
+// session ref, so a later resume never hands that ref to the new client. An identity with
+// no client type is not recorded.
+func (s *Session) RecordFreshProcessSession(processID string, identity client.ProcessIdentity) error {
+	return s.recordIdentity(processID, identity, true)
+}
+
+// recordIdentity records identity for processID, clearing its session ref when clearRef is
+// set or a previously recorded identity differs, and saves the metadata.
+func (s *Session) recordIdentity(processID string, identity client.ProcessIdentity, clearRef bool) error {
+	if identity.ClientType == "" {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return os.ErrClosed
+	}
+
+	recorded := identityFromClient(identity)
+	changed := func(prev ProcessIdentity) bool {
+		return clearRef || (prev != ProcessIdentity{} && prev != recorded)
+	}
+	switch processID {
+	case "coordinator":
+		if changed(s.coordinatorIdentity) {
+			s.coordinatorSessionRef = ""
+		}
+		s.coordinatorIdentity = recorded
+	case "observer":
+		if changed(s.observerIdentity) {
+			s.observerSessionRef = ""
+		}
+		s.observerIdentity = recorded
+		if s.observerSpawnedAt.IsZero() {
+			s.observerSpawnedAt = time.Now()
+		}
+	default:
+		s.recordWorkerIdentityLocked(processID, recorded, changed)
+	}
+	return s.saveMetadataLocked()
+}
+
+// recordWorkerIdentityLocked sets a worker's identity, clearing its session ref when
+// changed says so, and adds the worker if it is not yet tracked (ProcessSpawned, which adds
+// it otherwise, may not have been handled yet).
+// Caller must hold s.mu.
+func (s *Session) recordWorkerIdentityLocked(workerID string, identity ProcessIdentity, changed func(ProcessIdentity) bool) {
+	for i := range s.workers {
+		if s.workers[i].ID == workerID {
+			if changed(s.workers[i].ProcessIdentity) {
+				s.workers[i].HeadlessSessionRef = ""
+			}
+			s.workers[i].ProcessIdentity = identity
+			return
+		}
+	}
+	s.workers = append(s.workers, WorkerMetadata{
+		ID:              workerID,
+		SpawnedAt:       time.Now().UTC(),
+		WorkDir:         s.workDir,
+		ProcessIdentity: identity,
+	})
 }
 
 // NotifySessionRef implements the SessionRefNotifier interface.

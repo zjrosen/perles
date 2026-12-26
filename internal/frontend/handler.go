@@ -241,6 +241,10 @@ func (h *Handler) loadSessionSummary(sessionID, sessionDir string) (SessionSumma
 	summary.Status = string(meta.Status)
 	summary.WorkerCount = len(meta.Workers)
 	summary.ClientType = meta.ClientType
+	if summary.ClientType == "" {
+		// The session-level client_type is not written; the coordinator's own is (D16).
+		summary.ClientType = meta.CoordinatorClientType
+	}
 
 	return summary, nil
 }
@@ -372,6 +376,7 @@ func (h *Handler) convertMetadata(meta *session.Metadata) *SessionMetadata {
 			SpawnedAt:          w.SpawnedAt.Format("2006-01-02T15:04:05Z07:00"),
 			HeadlessSessionRef: w.HeadlessSessionRef,
 			WorkDir:            w.WorkDir,
+			ClientType:         w.ClientType,
 		}
 		// Include worker token usage if available
 		if w.TokenUsage.ContextTokens > 0 || w.TokenUsage.TotalOutputTokens > 0 || w.TokenUsage.TotalCostUSD > 0 {
@@ -393,6 +398,8 @@ func (h *Handler) convertMetadata(meta *session.Metadata) *SessionMetadata {
 		Resumable:             meta.Resumable,
 		Workers:               workers,
 		ClientType:            meta.ClientType,
+		CoordinatorClientType: meta.CoordinatorClientType,
+		ObserverClientType:    observerClientType(meta),
 		TokenUsage: TokenUsageSummary{
 			// Map context_tokens to total_input_tokens for frontend compatibility
 			TotalInputTokens:  meta.TokenUsage.ContextTokens,
@@ -404,6 +411,14 @@ func (h *Handler) convertMetadata(meta *session.Metadata) *SessionMetadata {
 		DatePartition:   meta.DatePartition,
 		WorkflowID:      meta.WorkflowID,
 	}
+}
+
+// observerClientType returns the observer's recorded client, "" if none.
+func observerClientType(meta *session.Metadata) string {
+	if meta.Observer == nil {
+		return ""
+	}
+	return meta.Observer.ClientType
 }
 
 // loadRawJSONL loads a JSONL file and returns its contents as raw JSON messages.

@@ -1,0 +1,40 @@
+{
+  "session_id": "0f3c2a9e-pre-a3b",
+  "start_time": "2026-12-20T10:00:00Z",
+  "end_time": "2026-12-20T11:30:00Z",
+  "status": "completed",
+  "session_dir": "/tmp/sessions/app/2026-12-20/0f3c2a9e-pre-a3b",
+  "coordinator_id": "coordinator",
+  "coordinator_session_ref": "coord-ref-old",
+  "resumable": true,
+  "workers": [
+    {
+      "id": "worker-1",
+      "spawned_at": "2026-12-20T10:05:00Z",
+      "final_phase": "implementing",
+      "task_id": "perles-abc.1",
+      "headless_session_ref": "worker-1-ref-old",
+      "work_dir": "/repo",
+      "token_usage": {"context_tokens": 1000, "total_output_tokens": 200, "total_cost_usd": 0.5}
+    },
+    {
+      "id": "worker-2",
+      "spawned_at": "2026-12-20T10:06:00Z",
+      "retired_at": "2026-12-20T11:00:00Z",
+      "final_phase": "idle",
+      "headless_session_ref": "worker-2-ref-old",
+      "work_dir": "/repo"
+    }
+  ],
+  "client_type": "",
+  "token_usage": {"context_tokens": 3000, "total_output_tokens": 600, "total_cost_usd": 1.5},
+  "coordinator_token_usage": {"context_tokens": 2000, "total_output_tokens": 400, "total_cost_usd": 1.0},
+  "application_name": "perles",
+  "work_dir": "/repo",
+  "date_partition": "2026-12-20",
+  "workflow_id": "0f3c2a9e-pre-a3b",
+  "observer": {
+    "headless_session_ref": "observer-ref-old",
+    "spawned_at": "2026-12-20T10:01:00Z"
+  }
+}

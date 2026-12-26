@@ -80,6 +80,8 @@ func newTestSupervisorConfig(t *testing.T) (SupervisorConfig, *mocks.MockAgentPr
 	t.Helper()
 
 	mockProvider := mocks.NewMockAgentProvider(t)
+	// A cold resume asks each role's configured client type (D16).
+	mockProvider.On("Type").Return(client.ClientClaude).Maybe()
 	mockFactory := &mockInfrastructureFactory{}
 	sessionFactory := session.NewFactory(session.FactoryConfig{BaseDir: t.TempDir()})
 
@@ -98,6 +100,7 @@ func newTestSupervisorConfig(t *testing.T) (SupervisorConfig, *mocks.MockAgentPr
 func setupAgentProviderMock(t *testing.T, mockProvider *mocks.MockAgentProvider) {
 	t.Helper()
 	mockClient := mocks.NewMockHeadlessClient(t)
+	mockProvider.On("Type").Return(client.ClientClaude).Maybe()
 	mockProvider.On("Client").Return(mockClient, nil).Maybe()
 	mockProvider.On("Extensions").Return(map[string]any{}).Maybe()
 }

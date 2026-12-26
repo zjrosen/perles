@@ -31,7 +31,7 @@ func gitFactoryReturning(t *testing.T, dirty bool, err error) func(string) appgi
 
 // resumeAndCapture resumes a paused instance carrying restored and returns the message sent
 // to the coordinator.
-func resumeAndCapture(t *testing.T, restored []session.RestoredWorkerState, gitFactory func(string) appgit.GitExecutor) (string, *WorkflowInstance) {
+func resumeAndCapture(t *testing.T, restored []session.RestoredWorkerState, gitFactory func(string) appgit.GitExecutor, setup ...func(*WorkflowInstance)) (string, *WorkflowInstance) {
 	t.Helper()
 	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
 	cfg.GitExecutorFactory = gitFactory
@@ -42,6 +42,9 @@ func resumeAndCapture(t *testing.T, restored []session.RestoredWorkerState, gitF
 	inst.State = WorkflowPaused
 	inst.WorkDir = "/work/repo"
 	inst.RestoredWorkers = restored
+	for _, f := range setup {
+		f(inst)
+	}
 
 	infra := createMinimalInfrastructure(t)
 	mockFactory.On("Create", mock.AnythingOfType("v2.InfrastructureConfig")).Return(infra, nil).Maybe()

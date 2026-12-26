@@ -283,6 +283,7 @@ func createDaemonControlPlane(cfg *config.Config, _ string, taskExec taskpkg.Tas
 		TaskExecutor:     taskExec,
 		Tracer:           tracer, // nil when tracing disabled
 		TurnTimeouts:     orchConfig.TurnTimeouts(),
+		ProviderFactory:  orchConfig.ProviderFor,
 		GitExecutorFactory: func(path string) appgit.GitExecutor {
 			return infragit.NewRealExecutor(path)
 		},

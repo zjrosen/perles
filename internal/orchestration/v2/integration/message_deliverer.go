@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"sync"
 	"time"
 
 	"github.com/zjrosen/perles/internal/log"
@@ -35,6 +36,14 @@ type SessionProvider interface {
 
 	// GetWorkDir returns the working directory for processes.
 	GetWorkDir() string
+
+	// GetProcessClientType returns the client the process's session belongs to (recorded at
+	// spawn or restore), or "" when none was recorded and the role's configured client applies.
+	GetProcessClientType(processID string) (client.ClientType, error)
+
+	// IsFreshSession reports whether the process was restored without a resumable session,
+	// so delivering to it starts a new session instead of resuming one.
+	IsFreshSession(processID string) bool
 }
 
 // ProcessResumer abstracts process resume functionality for message delivery.
@@ -57,6 +66,18 @@ type ProcessSessionDeliverer struct {
 	workerExtensions      map[string]any
 	observerExtensions    map[string]any
 	beadsDir              string
+
+	// providerFactory builds the client for a process whose recorded client differs from
+	// its role's configured one. providers caches what it built, by role and client type.
+	providerFactory client.ProviderFactory
+	providersMu     sync.Mutex
+	providers       map[providerKey]client.AgentProvider
+}
+
+// providerKey identifies a cached AgentProvider.
+type providerKey struct {
+	role       client.AgentProviderRole
+	clientType client.ClientType
 }
 
 // ProcessSessionDelivererOption configures ProcessSessionDeliverer.
@@ -73,6 +94,15 @@ func WithDeliveryTimeout(timeout time.Duration) ProcessSessionDelivererOption {
 func WithBeadsDir(beadsDir string) ProcessSessionDelivererOption {
 	return func(d *ProcessSessionDeliverer) {
 		d.beadsDir = beadsDir
+	}
+}
+
+// WithProviderFactory sets how the client for a process recorded with a client other than
+// its role's configured one is built, with that client's configured extensions. Without it,
+// such a process is resumed with its recorded client and no extensions.
+func WithProviderFactory(factory client.ProviderFactory) ProcessSessionDelivererOption {
+	return func(d *ProcessSessionDeliverer) {
+		d.providerFactory = factory
 	}
 }
 
@@ -125,6 +155,7 @@ func NewProcessSessionDeliverer(
 		coordinatorExtensions: coordExtCopy,
 		workerExtensions:      workerExtCopy,
 		observerExtensions:    observerExtCopy,
+		providers:             make(map[providerKey]client.AgentProvider),
 	}
 	for _, opt := range opts {
 		opt(d)
@@ -158,7 +189,10 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 	if err != nil {
 		return fmt.Errorf("failed to get session for process %s: %w", processID, err)
 	}
-	if sessionID == "" {
+	// A process restored with an unresumable session (D16) has no session ID by design:
+	// deliver into a new session rather than resume one.
+	freshSession := sessionID == "" && d.sessionProvider.IsFreshSession(processID)
+	if sessionID == "" && !freshSession {
 		return fmt.Errorf("process %s has no session ID (may still be starting)", processID)
 	}
 
@@ -185,30 +219,13 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 	default:
 	}
 
-	// 3. Select client and extensions based on process role
-	var aiClient client.HeadlessClient
-	var extensions map[string]any
-
-	switch processID {
-	case repository.CoordinatorID:
-		log.Debug(log.CatOrch, "selecting coordinator client", "processId", processID)
-		aiClient = d.coordinatorClient
-		extensions = d.coordinatorExtensions
-	case repository.ObserverID:
-		log.Debug(log.CatOrch, "selecting observer client", "processId", processID)
-		aiClient = d.observerClient
-		extensions = d.observerExtensions
-	default:
-		log.Debug(log.CatOrch, "selecting worker client", "processId", processID)
-		aiClient = d.workerClient
-		extensions = d.workerExtensions
+	// 3. Select the client: the one the process's session belongs to (D16), else the role's
+	aiClient, extensions, err := d.clientForProcess(processID)
+	if err != nil {
+		return err
 	}
 
-	// 4. Spawn/resume the session with the message as prompt
-	// IMPORTANT: Use context.Background() here because the claude process lifetime
-	// is managed by the Process struct, not by this function's context.
-	// If we used the parent context, the process would be killed when Deliver() returns.
-	proc, err := aiClient.Spawn(context.Background(), client.Config{
+	cfg := client.Config{
 		WorkDir:         d.sessionProvider.GetWorkDir(),
 		BeadsDir:        d.beadsDir,
 		SessionID:       sessionID,
@@ -217,9 +234,23 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 		SkipPermissions: true,
 		DisallowedTools: []string{"AskUserQuestion"},
 		Extensions:      extensions,
-	})
+	}
+	if freshSession {
+		systemPrompt, err := handler.FreshSessionSystemPrompt(processID)
+		if err != nil {
+			return fmt.Errorf("building fresh-session prompt for process %s: %w", processID, err)
+		}
+		cfg.SystemPrompt = systemPrompt
+		cfg.Prompt = handler.FreshSessionNotice(aiClient.Type()) + content
+	}
+
+	// 4. Spawn/resume the session with the message as prompt
+	// IMPORTANT: Use context.Background() here because the claude process lifetime
+	// is managed by the Process struct, not by this function's context.
+	// If we used the parent context, the process would be killed when Deliver() returns.
+	proc, err := aiClient.Spawn(context.Background(), cfg)
 	if err != nil {
-		return fmt.Errorf("failed to resume session for process %s: %w", processID, err)
+		return fmt.Errorf("failed to resume session for process %s with client %s: %w", processID, aiClient.Type(), err)
 	}
 
 	// 5. Resume the process to handle events
@@ -230,4 +261,62 @@ func (d *ProcessSessionDeliverer) Deliver(ctx context.Context, processID, conten
 	}
 
 	return nil
+}
+
+// clientForProcess returns the client and extensions to deliver to processID with. A
+// process whose session belongs to a client other than its role's configured one (the
+// config changed since it was spawned) keeps its recorded client: a session ref only means
+// something to the client that created it, so the role's client is never substituted. A
+// recorded client that cannot be built is an error.
+func (d *ProcessSessionDeliverer) clientForProcess(processID string) (client.HeadlessClient, map[string]any, error) {
+	role := client.RoleWorker
+	roleClient, roleExtensions := d.workerClient, d.workerExtensions
+	switch processID {
+	case repository.CoordinatorID:
+		role = client.RoleCoordinator
+		roleClient, roleExtensions = d.coordinatorClient, d.coordinatorExtensions
+	case repository.ObserverID:
+		role = client.RoleObserver
+		roleClient, roleExtensions = d.observerClient, d.observerExtensions
+	}
+
+	recorded, err := d.sessionProvider.GetProcessClientType(processID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get client for process %s: %w", processID, err)
+	}
+	if recorded == "" || (roleClient != nil && recorded == roleClient.Type()) {
+		if roleClient == nil {
+			return nil, nil, fmt.Errorf("no client configured for process %s", processID)
+		}
+		return roleClient, roleExtensions, nil
+	}
+
+	provider := d.recordedProvider(role, recorded)
+	aiClient, err := provider.Client()
+	if err != nil {
+		return nil, nil, fmt.Errorf("process %s was spawned with client %s, which cannot be used to resume it: %w",
+			processID, recorded, err)
+	}
+	log.Debug(log.CatOrch, "resuming process with its recorded client",
+		"processId", processID, "recordedClient", recorded, "roleClient", client.TypeOf(roleClient))
+	return aiClient, provider.Extensions(), nil
+}
+
+// recordedProvider returns the (cached) provider for role with clientType.
+func (d *ProcessSessionDeliverer) recordedProvider(role client.AgentProviderRole, clientType client.ClientType) client.AgentProvider {
+	d.providersMu.Lock()
+	defer d.providersMu.Unlock()
+
+	key := providerKey{role: role, clientType: clientType}
+	if provider, ok := d.providers[key]; ok {
+		return provider
+	}
+	var provider client.AgentProvider
+	if d.providerFactory != nil {
+		provider = d.providerFactory(role, clientType)
+	} else {
+		provider = client.NewAgentProvider(clientType, nil)
+	}
+	d.providers[key] = provider
+	return provider
 }

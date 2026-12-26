@@ -66,82 +66,103 @@ func (p *ProcessRegistrySessionProvider) GetProcessSessionID(processID string) (
 	return proc.SessionID(), nil
 }
 
+// GetProcessClientType returns the client recorded on the process (the client its session
+// belongs to), or "" when none was recorded and the role's configured client applies.
+func (p *ProcessRegistrySessionProvider) GetProcessClientType(processID string) (client.ClientType, error) {
+	proc := p.registry.Get(processID)
+	if proc == nil {
+		return "", fmt.Errorf("process %s not found in registry", processID)
+	}
+	return proc.ClientType(), nil
+}
+
+// IsFreshSession reports whether the process was restored without a resumable session, so
+// its next delivery starts a new session.
+func (p *ProcessRegistrySessionProvider) IsFreshSession(processID string) bool {
+	proc := p.registry.Get(processID)
+	return proc != nil && proc.FreshSession()
+}
+
 // GenerateProcessMCPConfig generates the appropriate MCP config JSON based on process role and client type.
 // For coordinator, generates coordinator MCP config.
 // For observer, generates observer MCP config.
 // For workers, generates worker MCP config with their ID.
+// The format follows the client recorded on the process when there is one (a resumed
+// process keeps its spawn client), else the role's configured client.
 func (p *ProcessRegistrySessionProvider) GenerateProcessMCPConfig(processID string) (string, error) {
 	// Check if this is the coordinator
 	if processID == repository.CoordinatorID {
-		return p.generateCoordinatorMCPConfig()
+		return coordinatorMCPConfig(p.processClientType(processID, p.coordinatorClient), p.port)
 	}
 	// Check if this is the observer
 	if processID == repository.ObserverID {
-		return p.generateObserverMCPConfig()
+		return observerMCPConfig(p.processClientType(processID, p.observerClient), p.port)
 	}
-	return p.generateWorkerMCPConfig(processID)
+	return workerMCPConfig(p.processClientType(processID, p.workerClient), p.port, processID)
 }
 
-// generateCoordinatorMCPConfig generates the coordinator-specific MCP config.
-func (p *ProcessRegistrySessionProvider) generateCoordinatorMCPConfig() (string, error) {
-	if p.coordinatorClient == nil {
-		return mcp.GenerateCoordinatorConfigHTTP(p.port)
+// processClientType is the client type recorded on the process, else roleClient's type
+// ("" when roleClient is nil too, which selects the plain HTTP format).
+func (p *ProcessRegistrySessionProvider) processClientType(processID string, roleClient client.HeadlessClient) client.ClientType {
+	if proc := p.registry.Get(processID); proc != nil {
+		if ct := proc.ClientType(); ct != "" {
+			return ct
+		}
 	}
-	switch p.coordinatorClient.Type() {
-	case client.ClientAmp:
-		return mcp.GenerateCoordinatorConfigAmp(p.port)
-	case client.ClientCodex:
-		return mcp.GenerateCoordinatorConfigCodex(p.port), nil
-	case client.ClientCursor:
-		return mcp.GenerateCoordinatorConfigCursor(p.port)
-	case client.ClientGemini:
-		return mcp.GenerateCoordinatorConfigGemini(p.port)
-	case client.ClientOpenCode:
-		return mcp.GenerateCoordinatorConfigOpenCode(p.port)
-	default:
-		return mcp.GenerateCoordinatorConfigHTTP(p.port)
-	}
+	return client.TypeOf(roleClient)
 }
 
-// generateWorkerMCPConfig generates the worker-specific MCP config.
-func (p *ProcessRegistrySessionProvider) generateWorkerMCPConfig(workerID string) (string, error) {
-	if p.workerClient == nil {
-		return mcp.GenerateWorkerConfigHTTP(p.port, workerID)
-	}
-	switch p.workerClient.Type() {
+// coordinatorMCPConfig generates the coordinator MCP config in clientType's format.
+func coordinatorMCPConfig(clientType client.ClientType, port int) (string, error) {
+	switch clientType {
 	case client.ClientAmp:
-		return mcp.GenerateWorkerConfigAmp(p.port, workerID)
+		return mcp.GenerateCoordinatorConfigAmp(port)
 	case client.ClientCodex:
-		return mcp.GenerateWorkerConfigCodex(p.port, workerID), nil
+		return mcp.GenerateCoordinatorConfigCodex(port), nil
 	case client.ClientCursor:
-		return mcp.GenerateWorkerConfigCursor(p.port, workerID)
+		return mcp.GenerateCoordinatorConfigCursor(port)
 	case client.ClientGemini:
-		return mcp.GenerateWorkerConfigGemini(p.port, workerID)
+		return mcp.GenerateCoordinatorConfigGemini(port)
 	case client.ClientOpenCode:
-		return mcp.GenerateWorkerConfigOpenCode(p.port, workerID)
+		return mcp.GenerateCoordinatorConfigOpenCode(port)
 	default:
-		return mcp.GenerateWorkerConfigHTTP(p.port, workerID)
+		return mcp.GenerateCoordinatorConfigHTTP(port)
 	}
 }
 
-// generateObserverMCPConfig generates the observer-specific MCP config.
-func (p *ProcessRegistrySessionProvider) generateObserverMCPConfig() (string, error) {
-	if p.observerClient == nil {
-		return mcp.GenerateObserverConfigHTTP(p.port)
-	}
-	switch p.observerClient.Type() {
+// workerMCPConfig generates a worker's MCP config in clientType's format.
+func workerMCPConfig(clientType client.ClientType, port int, workerID string) (string, error) {
+	switch clientType {
 	case client.ClientAmp:
-		return mcp.GenerateObserverConfigAmp(p.port)
+		return mcp.GenerateWorkerConfigAmp(port, workerID)
 	case client.ClientCodex:
-		return mcp.GenerateObserverConfigCodex(p.port), nil
+		return mcp.GenerateWorkerConfigCodex(port, workerID), nil
 	case client.ClientCursor:
-		return mcp.GenerateObserverConfigCursor(p.port)
+		return mcp.GenerateWorkerConfigCursor(port, workerID)
 	case client.ClientGemini:
-		return mcp.GenerateObserverConfigGemini(p.port)
+		return mcp.GenerateWorkerConfigGemini(port, workerID)
 	case client.ClientOpenCode:
-		return mcp.GenerateObserverConfigOpenCode(p.port)
+		return mcp.GenerateWorkerConfigOpenCode(port, workerID)
 	default:
-		return mcp.GenerateObserverConfigHTTP(p.port)
+		return mcp.GenerateWorkerConfigHTTP(port, workerID)
+	}
+}
+
+// observerMCPConfig generates the observer MCP config in clientType's format.
+func observerMCPConfig(clientType client.ClientType, port int) (string, error) {
+	switch clientType {
+	case client.ClientAmp:
+		return mcp.GenerateObserverConfigAmp(port)
+	case client.ClientCodex:
+		return mcp.GenerateObserverConfigCodex(port), nil
+	case client.ClientCursor:
+		return mcp.GenerateObserverConfigCursor(port)
+	case client.ClientGemini:
+		return mcp.GenerateObserverConfigGemini(port)
+	case client.ClientOpenCode:
+		return mcp.GenerateObserverConfigOpenCode(port)
+	default:
+		return mcp.GenerateObserverConfigHTTP(port)
 	}
 }
 

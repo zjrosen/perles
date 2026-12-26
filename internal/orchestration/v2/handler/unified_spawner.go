@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
-	"github.com/zjrosen/perles/internal/orchestration/mcp"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt"
 	"github.com/zjrosen/perles/internal/orchestration/v2/prompt/roles"
@@ -40,6 +40,13 @@ type SpawnOptions struct {
 	SystemPromptOverride string
 }
 
+// ProcessIdentityRecorder records the client a process was spawned with (session
+// metadata.json), so a later resume uses the same client (D16). It is called right after a
+// successful spawn, before the process's first turn completes, so a crash cannot lose it.
+type ProcessIdentityRecorder interface {
+	RecordProcessIdentity(processID string, identity client.ProcessIdentity) error
+}
+
 // UnifiedProcessSpawnerImpl implements UnifiedProcessSpawner for spawning real AI processes.
 // It creates process.Process instances that manage the AI event loop.
 // Supports different clients for coordinator, workers, and observer.
@@ -57,6 +64,7 @@ type UnifiedProcessSpawnerImpl struct {
 	beadsDir              string
 	sessionDir            string
 	turnTimeouts          process.TurnTimeouts
+	identityRecorder      ProcessIdentityRecorder
 }
 
 // UnifiedSpawnerConfig holds configuration for creating a UnifiedProcessSpawnerImpl.
@@ -87,6 +95,8 @@ type UnifiedSpawnerConfig struct {
 	SessionDir string
 	// TurnTimeouts bounds each turn of the spawned processes. The zero value disables both limits.
 	TurnTimeouts process.TurnTimeouts
+	// IdentityRecorder, if set, records each spawned process's client identity.
+	IdentityRecorder ProcessIdentityRecorder
 }
 
 // NewUnifiedProcessSpawner creates a new UnifiedProcessSpawnerImpl.
@@ -125,6 +135,7 @@ func NewUnifiedProcessSpawner(cfg UnifiedSpawnerConfig) *UnifiedProcessSpawnerIm
 		beadsDir:              cfg.BeadsDir,
 		sessionDir:            cfg.SessionDir,
 		turnTimeouts:          cfg.TurnTimeouts,
+		identityRecorder:      cfg.IdentityRecorder,
 	}
 }
 
@@ -264,8 +275,19 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 		return nil, fmt.Errorf("failed to spawn AI process: %w", err)
 	}
 
+	// Record the client before the first turn runs: a resume must use this client, and
+	// the record must survive a crash before the session is closed.
+	clientType := aiClient.Type()
+	if s.identityRecorder != nil {
+		if err := s.identityRecorder.RecordProcessIdentity(id, client.CLIIdentity(clientType)); err != nil {
+			log.Warn(log.CatOrch, "Failed to record process client identity",
+				"processID", id, "clientType", clientType, "error", err)
+		}
+	}
+
 	// Create process.Process wrapper that manages event loop
-	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus, process.WithTurnTimeouts(s.turnTimeouts))
+	proc := process.New(id, role, headlessProc, s.submitter, s.eventBus,
+		process.WithTurnTimeouts(s.turnTimeouts), process.WithClientType(clientType))
 
 	// Start the event loop
 	proc.Start()
@@ -275,63 +297,15 @@ func (s *UnifiedProcessSpawnerImpl) SpawnProcess(ctx context.Context, id string,
 
 // generateCoordinatorMCPConfig returns the appropriate MCP config for the coordinator.
 func (s *UnifiedProcessSpawnerImpl) generateCoordinatorMCPConfig() (string, error) {
-	if s.coordinatorClient == nil {
-		return mcp.GenerateCoordinatorConfigHTTP(s.port)
-	}
-	switch s.coordinatorClient.Type() {
-	case client.ClientAmp:
-		return mcp.GenerateCoordinatorConfigAmp(s.port)
-	case client.ClientCodex:
-		return mcp.GenerateCoordinatorConfigCodex(s.port), nil
-	case client.ClientCursor:
-		return mcp.GenerateCoordinatorConfigCursor(s.port)
-	case client.ClientGemini:
-		return mcp.GenerateCoordinatorConfigGemini(s.port)
-	case client.ClientOpenCode:
-		return mcp.GenerateCoordinatorConfigOpenCode(s.port)
-	default:
-		return mcp.GenerateCoordinatorConfigHTTP(s.port)
-	}
+	return coordinatorMCPConfig(client.TypeOf(s.coordinatorClient), s.port)
 }
 
 // generateWorkerMCPConfig returns the appropriate MCP config format for workers based on client type.
 func (s *UnifiedProcessSpawnerImpl) generateWorkerMCPConfig(processID string) (string, error) {
-	if s.workerClient == nil {
-		return mcp.GenerateWorkerConfigHTTP(s.port, processID)
-	}
-	switch s.workerClient.Type() {
-	case client.ClientAmp:
-		return mcp.GenerateWorkerConfigAmp(s.port, processID)
-	case client.ClientCodex:
-		return mcp.GenerateWorkerConfigCodex(s.port, processID), nil
-	case client.ClientCursor:
-		return mcp.GenerateWorkerConfigCursor(s.port, processID)
-	case client.ClientGemini:
-		return mcp.GenerateWorkerConfigGemini(s.port, processID)
-	case client.ClientOpenCode:
-		return mcp.GenerateWorkerConfigOpenCode(s.port, processID)
-	default:
-		return mcp.GenerateWorkerConfigHTTP(s.port, processID)
-	}
+	return workerMCPConfig(client.TypeOf(s.workerClient), s.port, processID)
 }
 
 // generateObserverMCPConfig returns the appropriate MCP config format for the observer based on client type.
 func (s *UnifiedProcessSpawnerImpl) generateObserverMCPConfig() (string, error) {
-	if s.observerClient == nil {
-		return mcp.GenerateObserverConfigHTTP(s.port)
-	}
-	switch s.observerClient.Type() {
-	case client.ClientAmp:
-		return mcp.GenerateObserverConfigAmp(s.port)
-	case client.ClientCodex:
-		return mcp.GenerateObserverConfigCodex(s.port), nil
-	case client.ClientCursor:
-		return mcp.GenerateObserverConfigCursor(s.port)
-	case client.ClientGemini:
-		return mcp.GenerateObserverConfigGemini(s.port)
-	case client.ClientOpenCode:
-		return mcp.GenerateObserverConfigOpenCode(s.port)
-	default:
-		return mcp.GenerateObserverConfigHTTP(s.port)
-	}
+	return observerMCPConfig(client.TypeOf(s.observerClient), s.port)
 }

@@ -15,11 +15,22 @@ import (
 
 // mockSessionProvider implements SessionProvider for testing.
 type mockSessionProvider struct {
-	sessionID    string
-	sessionErr   error
-	mcpConfig    string
-	mcpConfigErr error
-	workDir      string
+	sessionID     string
+	sessionErr    error
+	mcpConfig     string
+	mcpConfigErr  error
+	workDir       string
+	clientType    client.ClientType
+	clientTypeErr error
+	fresh         bool
+}
+
+func (m *mockSessionProvider) GetProcessClientType(processID string) (client.ClientType, error) {
+	return m.clientType, m.clientTypeErr
+}
+
+func (m *mockSessionProvider) IsFreshSession(processID string) bool {
+	return m.fresh
 }
 
 func (m *mockSessionProvider) GetProcessSessionID(processID string) (string, error) {
@@ -53,6 +64,14 @@ func (m *slowMockSessionProvider) GenerateProcessMCPConfig(processID string) (st
 
 func (m *slowMockSessionProvider) GetWorkDir() string {
 	return m.workDir
+}
+
+func (m *slowMockSessionProvider) GetProcessClientType(processID string) (client.ClientType, error) {
+	return "", nil
+}
+
+func (m *slowMockSessionProvider) IsFreshSession(processID string) bool {
+	return false
 }
 
 // mockHeadlessClient implements client.HeadlessClient for testing.

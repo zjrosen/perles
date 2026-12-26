@@ -55,7 +55,9 @@ type Process struct {
 	isRetired            bool    // Whether this process has been retired
 	lastError            error   // Last error received during this turn (for passing to command)
 	turnTimeouts         TurnTimeouts
-	timeoutErr           error // ErrTurnIdleTimeout or ErrTurnMaxDuration once the watchdog ended this turn
+	timeoutErr           error             // ErrTurnIdleTimeout or ErrTurnMaxDuration once the watchdog ended this turn
+	clientType           client.ClientType // Client the session was created with ("" = the role's configured client)
+	freshSession         bool              // Restored with no resumable session: the next delivery starts a new one
 }
 
 // New creates a Process. Call Start() to begin the event loop.
@@ -567,6 +569,39 @@ func (p *Process) publishCostEvent(turnCost float64) {
 			TotalCostUSD:  turnCost, // Turn cost for this event (session accumulates)
 			LastUpdatedAt: time.Now(),
 		}))
+}
+
+// WithClientType records the client the process's session belongs to. Message delivery
+// resumes the session with this client rather than the role's configured one.
+func WithClientType(clientType client.ClientType) Option {
+	return func(p *Process) {
+		p.clientType = clientType
+	}
+}
+
+// WithFreshSession marks a restored process whose recorded session cannot be resumed (its
+// client is no longer available). It has no session ID, and the next delivery starts a new
+// session instead of failing for lack of one.
+func WithFreshSession() Option {
+	return func(p *Process) {
+		p.freshSession = true
+	}
+}
+
+// ClientType returns the client the process's session belongs to, "" when it was not
+// recorded (the role's configured client is used).
+func (p *Process) ClientType() client.ClientType {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.clientType
+}
+
+// FreshSession reports whether the process was restored without a resumable session, so
+// the next delivery must start a new one.
+func (p *Process) FreshSession() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.freshSession
 }
 
 // setSessionID updates the session ID thread-safely.

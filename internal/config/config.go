@@ -309,16 +309,30 @@ func (o OrchestrationConfig) AgentProviders() client.AgentProviders {
 	workerType := o.WorkerClientType()
 
 	providers := client.AgentProviders{
-		client.RoleCoordinator: client.NewAgentProvider(coordType, o.extensionsForClient(coordType, false)),
-		client.RoleWorker:      client.NewAgentProvider(workerType, o.extensionsForClient(workerType, true)),
+		client.RoleCoordinator: o.ProviderFor(client.RoleCoordinator, coordType),
+		client.RoleWorker:      o.ProviderFor(client.RoleWorker, workerType),
 	}
 
 	if o.IsObserverEnabled() {
-		observerType := o.ObserverClientType()
-		providers[client.RoleObserver] = client.NewAgentProvider(observerType, o.extensionsForObserver(observerType))
+		providers[client.RoleObserver] = o.ProviderFor(client.RoleObserver, o.ObserverClientType())
 	}
 
 	return providers
+}
+
+// ProviderFor returns the AgentProvider for role with the given client type, using the
+// extensions configured for that client and role. It implements client.ProviderFactory, so
+// a resumed process can keep the client it was spawned with after the role's *_client
+// setting changed.
+func (o OrchestrationConfig) ProviderFor(role client.AgentProviderRole, clientType client.ClientType) client.AgentProvider {
+	switch role {
+	case client.RoleObserver:
+		return client.NewAgentProvider(clientType, o.extensionsForObserver(clientType))
+	case client.RoleWorker:
+		return client.NewAgentProvider(clientType, o.extensionsForClient(clientType, true))
+	default:
+		return client.NewAgentProvider(clientType, o.extensionsForClient(clientType, false))
+	}
 }
 
 // extensionsForObserver builds extensions for the observer client.

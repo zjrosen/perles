@@ -1446,6 +1446,7 @@ func (m *Model) createControlPlane() controlplane.ControlPlane {
 		TaskExecutor:       m.services.TaskExecutor,
 		Tracer:             tracer,
 		TurnTimeouts:       orchConfig.TurnTimeouts(),
+		ProviderFactory:    orchConfig.ProviderFor,
 	})
 	if err != nil {
 		log.Error(log.CatMode, "Failed to create Supervisor", "error", err)
