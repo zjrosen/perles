@@ -3,6 +3,7 @@ package fakeclitest
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,8 @@ func Run(m *testing.M) int {
 	return code
 }
 
-// Build compiles fakecli once per test binary and returns its path. Use Run in
-// TestMain to remove it afterwards.
+// Build compiles fakecli once per test binary, launches it once (see warmUp),
+// and returns its path. Use Run in TestMain to remove it afterwards.
 func Build(tb testing.TB) string {
 	tb.Helper()
 	buildOnce.Do(func() {
@@ -61,12 +62,47 @@ func Build(tb testing.TB) string {
 		build.path = filepath.Join(dir, name)
 		//nolint:gosec // fixed package path and a temp output path, test-only build
 		cmd := exec.CommandContext(context.Background(), "go", "build", "-o", build.path, pkg)
-		build.out, build.err = cmd.CombinedOutput()
+		if build.out, build.err = cmd.CombinedOutput(); build.err != nil {
+			build.err = fmt.Errorf("build: %w", build.err)
+			return
+		}
+		build.out, build.err = warmUp(build.path)
 	})
 	if build.err != nil {
-		tb.Fatalf("build fakecli: %v\n%s", build.err, build.out)
+		tb.Fatalf("fakecli: %v\n%s", build.err, build.out)
 	}
 	return build.path
+}
+
+// warmUpTimeout bounds the first launch of a fresh build. It is generous
+// because that launch is the slow one (see warmUp), and a hang still ends.
+const warmUpTimeout = 2 * time.Minute
+
+// warmUp runs a fresh fakecli build once ("-exit": print the ready line and
+// exit) and checks its ready line, so no test's ready timeout pays for the
+// first launch of a new executable. That launch can take far longer than
+// later ones: macOS assesses every new executable file (code signature and
+// policy checks, per file, even for identical bytes) before it first runs,
+// and under a parallel `go test ./...`, which writes and launches a new test
+// binary per package, those checks queue. Without this, the first fakecli
+// test in a package (TestKillProcess_KillsForkedGrandchild in v2/handler)
+// paid for that launch inside its 10s ready timeout, and once timed out
+// (perles-w2a).
+func warmUp(path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), warmUpTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "-exit").Output() //nolint:gosec // the binary we just built
+	if err != nil {
+		return out, fmt.Errorf("first launch: %w", err)
+	}
+	var line ReadyLine
+	if err := json.Unmarshal(bytes.TrimSpace(out), &line); err != nil {
+		return out, fmt.Errorf("first launch: parse ready line: %w", err)
+	}
+	if line.Type != "ready" {
+		return out, errors.New("first launch printed no ready line")
+	}
+	return nil, nil
 }
 
 // ReadyLine is the line every fakecli process prints once it is set up.
@@ -80,6 +116,10 @@ type ReadyLine struct {
 // returns their PIDs by role. It fails the test after timeout.
 func ReadReady(tb testing.TB, r io.Reader, timeout time.Duration, roles ...string) map[string]int {
 	tb.Helper()
+	var (
+		mu   sync.Mutex
+		seen = make(map[string]int) // the ready lines so far, for the timeout message
+	)
 	got := make(chan map[string]int, 1)
 	go func() {
 		pids := make(map[string]int)
@@ -90,6 +130,9 @@ func ReadReady(tb testing.TB, r io.Reader, timeout time.Duration, roles ...strin
 				continue
 			}
 			pids[line.Role] = line.PID
+			mu.Lock()
+			seen[line.Role] = line.PID
+			mu.Unlock()
 			if hasAll(pids, roles) {
 				break
 			}
@@ -103,7 +146,9 @@ func ReadReady(tb testing.TB, r io.Reader, timeout time.Duration, roles ...strin
 		}
 		return pids
 	case <-time.After(timeout):
-		tb.Fatalf("timed out after %s waiting for fakecli ready lines for %v", timeout, roles)
+		mu.Lock()
+		defer mu.Unlock()
+		tb.Fatalf("timed out after %s waiting for fakecli ready lines for %v (got %v)", timeout, roles, seen)
 		return nil
 	}
 }
