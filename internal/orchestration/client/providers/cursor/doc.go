@@ -43,5 +43,7 @@
 // Cursor CLI does not accept --mcp-config as a flag. Instead, it reads MCP
 // server configuration from .cursor/mcp.json in the project directory. Before
 // spawning, this package writes the orchestration MCP server config to
-// {workDir}/.cursor/mcp.json, merging with any existing user-defined servers.
+// {workDir}/.cursor/mcp.json, merging into an existing file: user top-level
+// keys and servers are kept in place, and an existing file that is not valid
+// JSON is an error rather than being overwritten.
 package cursor

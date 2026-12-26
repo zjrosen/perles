@@ -1,8 +1,5 @@
 {
   "mcpServers": {
-    "perles-worker-7": {
-      "url": "http://localhost:8467/worker/worker-7"
-    },
     "user-server": {
       "command": "npx",
       "args": [
@@ -12,6 +9,10 @@
       "env": {
         "TOKEN": "x"
       }
+    },
+    "perles-worker-7": {
+      "url": "http://localhost:8467/worker/worker-7"
     }
-  }
+  },
+  "userSetting": true
 }

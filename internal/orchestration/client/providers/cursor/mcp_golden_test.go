@@ -77,8 +77,8 @@ func TestMCPGolden(t *testing.T) {
 }
 
 // TestMCPGolden_MergePreservesUserSettings pins the merge into an existing .cursor/mcp.json.
-// Today the merge keeps every user mcpServers entry, replaces a stale perles entry of the
-// same name, and drops top-level keys other than mcpServers.
+// The merge keeps every user top-level key and mcpServers entry in place and replaces a
+// stale perles entry of the same name in place.
 func TestMCPGolden_MergePreservesUserSettings(t *testing.T) {
 	cfg := mcpInputFor(t, roleWorker, goldenPort, goldenWorkerID)
 	dir := filepath.Join(cfg.WorkDir, ".cursor")
