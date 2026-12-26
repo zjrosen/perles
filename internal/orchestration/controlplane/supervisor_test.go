@@ -269,6 +269,39 @@ func TestSupervisor_FullStart_TransitionsPendingToRunning(t *testing.T) {
 	mockFactory.AssertExpectations(t)
 }
 
+// D13: the infrastructure gets a checker bound to the workflow's working tree, so stopping
+// or replacing a worker can warn about uncommitted changes.
+func TestSupervisor_AllocateResources_WiresUncommittedChangesChecker(t *testing.T) {
+	cfg, mockProvider, mockFactory := newTestSupervisorConfig(t)
+	gitExec := mocks.NewMockGitExecutor(t)
+	gitExec.EXPECT().HasUncommittedChanges().Return(true, nil).Once()
+	cfg.GitExecutorFactory = func(string) appgit.GitExecutor { return gitExec }
+	supervisor, err := NewSupervisor(cfg)
+	require.NoError(t, err)
+
+	inst := newTestInstance(t, "test-workflow-checker")
+	cleanupSessionOnTestEnd(t, inst)
+
+	infra := createMinimalInfrastructure(t)
+	var gotCfg v2.InfrastructureConfig
+	mockFactory.On("Create", mock.AnythingOfType("v2.InfrastructureConfig")).
+		Run(func(args mock.Arguments) { gotCfg = args.Get(0).(v2.InfrastructureConfig) }).
+		Return(infra, nil)
+	setupAgentProviderMock(t, mockProvider)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go infra.Core.Processor.Run(ctx)
+	require.NoError(t, infra.Core.Processor.WaitForReady(ctx))
+
+	require.NoError(t, startWorkflow(ctx, supervisor, inst))
+
+	require.NotNil(t, gotCfg.UncommittedChangesChecker)
+	dirty, err := gotCfg.UncommittedChangesChecker()
+	require.NoError(t, err)
+	require.True(t, dirty)
+}
+
 func TestSupervisor_AllocateResources_RejectsNonPendingWorkflow(t *testing.T) {
 	cfg, _, _ := newTestSupervisorConfig(t)
 	supervisor, err := NewSupervisor(cfg)
@@ -1441,6 +1474,64 @@ func TestSupervisor_Start_HandlesTimeoutCorrectly(t *testing.T) {
 	require.ErrorIs(t, err, domaingit.ErrWorktreeTimeout)
 	require.Contains(t, err.Error(), "timed out")
 	require.Equal(t, WorkflowPending, inst.State) // Should stay in Pending state
+}
+
+// === Unit Tests: uncommitted-changes checker for worker stop/replace (D13) ===
+
+func TestSupervisor_UncommittedChangesChecker(t *testing.T) {
+	newSupervisor := func(t *testing.T, factory func(string) appgit.GitExecutor) *defaultSupervisor {
+		t.Helper()
+		cfg, _, _ := newTestSupervisorConfig(t)
+		cfg.GitExecutorFactory = factory
+		sup, err := NewSupervisor(cfg)
+		require.NoError(t, err)
+		return sup.(*defaultSupervisor)
+	}
+
+	t.Run("bound to the worktree, else WorkDir", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, worktree, workDir, want string
+		}{
+			{"worktree", "/tmp/wt", "/tmp/repo", "/tmp/wt"},
+			{"workdir", "", "/tmp/repo", "/tmp/repo"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gitExec := mocks.NewMockGitExecutor(t)
+				gitExec.EXPECT().HasUncommittedChanges().Return(true, nil).Once()
+				var gotDir string
+				sup := newSupervisor(t, func(dir string) appgit.GitExecutor {
+					gotDir = dir
+					return gitExec
+				})
+				inst := newTestInstance(t, "checker-"+tc.name)
+				inst.WorktreePath = tc.worktree
+
+				check := sup.uncommittedChangesChecker(inst, tc.workDir)
+				require.NotNil(t, check)
+				require.Empty(t, gotDir, "the executor is built only when the check runs")
+				dirty, err := check()
+				require.NoError(t, err)
+				require.True(t, dirty)
+				require.Equal(t, tc.want, gotDir)
+			})
+		}
+	})
+
+	t.Run("nil without a git executor", func(t *testing.T) {
+		sup := newSupervisor(t, nil)
+		inst := newTestInstance(t, "checker-nogit")
+		require.Nil(t, sup.uncommittedChangesChecker(inst, "/tmp/repo"))
+	})
+
+	t.Run("nil without a directory", func(t *testing.T) {
+		sup := newSupervisor(t, func(string) appgit.GitExecutor {
+			t.Fatal("no executor should be built without a directory")
+			return nil
+		})
+		inst := newTestInstance(t, "checker-nodir")
+		inst.WorktreePath = ""
+		require.Nil(t, sup.uncommittedChangesChecker(inst, ""))
+	})
 }
 
 // === Unit Tests: Stop() with Worktree Cleanup ===

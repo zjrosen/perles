@@ -3,6 +3,7 @@ package v2
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	orchmock "github.com/zjrosen/perles/internal/orchestration/mock"
 	"github.com/zjrosen/perles/internal/orchestration/v2/command"
+	"github.com/zjrosen/perles/internal/orchestration/v2/handler"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 	"github.com/zjrosen/perles/internal/orchestration/v2/repository"
 	"github.com/zjrosen/perles/internal/orchestration/workflow"
@@ -583,4 +585,54 @@ func TestNewInfrastructure_WiresTaskRepoIntoReleasePaths(t *testing.T) {
 	task, err = taskRepo.Get("perles-t.2")
 	require.NoError(t, err)
 	require.Equal(t, repository.TaskInterrupted, task.Status, "context exceeded releases the task")
+}
+
+// D13: NewInfrastructure passes UncommittedChangesChecker into both the stop and the replace
+// handler.
+func TestNewInfrastructure_WiresUncommittedChangesChecker(t *testing.T) {
+	mockProvider := mocks.NewMockAgentProvider(t)
+	mockProvider.EXPECT().Client().Return(orchmock.NewClient(), nil).Maybe()
+	mockProvider.EXPECT().Extensions().Return(map[string]any{}).Maybe()
+	mockProvider.EXPECT().Type().Return(client.ClientMock).Maybe()
+
+	var calls atomic.Int32
+	infra, err := NewInfrastructure(InfrastructureConfig{
+		Port:           8080,
+		AgentProviders: client.AgentProviders{client.RoleCoordinator: mockProvider},
+		WorkDir:        t.TempDir(),
+		TaskExecutor:   createTestTaskExecutor(t),
+		UncommittedChangesChecker: func() (bool, error) {
+			calls.Add(1)
+			return true, nil
+		},
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, infra.Start(ctx))
+	defer infra.Shutdown()
+
+	processRepo := infra.Repositories.ProcessRepo
+	require.NoError(t, processRepo.Save(&repository.Process{
+		ID: repository.CoordinatorID, Role: repository.RoleCoordinator, Status: repository.StatusReady,
+	}))
+	for _, id := range []string{"worker-1", "worker-2"} {
+		require.NoError(t, processRepo.Save(&repository.Process{
+			ID: id, Role: repository.RoleWorker, Status: repository.StatusReady,
+		}))
+	}
+
+	result, err := infra.Core.Processor.SubmitAndWait(ctx,
+		command.NewStopProcessCommand(command.SourceMCPTool, "worker-1", false, ""))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, int32(1), calls.Load(), "stop runs the configured checker")
+	require.Contains(t, result.Data.(*handler.StopWorkerResult).Warning, "worker-1 was stopped")
+
+	result, err = infra.Core.Processor.SubmitAndWait(ctx,
+		command.NewReplaceProcessCommand(command.SourceMCPTool, "worker-2", ""))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, int32(2), calls.Load(), "replace runs the configured checker")
+	require.Contains(t, result.Data.(*handler.ReplaceProcessResult).Warning, "worker-2 was replaced")
 }

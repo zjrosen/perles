@@ -35,6 +35,7 @@ type StopWorkerHandler struct {
 	queueRepo          repository.QueueRepository
 	registry           *process.ProcessRegistry
 	fabricUnsubscriber FabricUnsubscriber
+	uncommittedCheck   UncommittedChangesChecker
 }
 
 // StopWorkerHandlerOption configures StopWorkerHandler.
@@ -45,6 +46,16 @@ type StopWorkerHandlerOption func(*StopWorkerHandler)
 func WithFabricUnsubscriber(unsubscriber FabricUnsubscriber) StopWorkerHandlerOption {
 	return func(h *StopWorkerHandler) {
 		h.fabricUnsubscriber = unsubscriber
+	}
+}
+
+// WithStopUncommittedChangesChecker sets the check run after a worker is stopped. When it
+// reports uncommitted changes (or fails), the stop still succeeds, with a warning in the
+// result, a ProcessOutput event and a message queued for the coordinator (D13). Nil means no
+// check.
+func WithStopUncommittedChangesChecker(check UncommittedChangesChecker) StopWorkerHandlerOption {
+	return func(h *StopWorkerHandler) {
+		h.uncommittedCheck = check
 	}
 }
 
@@ -176,6 +187,12 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanup(proc *repository.Process)
 
 // updateRepositoryAndCleanupWithResult updates repository and task state, then returns result.
 func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repository.Process, graceful bool) (*command.CommandResult, error) {
+	// Before the task is cleaned up below: only an implementer's stop leaves "its partial edits"
+	var implementedTaskID string
+	if proc.Role == repository.RoleWorker && h.uncommittedCheck != nil {
+		implementedTaskID = implementedTask(h.taskRepo, proc.TaskID, proc.ID)
+	}
+
 	// Unsubscribe observer from all channels to prevent orphaned subscriptions
 	if proc.Role == repository.RoleObserver && h.fabricUnsubscriber != nil {
 		if err := h.fabricUnsubscriber.UnsubscribeAll(proc.ID); err != nil {
@@ -238,6 +255,22 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 	}
 	resultEvents = append(resultEvents, statusEvent)
 
+	// Warn, don't refuse (D13): a stopped worker may leave partial edits in the shared worktree.
+	// stop_worker returns before the stop runs, so the coordinator gets the warning as a queued
+	// message rather than in the tool result.
+	var warning string
+	var followUp []command.Command
+	if proc.Role == repository.RoleWorker {
+		warning = uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "stopped")
+		event, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, true)
+		if event != nil {
+			resultEvents = append(resultEvents, event)
+		}
+		if notify != nil {
+			followUp = append(followUp, notify)
+		}
+	}
+
 	// If we drained messages, emit ProcessQueueChanged so TUI updates the queue badge
 	if drainedCount > 0 {
 		queueEvent := events.NewProcessEvent(events.ProcessQueueChanged, proc.ID, proc.Role).
@@ -251,9 +284,10 @@ func (h *StopWorkerHandler) updateRepositoryAndCleanupWithResult(proc *repositor
 		Graceful:     graceful,
 		DrainedCount: drainedCount,
 		WasNoOp:      false,
+		Warning:      warning,
 	}
 
-	return SuccessWithEvents(result, resultEvents...), nil
+	return SuccessWithEventsAndFollowUp(result, resultEvents, followUp), nil
 }
 
 // StopWorkerResult contains the result of stopping a worker process.
@@ -263,4 +297,7 @@ type StopWorkerResult struct {
 	PhaseWarning bool // true if returned due to Committing phase warning
 	DrainedCount int  // number of queued messages that were drained
 	WasNoOp      bool // true if process was already retired
+	// Warning is the uncommitted-changes warning (D13), "" when the worktree is clean or
+	// there is no check.
+	Warning string
 }

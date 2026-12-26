@@ -89,6 +89,10 @@ type InfrastructureConfig struct {
 	// orchestration state changes (task creation, status updates, etc.).
 	// If nil, a beads executor is created from WorkDir/BeadsDir (legacy behavior).
 	TaskExecutor taskpkg.TaskExecutor
+	// UncommittedChangesChecker reports whether the worktree the workers share has
+	// uncommitted changes. Stopping or replacing a worker runs it and, when it reports changes,
+	// warns the coordinator without refusing (D13). Optional - if nil, no check is made.
+	UncommittedChangesChecker handler.UncommittedChangesChecker
 }
 
 // Validate checks that all required configuration is provided.
@@ -266,6 +270,7 @@ func NewInfrastructure(cfg InfrastructureConfig) (*Infrastructure, error) {
 		cfg.SessionMetadataProvider,
 		cfg.WorkflowStateProvider,
 		fabricService,
+		cfg.UncommittedChangesChecker,
 	)
 
 	// Create command submitter adapter
@@ -397,6 +402,7 @@ func registerHandlers(
 	sessionMetadataProvider handler.SessionMetadataProvider,
 	workflowStateProvider handler.WorkflowStateProvider,
 	fabricService *fabric.Service,
+	uncommittedCheck handler.UncommittedChangesChecker,
 ) {
 	// Create shared infrastructure components
 	cmdSubmitter := handler.NewProcessorSubmitterAdapter(cmdProcessor)
@@ -503,13 +509,15 @@ func registerHandlers(
 			handler.WithRetireTurnEnforcer(turnEnforcer)))
 	cmdProcessor.RegisterHandler(command.CmdStopProcess,
 		handler.NewStopWorkerHandler(processRepo, taskRepo, queueRepo, processRegistry,
-			handler.WithFabricUnsubscriber(fabricService)))
+			handler.WithFabricUnsubscriber(fabricService),
+			handler.WithStopUncommittedChangesChecker(uncommittedCheck)))
 	cmdProcessor.RegisterHandler(command.CmdReplaceProcess,
 		handler.NewReplaceProcessHandler(processRepo, processRegistry,
 			handler.WithReplaceTaskRepository(taskRepo),
 			handler.WithReplaceSpawner(processSpawner),
 			handler.WithWorkflowStateProvider(workflowStateProvider),
-			handler.WithSessionDirProvider(&sessionDirProvider{sessionDir: sessionDir})))
+			handler.WithSessionDirProvider(&sessionDirProvider{sessionDir: sessionDir}),
+			handler.WithReplaceUncommittedChangesChecker(uncommittedCheck)))
 	cmdProcessor.RegisterHandler(command.CmdPauseProcess,
 		handler.NewPauseProcessHandler(processRepo,
 			handler.WithPauseRegistry(processRegistry)))

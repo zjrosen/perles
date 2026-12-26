@@ -29,6 +29,13 @@ func ptr(p events.ProcessPhase) *events.ProcessPhase {
 	return &p
 }
 
+// warningResult is a command result carrying a warning, as handler.ReplaceProcessResult does.
+type warningResult struct {
+	warning string
+}
+
+func (r *warningResult) GetWarning() string { return r.warning }
+
 // mockHandler records processed commands and returns configurable results.
 type mockHandler struct {
 	mu           sync.Mutex
@@ -287,6 +294,36 @@ func TestHandleReplaceProcess(t *testing.T) {
 		replaceCmd, ok := cmds[0].(*command.ReplaceProcessCommand)
 		require.True(t, ok)
 		assert.Equal(t, "worker-789", replaceCmd.ProcessID)
+	})
+
+	// D13: the replace succeeds, and a warning on the result reaches the tool result
+	t.Run("uncommitted_changes_warning", func(t *testing.T) {
+		adapter, handler, cleanup := testAdapter(t)
+		defer cleanup()
+		handler.returnResult = &command.CommandResult{
+			Success: true,
+			Data:    &warningResult{warning: "Warning: worker-789 was replaced while the shared worktree has uncommitted changes."},
+		}
+
+		result, err := adapter.HandleReplaceProcess(context.Background(),
+			toJSON(t, map[string]string{"worker_id": "worker-789"}))
+
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Equal(t, "Process worker-789 replaced successfully\n\nWarning: worker-789 was replaced while the shared worktree has uncommitted changes.",
+			result.Content[0].Text)
+	})
+
+	t.Run("empty_warning", func(t *testing.T) {
+		adapter, handler, cleanup := testAdapter(t)
+		defer cleanup()
+		handler.returnResult = &command.CommandResult{Success: true, Data: &warningResult{}}
+
+		result, err := adapter.HandleReplaceProcess(context.Background(),
+			toJSON(t, map[string]string{"worker_id": "worker-789"}))
+
+		require.NoError(t, err)
+		assert.Equal(t, "Process worker-789 replaced successfully", result.Content[0].Text)
 	})
 
 	t.Run("missing_worker_id", func(t *testing.T) {

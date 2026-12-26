@@ -1241,6 +1241,7 @@ type ReplaceProcessHandler struct {
 	spawner               UnifiedProcessSpawner
 	workflowStateProvider WorkflowStateProvider
 	sessionDirProvider    SessionDirProvider
+	uncommittedCheck      UncommittedChangesChecker
 }
 
 // ReplaceProcessHandlerOption configures ReplaceProcessHandler.
@@ -1276,6 +1277,16 @@ func WithWorkflowStateProvider(provider WorkflowStateProvider) ReplaceProcessHan
 func WithSessionDirProvider(p SessionDirProvider) ReplaceProcessHandlerOption {
 	return func(h *ReplaceProcessHandler) {
 		h.sessionDirProvider = p
+	}
+}
+
+// WithReplaceUncommittedChangesChecker sets the check run after a worker is replaced. When it
+// reports uncommitted changes (or fails), the replace still succeeds, with a warning in the
+// result (and so in the replace_worker tool result) and a ProcessOutput event (D13). Nil means
+// no check.
+func WithReplaceUncommittedChangesChecker(check UncommittedChangesChecker) ReplaceProcessHandlerOption {
+	return func(h *ReplaceProcessHandler) {
+		h.uncommittedCheck = check
 	}
 }
 
@@ -1315,7 +1326,7 @@ func (h *ReplaceProcessHandler) Handle(ctx context.Context, cmd command.Command)
 	if proc.IsObserver() {
 		return h.replaceObserver(ctx, proc)
 	}
-	return h.replaceWorker(ctx, proc, replaceCmd.Reason)
+	return h.replaceWorker(ctx, proc, replaceCmd.Source())
 }
 
 // replaceCoordinator handles coordinator replacement with context handoff.
@@ -1550,7 +1561,7 @@ func (h *ReplaceProcessHandler) replaceObserver(ctx context.Context, proc *repos
 // task executors. Each worker receives fresh task assignments from the coordinator, so there's
 // no context to hand off - the coordinator maintains all orchestration state and will simply
 // assign new work to the replacement worker.
-func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *repository.Process, _ string) (*command.CommandResult, error) {
+func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *repository.Process, source command.CommandSource) (*command.CommandResult, error) {
 	newWorkerID := nextWorkerID(h.processRepo)
 
 	// Stop the old worker
@@ -1566,6 +1577,10 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	// task becomes interrupted so it can be assigned to the replacement, a review goes back
 	// to awaiting a reviewer. The task ID is kept for the retired event.
 	oldTaskID := proc.TaskID
+	var implementedTaskID string
+	if h.uncommittedCheck != nil {
+		implementedTaskID = implementedTask(h.taskRepo, oldTaskID, proc.ID)
+	}
 	forceIdle(proc)
 	proc.Status = repository.StatusRetired
 	proc.RetiredAt = time.Now()
@@ -1623,13 +1638,27 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 		WithStatus(newProc.Status)
 	resultEvents = append(resultEvents, spawnedEvent)
 
+	// Warn, don't refuse (D13): the replaced worker may leave partial edits in the shared
+	// worktree. The coordinator sees the warning in the replace_worker tool result; a replace
+	// from elsewhere (the dashboard's /replace) also queues it for the coordinator.
+	warning := uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "replaced")
+	var followUp []command.Command
+	event, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, source != command.SourceMCPTool)
+	if event != nil {
+		resultEvents = append(resultEvents, event)
+	}
+	if notify != nil {
+		followUp = append(followUp, notify)
+	}
+
 	result := &ReplaceProcessResult{
 		OldProcessID: proc.ID,
 		NewProcessID: newWorkerID,
 		Role:         repository.RoleWorker,
+		Warning:      warning,
 	}
 
-	return SuccessWithEvents(result, resultEvents...), nil
+	return SuccessWithEventsAndFollowUp(result, resultEvents, followUp), nil
 }
 
 // buildReplacementPrompt determines which prompt to use for coordinator replacement.
@@ -1656,6 +1685,15 @@ type ReplaceProcessResult struct {
 	OldProcessID string
 	NewProcessID string
 	Role         repository.ProcessRole
+	// Warning is the uncommitted-changes warning for a replaced worker (D13), "" when the
+	// worktree is clean, there is no check, or the process is not a worker.
+	Warning string
+}
+
+// GetWarning returns the uncommitted-changes warning, so the adapter can add it to the
+// replace_worker tool result without importing this package.
+func (r *ReplaceProcessResult) GetWarning() string {
+	return r.Warning
 }
 
 // ===========================================================================

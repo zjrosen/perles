@@ -279,7 +279,12 @@ func (a *V2Adapter) HandleReplaceProcess(ctx context.Context, args json.RawMessa
 		return mcptypes.ErrorResult(result.Error.Error()), nil
 	}
 
-	return mcptypes.SuccessResult(fmt.Sprintf("Process %s replaced successfully", parsed.WorkerID)), nil
+	message := fmt.Sprintf("Process %s replaced successfully", parsed.WorkerID)
+	// The replace succeeds even when the worktree has uncommitted changes; pass the warning on (D13)
+	if w, ok := result.Data.(WarningProvider); ok && w.GetWarning() != "" {
+		message += "\n\n" + w.GetWarning()
+	}
+	return mcptypes.SuccessResult(message), nil
 }
 
 // processStatusToWorkerStatus converts ProcessStatus to the string format expected by the API.
@@ -964,6 +969,14 @@ func (a *V2Adapter) submitWithTimeout(ctx context.Context, cmd command.Command) 
 	}
 
 	return result, nil
+}
+
+// WarningProvider is implemented by command results that can carry a non-blocking warning
+// for the coordinator (handler.ReplaceProcessResult). It is exported so the handler package's
+// tests can assert that at compile time: the adapter cannot import handler (handler -> mcp ->
+// adapter would be a cycle).
+type WarningProvider interface {
+	GetWarning() string
 }
 
 // processIDExtractor is an interface for types that can provide a process ID.

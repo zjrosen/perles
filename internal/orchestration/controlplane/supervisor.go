@@ -469,7 +469,9 @@ func (s *defaultSupervisor) AllocateResources(ctx context.Context, inst *Workflo
 		SessionMetadataProvider: sess,
 		SoundService:            s.soundService,
 		TaskExecutor:            s.taskExecutor,
-		Tracer:                  s.tracer, // nil when tracing disabled - middleware handles this gracefully
+		// Bound now: WorkDir and WorktreePath are set before infrastructure is created
+		UncommittedChangesChecker: s.uncommittedChangesChecker(inst, workDir),
+		Tracer:                    s.tracer, // nil when tracing disabled - middleware handles this gracefully
 		CommandPersistenceProvider: func() processor.CommandWriter {
 			return sess
 		},
@@ -1030,6 +1032,24 @@ func (s *defaultSupervisor) uncommittedChangesLine(inst *WorkflowInstance, commi
 		return fmt.Sprintf("Uncommitted changes in %s: yes.", dir)
 	default:
 		return fmt.Sprintf("Uncommitted changes in %s: no.", dir)
+	}
+}
+
+// uncommittedChangesChecker returns the check that stop and replace run on the workflow's
+// shared working tree (D13): its worktree, else workDir (the directory resolved for the
+// workers by getWorkDir). It returns nil when there is no git executor or no directory.
+func (s *defaultSupervisor) uncommittedChangesChecker(inst *WorkflowInstance, workDir string) handler.UncommittedChangesChecker {
+	dir := inst.WorktreePath
+	if dir == "" {
+		dir = workDir
+	}
+	if dir == "" || s.gitExecutorFactory == nil {
+		return nil
+	}
+	// Built per call, so starting a workflow creates no git executor
+	factory := s.gitExecutorFactory
+	return func() (bool, error) {
+		return factory(dir).HasUncommittedChanges()
 	}
 }
 
