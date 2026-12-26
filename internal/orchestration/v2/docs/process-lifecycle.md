@@ -25,7 +25,7 @@ stateDiagram-v2
     Working --> Ready : Turn complete
     Ready --> Working : Message delivered
     Working --> Failed : Turn failed
-    Failed --> Working : Message delivered
+    Failed --> Working : Queued message drained, or user message
     Ready --> Paused : PauseProcess
     Working --> Paused : PauseProcess
     Paused --> Ready : ResumeProcess
@@ -33,6 +33,7 @@ stateDiagram-v2
     Working --> Stopped : StopProcess
     Failed --> Stopped : StopProcess
     Stopped --> Ready : ResumeProcess
+    Stopped --> Working : User message
 ```
 
 **Replacement and retirement:**
@@ -50,7 +51,7 @@ stateDiagram-v2
 The first diagram shows the common paths. Details it leaves out:
 
 - **Stop** accepts any status except `Stopped`/`Retired`. A worker in the `Committing` phase also needs `Force`.
-- **Message delivery** is only refused for `Retired` and `Working` processes, so sending a message to a `Paused` or `Stopped` process also moves it to `Working`.
+- **Message delivery** starts a turn only on a `Ready` process, or on a `Stopped`/`Failed` one when the user sends the message (perles-9g9). Every other message is queued, `Retired` targets excepted, and waits: a `Paused` process gets its queue after `ResumeProcess`, a `Stopped` one after `ResumeProcess` or the user's next message, and a `Failed` one with the user's next message. A system message (fabric nudge, uncommitted-changes or released-review notice, health nudge) therefore never wakes a paused, stopped or failed process.
 - **Early Ready:** `ReportComplete`, `ReportVerdict` and `MarkTaskComplete` set workers to `Ready` without waiting for the current turn to end.
 - **Replacements skip `Working`:** a new coordinator/observer is saved directly as `Ready`, and a replacement worker goes `Pending` → `Ready`, although its first turn is running.
 - **Context exhaustion** in a coordinator or observer goes `Working` → `Failed`, then follows the replacement path automatically. A worker only takes the context-exhaustion path after its first successful turn; a context-exceeded error on its startup turn is a startup failure.
@@ -68,7 +69,7 @@ The first diagram shows the common paths. Details it leaves out:
 | `Stopped` | Stopped via `Stop()` (queue drained, task cleared), can be resumed | No |
 | `Retiring` | Coordinator/observer being replaced (spawn-before-retire); still live until the replacement spawns | No |
 | `Retired` | Gracefully shut down | Yes |
-| `Failed` | Turn failed. Startup (first-turn) failures and context-exhausted processes are effectively unrecoverable. Mid-session failures (`HasCompletedTurn=true`) still accept messages: the next delivery moves the process to `Working` | Treated as terminal by `IsTerminal()` and Pause/Resume, but not by Send/Deliver/Stop |
+| `Failed` | Turn failed. Startup (first-turn) failures and context-exhausted processes are effectively unrecoverable. Mid-session failures (`HasCompletedTurn=true`) still accept the user's messages: the next delivery moves the process to `Working`; system messages stay queued until then | Treated as terminal by `IsTerminal()` and Pause/Resume, but not by Send/Deliver/Stop |
 
 On a mid-session failure the repository status is `Failed`, but the emitted `ProcessError` event carries status `Ready`, and a `DeliverProcessQueued` follow-up delivers any messages queued during the failed turn. The session continues, and the next clean turn returns the process to `Ready`. A context-exhausted coordinator or observer is auto-replaced; a context-exhausted worker stays `Failed`, its task is released (see [Releasing a task](#releasing-a-task)) and the coordinator is sent an out-of-context message.
 

@@ -186,8 +186,13 @@ func (h *SendToProcessHandler) handleWithSpan(_ context.Context, sendCmd *comman
 		QueueSize: queue.Size(),
 	}
 
-	// If process is Working, just emit queue changed event - delivery happens when turn completes
-	if proc.Status == repository.StatusWorking {
+	// Only a target that can take a turn now gets a delivery follow-up; any other target keeps
+	// the message queued, and the path that later readies it drains the queue.
+	if !startsTurnOnSend(proc.Status, sendCmd.Source()) {
+		if proc.Status != repository.StatusWorking {
+			log.Debug(log.CatOrch, "Message queued without delivery: process cannot start a turn",
+				"processID", proc.ID, "status", proc.Status, "source", sendCmd.Source(), "queueSize", queue.Size())
+		}
 		result.Queued = true
 		event := events.NewProcessEvent(events.ProcessQueueChanged, proc.ID, proc.Role).
 			WithStatus(proc.Status).
@@ -195,7 +200,7 @@ func (h *SendToProcessHandler) handleWithSpan(_ context.Context, sendCmd *comman
 		return SuccessWithEvents(result, event), nil
 	}
 
-	// Process is Ready - create follow-up to deliver from queue
+	// Process can start a turn - create follow-up to deliver from queue
 	result.Queued = false // Will be delivered via follow-up
 	deliverCmd := command.NewDeliverProcessQueuedCommand(command.SourceInternal, sendCmd.ProcessID)
 	if sendCmd.TraceID() != "" {
@@ -203,6 +208,30 @@ func (h *SendToProcessHandler) handleWithSpan(_ context.Context, sendCmd *comman
 	}
 
 	return SuccessWithFollowUp(result, deliverCmd), nil
+}
+
+// startsTurnOnSend reports whether a message sent to a process in status starts a turn now
+// (perles-9g9). Every other message stays queued until something drains the queue:
+//   - Ready: delivered now.
+//   - Working: delivered when the turn ends (ProcessTurnComplete drains the queue).
+//   - Paused: delivered after ResumeProcess, which sets Ready and drains the queue. This holds
+//     for every sender, the user included: resuming the workflow is the user's action.
+//   - Stopped, Failed: a message the user sends (SourceUser) still starts a turn, which is how a
+//     user restarts a stopped process or retries after a mid-session failure. System messages
+//     (fabric nudges, uncommitted-changes and released-review notices, health nudges) stay
+//     queued: they are delivered after a ResumeProcess (Stopped), or with the first message
+//     the user sends.
+//   - Pending, Starting, Retiring: queued; the first or replacement turn's ProcessTurnComplete
+//     drains the queue.
+func startsTurnOnSend(status repository.ProcessStatus, source command.CommandSource) bool {
+	switch status {
+	case repository.StatusReady:
+		return true
+	case repository.StatusStopped, repository.StatusFailed:
+		return source == command.SourceUser
+	default:
+		return false
+	}
 }
 
 // SendToProcessResult contains the result of sending a message to a process.
@@ -285,18 +314,15 @@ func (h *DeliverProcessQueuedHandler) Handle(ctx context.Context, cmd command.Co
 
 	// Get process's queue
 	queue := h.queueRepo.GetOrCreate(deliverCmd.ProcessID)
-
-	// Dequeue next message
-	entry, ok := queue.Dequeue()
-	if !ok {
-		// Queue is empty - return error
+	if queue.IsEmpty() {
 		return nil, ErrQueueEmpty
 	}
 
-	// Process must be Ready to receive delivery
-	// If Working, re-enqueue and return (shouldn't happen in normal operation)
-	if proc.Status == repository.StatusWorking {
-		_ = queue.Enqueue(entry.Content, entry.Sender)
+	// A Working process gets its queue drained when its turn ends, and a Paused one when it is
+	// resumed (perles-9g9): leave the queue untouched and start no turn. Stopped and Failed
+	// targets are gated where the delivery is requested (startsTurnOnSend), because a user's
+	// message and a failed turn's own drain still deliver to them.
+	if proc.Status == repository.StatusWorking || proc.Status == repository.StatusPaused {
 		result := &DeliverProcessQueuedResult{
 			ProcessID:  proc.ID,
 			Delivered:  false,
@@ -304,6 +330,12 @@ func (h *DeliverProcessQueuedHandler) Handle(ctx context.Context, cmd command.Co
 			QueueSize:  queue.Size(),
 		}
 		return SuccessResult(result), nil
+	}
+
+	// Dequeue next message
+	entry, ok := queue.Dequeue()
+	if !ok {
+		return nil, ErrQueueEmpty
 	}
 
 	// Update process status to Working

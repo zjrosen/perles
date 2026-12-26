@@ -250,19 +250,20 @@ flowchart TD
     
     Send --> Check{Process Status?}
     Check -->|Not found / Retired| Error["ErrProcessNotFound / ErrProcessRetired"]
-    Check -->|Working| Queue["Enqueue message"]
-    Check -->|Any other status| QueueThenDeliver["Enqueue + FollowUp: Deliver"]
+    Check -->|Ready, or Stopped/Failed with source user| QueueThenDeliver["Enqueue + FollowUp: Deliver"]
+    Check -->|Any other status| Queue["Enqueue message"]
     
     Queue --> EmitQueueChanged["Emit QueueChanged"]
     QueueThenDeliver --> DeliverCmd["DeliverProcessQueued"]
 ```
 
-**Logic:**
+**Logic** (`startsTurnOnSend`): every message is queued first; only a target that can take a turn now gets a delivery follow-up, so a system message never wakes a paused, stopped or failed process (perles-9g9):
 - **Not found / Retired**: Return `ErrProcessNotFound` / `ErrProcessRetired`
-- **Working**: Queue message, emit `ProcessQueueChanged` event (delivery happens when the turn completes)
-- **Any other status** (Ready, Pending, Paused, Stopped, Failed): Queue message, return `DeliverProcessQueued` as follow-up with no event of its own (a successful delivery emits `ProcessWorking`, `ProcessIncoming` and `ProcessQueueChanged`)
+- **Ready**: Queue message, return `DeliverProcessQueued` as follow-up with no event of its own (a successful delivery emits `ProcessWorking`, `ProcessIncoming` and `ProcessQueueChanged`)
+- **Stopped / Failed, source `user`**: the same as Ready. A message the user sends restarts a stopped process (it keeps its session) or retries after a mid-session failure
+- **Any other status or source** (Working, Paused, Pending, Retiring; Stopped/Failed from `internal` or `mcp_tool`): Queue message, emit `ProcessQueueChanged` and start no turn (logged at debug unless Working). The message waits for whatever readies the process next: the end of the current or first turn (`ProcessTurnComplete` drains the queue), `ResumeProcess` (Paused or Stopped → Ready, then drains), or a message from the user (Stopped, Failed). So fabric nudges, the uncommitted-changes and released-review notices and health-check nudges sent to a paused workflow are delivered after it resumes, and nothing is dropped
 
-Delivery does not check for `Paused` or `Stopped`: sending a message to such a process resumes its session and moves it to `Working`. If delivery fails (for example, there is no session ID yet), the message goes back on the end of the queue and the status is set to `Ready`, whatever it was before.
+`DeliverProcessQueuedHandler` also leaves the queue untouched and starts no turn when the target is Working or Paused. It still delivers to a Stopped or Failed target, because the user's message above and a mid-session failed turn's own drain go through it. If delivery fails (for example, there is no session ID yet), the message goes back on the end of the queue and the status is set to `Ready`, whatever it was before.
 
 The queued message's sender comes from the command source: `mcp_tool` → `coordinator`, `internal` → `system`, anything else → `user`.
 

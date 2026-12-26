@@ -220,7 +220,7 @@ Control workers directly from the chat input:
 | `/retire <worker-id> [reason]` | Gracefully retire a worker (not allowed for the coordinator) |
 | `/replace <process-id> [reason]` | Replace a worker, the coordinator (`/replace coordinator`), or the observer with a fresh process |
 
-A stopped process loses its current task and queued messages but keeps its session, so sending it a message starts it again. A retired process is gone for good.
+A stopped process loses its current task and queued messages but keeps its session, so a message you send it starts it again. Fabric notifications and system notices sent to a stopped or paused process wait in its queue instead of waking it; a paused workflow gets them when it resumes. A retired process is gone for good.
 
 Unknown slash commands are sent to the coordinator as plain text.
 
