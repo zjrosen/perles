@@ -39,6 +39,7 @@ Some flags override config options: `-b/--beads-dir` overrides `beads_dir`, `-p/
 | `ui.markdown_style` | string | `"dark"` | Markdown rendering style for issue descriptions (`dark`, `light`). Perles doesn't check the value: it is handed to the glamour renderer as a style name or the path of a glamour JSON style file. A value glamour can't load leaves descriptions as plain text |
 | `ui.keybindings.search` | string | `"ctrl+space"` | Keybinding to switch between kanban and search mode |
 | `ui.keybindings.dashboard` | string | `"ctrl+o"` | Keybinding to open the dashboard from kanban mode (leave it with `q` or `esc`) |
+| `ui.actions.issue_action` | map | `{}` | User-defined actions for the selected issue, keyed by action name. See [User-Defined Actions](#user-defined-actions) |
 
 The keybinding values are trimmed and lowercased, then each must have one of these forms, or perles refuses to start with `invalid keybindings configuration: ...`:
 
@@ -88,6 +89,9 @@ An unknown preset, unknown color token, or invalid hex value makes perles ignore
 | `orchestration.api_port` | int | `0` | HTTP API server port (`0` = auto-assign) |
 | `orchestration.community_workflows` | list | `[]` | Community workflow IDs to enable |
 | `orchestration.workflows` | list | `[]` | Chat panel workflow overrides, each matched by `name` (case-insensitive): `enabled: false` hides the workflow, `description` replaces its description. Applies to the chat panel Workflows tab and the chat section of `perles workflows`, not to dashboard templates |
+| `orchestration.workflows[].name` | string | `""` | Name of the chat panel workflow to override (case-insensitive). An override that matches no workflow is ignored |
+| `orchestration.workflows[].description` | string | `""` | Replacement description; empty keeps the workflow's own |
+| `orchestration.workflows[].enabled` | bool | `true` | `false` hides the workflow |
 | `orchestration.session_storage.base_dir` | string | `$HOME/.perles/sessions` | Root directory for session storage. A leading `~` is expanded; the result must be an absolute path, or perles refuses to start. The browser session viewer (`o` in the dashboard) reads sessions from this directory too |
 | `orchestration.session_storage.application_name` | string | derived | Application directory name for sessions: `{base_dir}/{application_name}/{YYYY-MM-DD}/{session-id}/`. Default: the git `origin` repo name, else the workflow's working directory name (`perles daemon` always uses the directory name). With `flags.session-persistence`, it is also the project key for persisted dashboard workflows, so changing it hides workflows saved under the old name |
 | `orchestration.templates.document_path` | string | `"docs/proposals"` | Base path for generated workflow documents. It must be a relative path (no leading `/` or drive letter such as `C:`) with no `..` segment, or perles refuses to start |
@@ -142,6 +146,12 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `flags.session-persistence` | bool | `false` | Persist dashboard workflows to SQLite (`~/.perles/perles.db`) across restarts; also enables archiving workflows with `a` in the dashboard. No effect in `perles daemon`, which always keeps workflows in memory |
+
+### Sound
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `sound.events` | map | all events enabled | Per-event sound settings keyed by event name. See [Sound Configuration](#sound-configuration) |
 
 ### Environment Variables
 
