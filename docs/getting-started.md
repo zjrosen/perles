@@ -6,7 +6,7 @@
 - Beads v1.0.0 or newer. To upgrade an older database, upgrade `bd`, back up `.beads` (from bd 1.4 the migration is one-way), then run `bd migrate schema` and `bd migrate`. This minimum doesn't apply to beads_rust. For multi-agent orchestration, bd v1.3.2 or newer is recommended.
 - The `bd` CLI on your `PATH`, which perles uses to create and update issues and to read embedded Dolt workspaces. With `backend: beads_rust`, perles needs `br` on your `PATH` instead (it writes through `br` and reads `.beads/beads.db` directly); without it, perles exits with `br CLI not found in PATH`.
 - Beads in one of these Dolt modes:
-    - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Embedded Dolt workspaces](configuration/index.md#embedded-dolt-workspaces) for how it works and its limits.
+    - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Backends › Embedded Dolt](getting-started/backends.md#embedded-dolt) for how it works and its limits.
     - Dolt server mode (`bd init --server`) with the server running (`bd dolt start`), on Dolt 2.6.0 or newer. Server mode is recommended for very large (over about 5,000 issues) or write-heavy multi-agent workspaces. To move an existing embedded project to it (optional), run `bd backup init <dir>` and `bd backup sync`, then in a new directory `bd init --server` and `bd backup restore --force <dir>`.
 - Proxied-server and HTTP (`bd connect`) workspaces aren't supported yet; `bd migrate from-proxied-server-to-server` switches a proxied-server workspace to server mode.
 - Go 1.27+ (only for `go install` or building from source; `make install` also needs Node.js/npm)
@@ -16,7 +16,7 @@ Instead of the board, perles shows a screen that explains the problem and the fi
 - There's no `.beads/` directory ("No .beads directory found").
 - The beads database is older than v1.0.0.
 - The workspace uses a mode perles can't read: proxied-server, HTTP (`bd connect`), historical SQLite, or a storage backend other than Dolt.
-- Perles refuses the Dolt server's address (see [Confirming a remote server](configuration/index.md#environment-variables)).
+- Perles refuses the Dolt server's address (see [Confirming a remote server](getting-started/backends.md#confirming-a-remote-server)).
 - Perles can't read an embedded workspace through `bd`: `bd` is missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded.
 - The Dolt server isn't running or can't be reached.
 
