@@ -1,0 +1,8 @@
+[project]
+site_name = "fixture"
+nav = [
+  { "New" = "orchestration/new.md" },
+]
+
+[project.plugins.redirects.redirect_maps]
+"OLD.md" = "orchestration/new.md"

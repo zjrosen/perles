@@ -134,12 +134,18 @@ docs:
 
 # Strict docs build, the PR gate (CI's docs job runs it too). It installs nothing: by default it runs
 # the pinned zensical through uv's ephemeral env when uv is present, otherwise the zensical on PATH.
-# CI pip-installs requirements-docs.txt and passes DOCS_ZENSICAL=zensical. Checks that --strict
-# cannot see are appended after the build.
+# CI pip-installs requirements-docs.txt and passes DOCS_ZENSICAL=zensical and DOCS_PY=python3.
+# The scripts/docs-check/ checks (stdlib Python 3.11+, no network) cover what --strict cannot see:
+# their self-test runs first, then the build, then the checks that read the built site/ (AM9).
 DOCS_ZENSICAL ?= $(if $(shell command -v uv 2>/dev/null),uv run --no-project --python $(DOCS_PYTHON) --with-requirements requirements-docs.txt zensical,zensical)
+DOCS_PY ?= $(if $(shell command -v uv 2>/dev/null),uv run --no-project --python $(DOCS_PYTHON) python,python3)
 
 docs-check:
+	$(DOCS_PY) scripts/docs-check/self-test
 	$(DOCS_ZENSICAL) build --clean --strict
+	$(DOCS_PY) scripts/docs-check/check_redirects.py
+	$(DOCS_PY) scripts/docs-check/check_external_links.py
+	$(DOCS_PY) scripts/docs-check/check_bare_fences.py
 
 index-docs:
 	qmd --index perles update

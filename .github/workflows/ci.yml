@@ -134,4 +134,4 @@ jobs:
       - run: pip install -r requirements-docs.txt
 
       - name: Strict docs build
-        run: make docs-check DOCS_ZENSICAL=zensical
+        run: make docs-check DOCS_ZENSICAL=zensical DOCS_PY=python3

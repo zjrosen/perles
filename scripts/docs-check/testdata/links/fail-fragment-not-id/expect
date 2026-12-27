@@ -1,0 +1,4 @@
+fail
+README.md:2: https://zjrosen.github.io/perles/configuration/#embedded-dolt: fragment #embedded-dolt is not an id in site/configuration/index.html
+README.md:3: docs/configuration/index.md#nope: fragment #nope is not an id
+!README.md:1:

@@ -1,0 +1,5 @@
+# Page
+
+```
+allowlisted bare fence
+```

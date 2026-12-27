@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Self-test for the docs-check scripts (run first by `make docs-check`).
+
+Each fixture is a directory testdata/<check>/<case>/ used as the script's --root. Its `expect` file
+holds `pass` or `fail` on the first line, then one expected output substring per line; a line starting
+with `!` is a substring that must NOT appear. An optional `args` file adds arguments (one per line,
+relative to the fixture). A passing fixture must exit 0 and print "OK"; a failing one must exit non-zero
+and print every expected message. So a bug that turns a check into a no-op fails this test, and
+`make docs-check` with it. Python 3.11+ (the redirect check needs tomllib), stdlib only.
+"""
+
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKS = {
+    "redirects": "check_redirects.py",
+    "links": "check_external_links.py",
+    "fences": "check_bare_fences.py",
+}
+
+
+def run_case(script, case_dir):
+    with open(os.path.join(case_dir, "expect"), encoding="utf-8") as f:
+        lines = [line.rstrip("\n") for line in f if line.strip()]
+    want, messages = lines[0].strip(), lines[1:]
+    if want not in ("pass", "fail"):
+        return [f"expect must start with pass or fail, got {want!r}"]
+    args = []
+    args_file = os.path.join(case_dir, "args")
+    if os.path.isfile(args_file):
+        with open(args_file, encoding="utf-8") as f:
+            args = [line.strip() for line in f if line.strip()]
+    proc = subprocess.run(
+        [sys.executable, os.path.join(HERE, script), "--root", ".", *args],
+        cwd=case_dir, capture_output=True, text=True,
+    )
+    out = proc.stdout + proc.stderr
+    problems = []
+    if want == "pass" and (proc.returncode != 0 or "OK" not in out):
+        problems.append(f"expected pass, got exit {proc.returncode}")
+    if want == "fail" and proc.returncode == 0:
+        problems.append("expected fail, got exit 0")
+    for msg in messages:
+        if msg.startswith("!"):
+            if msg[1:] in out:
+                problems.append(f"unexpected message: {msg[1:]}")
+        elif msg not in out:
+            problems.append(f"missing message: {msg}")
+    if problems:
+        problems.append("output:\n    " + out.strip().replace("\n", "\n    "))
+    return problems
+
+
+def main():
+    failed = total = 0
+    for check, script in CHECKS.items():
+        check_dir = os.path.join(HERE, "testdata", check)
+        cases = sorted(d for d in os.listdir(check_dir) if os.path.isdir(os.path.join(check_dir, d)))
+        if not any(c.startswith("pass") for c in cases) or not any(c.startswith("fail") for c in cases):
+            print(f"self-test: {check}: needs at least one pass-* and one fail-* fixture")
+            failed += 1
+        for case in cases:
+            total += 1
+            problems = run_case(script, os.path.join(check_dir, case))
+            if problems:
+                failed += 1
+                print(f"self-test: FAIL {check}/{case}")
+                for p in problems:
+                    print(f"  {p}")
+    if failed:
+        print(f"self-test: {failed} failure(s) in {total} fixtures")
+        return 1
+    print(f"self-test: OK ({total} fixtures)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
