@@ -8,6 +8,8 @@ Perles looks for configuration in these locations (in order of precedence):
 
 Only the first file found is loaded; files are not merged. Options that file leaves out use the defaults listed below.
 
+In `~/.config/perles/`, perles takes the first file named `config` with any extension the config loader knows, and `config.json` and `config.toml` come before `config.yaml`. Whatever its extension, that file is read as YAML, so keep only `config.yaml` in that directory.
+
 `perles init` writes a default `.perles/config.yaml` in the current directory. It fails with `config file already exists: .perles/config.yaml` if that file is already there. Because `.perles/config.yaml` is checked before `~/.config/perles/config.yaml`, a project file created this way takes precedence over your user config in that directory.
 
 Running `perles` with no config file in any of these locations writes the same default `.perles/config.yaml`, but only once the board can start (the beads database opened and passed the version check). Apart from `perles init`, subcommands never create a config file. If `--config` points at a file that doesn't exist, perles starts on the built-in defaults without creating it (saving a view or column change later writes that file).
@@ -34,11 +36,35 @@ Some flags override config options: `-b/--beads-dir` overrides `beads_dir`, `-p/
 | `ui.show_counts` | bool | `true` | Show issue counts in column headers |
 | `ui.show_status_bar` | bool | `true` | Show status bar at bottom |
 | `ui.vim_mode` | bool | `false` | Vim support for all textarea inputs |
-| `ui.markdown_style` | string | `"dark"` | Markdown rendering style (`dark`, `light`) |
+| `ui.markdown_style` | string | `"dark"` | Markdown rendering style for issue descriptions (`dark`, `light`). Perles doesn't check the value: it is handed to the glamour renderer as a style name or the path of a glamour JSON style file. A value glamour can't load leaves descriptions as plain text |
 | `ui.keybindings.search` | string | `"ctrl+space"` | Keybinding to switch between kanban and search mode |
 | `ui.keybindings.dashboard` | string | `"ctrl+o"` | Keybinding to open the dashboard from kanban mode (leave it with `q` or `esc`) |
 
-The keybinding options can't use the reserved keys `q`, `ctrl+c`, `esc`, `?`, or `enter`, and the two can't share a key.
+The keybinding values are trimmed and lowercased, then each must have one of these forms, or perles refuses to start with `invalid keybindings configuration: ...`:
+
+- A single character: `a`-`z`, `0`-`9`, `/`, `[`, `]`, `\`, `^`, `_`, `?` or `@`.
+- `ctrl+` followed by `a`-`z`, `@`, `[`, `]`, `\`, `^` or `_`. `ctrl+space` is accepted too (it is the same key as `ctrl+@`).
+- `alt+` followed by `a`-`z`.
+- `enter`, `esc`, `tab`, `space`, `backspace`, `shift+tab`, or `f1` through `f12`.
+- `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, or `ctrl+` followed by one of the first six.
+
+They also can't use the reserved keys `q`, `ctrl+c`, `esc`, `?`, or `enter`, and the two can't share a key.
+
+### Views
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `views` | list | one `Default` view with the Blocked, Deferred, Ready, In Progress and Closed columns | Board views, each with a `name` and a list of `columns`. See the [Example Configuration](#example-configuration) |
+| `views[].name` | string | required | View name |
+| `views[].columns` | list | `[]` | The view's columns. An empty list shows an empty board |
+| `views[].columns[].name` | string | required | Column header |
+| `views[].columns[].type` | string | `"bql"` | `bql` or `tree`; any other value is a configuration error |
+| `views[].columns[].query` | string | required for `bql` | [BQL](../bql/index.md) query that selects the column's issues |
+| `views[].columns[].issue_id` | string | required for `tree` | Root issue of a [tree column](../usage/kanban.md#tree-columns) |
+| `views[].columns[].tree_mode` | string | `"deps"` | Tree columns: `deps` (dependencies) or `child` (parent-child hierarchy; `children` is accepted too). Any other value shows dependencies |
+| `views[].columns[].color` | hex | `""` | Column header color, e.g. `"#10B981"` |
+
+A view without a `name`, a column without a `name`, a `bql` column without a `query` and a `tree` column without an `issue_id` each stop perles at startup with `invalid view configuration: ...`.
 
 ### Theme
 
@@ -64,7 +90,7 @@ An unknown preset, unknown color token, or invalid hex value makes perles ignore
 | `orchestration.workflows` | list | `[]` | Chat panel workflow overrides, each matched by `name` (case-insensitive): `enabled: false` hides the workflow, `description` replaces its description. Applies to the chat panel Workflows tab and the chat section of `perles workflows`, not to dashboard templates |
 | `orchestration.session_storage.base_dir` | string | `$HOME/.perles/sessions` | Root directory for session storage. A leading `~` is expanded; the result must be an absolute path, or perles refuses to start. The browser session viewer (`o` in the dashboard) reads sessions from this directory too |
 | `orchestration.session_storage.application_name` | string | derived | Application directory name for sessions: `{base_dir}/{application_name}/{YYYY-MM-DD}/{session-id}/`. Default: the git `origin` repo name, else the workflow's working directory name (`perles daemon` always uses the directory name). With `flags.session-persistence`, it is also the project key for persisted dashboard workflows, so changing it hides workflows saved under the old name |
-| `orchestration.templates.document_path` | string | `"docs/proposals"` | Base path for generated workflow documents |
+| `orchestration.templates.document_path` | string | `"docs/proposals"` | Base path for generated workflow documents. It must be a relative path (no leading `/` or drive letter such as `C:`) with no `..` segment, or perles refuses to start |
 | `orchestration.timeouts.worktree_creation` | duration | `"30s"` | Timeout for git worktree creation |
 | `orchestration.turn_idle_timeout` | duration | `"15m"` | Stop a turn whose AI CLI writes no output for this long; the turn fails "timed out" (the CLI's whole process tree is stopped). Applies to every process: coordinator, workers, observer and the chat panel. A timed-out worker's task is released so it can be reassigned. `0` disables it (with `turn_max_duration` also `0`, a hung CLI keeps its turn forever); a negative value is a configuration error, in the TUI and in `perles daemon`. Keep it above the longest silent tool call (a foreground Bash command can run up to 10 minutes without output) |
 | `orchestration.turn_max_duration` | duration | `"0"` (off) | Stop a turn that runs longer than this, however much output it writes; the turn fails "timed out". `0` disables it; a negative value is a configuration error. Worker turns can legitimately run for tens of minutes, so use a generous value, e.g. `60m` |
@@ -77,10 +103,10 @@ Configure model and environment for each AI provider.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `orchestration.claude.model` | string | `"claude-opus-5-5"` | Claude model to use |
-| `orchestration.claude.env` | map | `{}` | Environment variables passed to Claude Code CLI |
+| `orchestration.claude.model` | string | `"claude-opus-5-5"` | Claude model to use. An explicit empty value (`model: ""`) means `opus` |
+| `orchestration.claude.env` | map | `{}` | Environment variables passed to Claude Code CLI. Values expand `$VAR` and `${VAR}` from perles' own environment (an unset variable becomes empty). Names are passed in upper case |
 | `orchestration.claude_worker.model` | string | inherits `claude.model` | Worker-specific Claude model. Only applied when `claude_worker.env` has at least one entry; otherwise the whole `claude_worker` block is ignored |
-| `orchestration.claude_worker.env` | map | `{}` | Worker environment variables. When non-empty, workers use the `claude_worker` block instead of `claude`, so this replaces `claude.env` for workers (the maps are not merged) |
+| `orchestration.claude_worker.env` | map | `{}` | Worker environment variables. When non-empty, workers use the `claude_worker` block instead of `claude`, so this replaces `claude.env` for workers (the maps are not merged). Values expand `$VAR` and `${VAR}` as in `claude.env` |
 | `orchestration.claude_observer.model` | string | inherits `claude.model` | Observer-specific Claude model override |
 | `orchestration.claude_observer.env` | map | `{}` | Currently ignored: the observer receives no custom environment variables (neither this nor `claude.env`) |
 | `orchestration.amp.model` | string | `"opus"` | Amp model (`opus`, `sonnet`) |
@@ -115,7 +141,7 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `flags.session-persistence` | bool | `false` | Persist dashboard workflows to SQLite (`~/.perles/perles.db`) across restarts; also enables archiving workflows with `a` in the dashboard |
+| `flags.session-persistence` | bool | `false` | Persist dashboard workflows to SQLite (`~/.perles/perles.db`) across restarts; also enables archiving workflows with `a` in the dashboard. No effect in `perles daemon`, which always keeps workflows in memory |
 
 ### Environment Variables
 
@@ -123,7 +149,7 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 |----------|-------------|
 | `BEADS_DIR` | Beads database directory. Overrides `beads_dir`; `-b/--beads-dir` still wins. Perles passes it to `bd` as an absolute path |
 | `BEADS_DOLT_SERVER_MODE` | `1` forces Dolt server mode, whatever `dolt_mode` says in `.beads/metadata.json` |
-| `BEADS_DOLT_SHARED_SERVER` | `1` or `true` selects bd's shared server (port file under `BEADS_SHARED_SERVER_DIR` or `~/.beads/shared-server`, default port `3308`); also forces server mode |
+| `BEADS_DOLT_SHARED_SERVER` | `1` or `true` selects bd's shared server (port file under `BEADS_SHARED_SERVER_DIR` or `~/.beads/shared-server`, default port `3308`); also forces server mode. `dolt.shared-server: true` in `.beads/config.yaml` selects the shared server too |
 | `BEADS_DOLT_SERVER_HOST` | Dolt server host (default `127.0.0.1`). A non-local host implies server mode |
 | `BEADS_DOLT_SERVER_PORT` | Dolt server port; wins over every other port source. Setting it also tells `bd` the server is externally managed, so `bd` stops auto-starting one |
 | `BEADS_DOLT_PORT` | Legacy port variable. Like in `bd`, it replaces the port file or a default port, but not a port set in a config file or `.beads/metadata.json` |
@@ -131,14 +157,16 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 | `BEADS_DOLT_PASSWORD` | Dolt server password. Without it, perles reads the `[host:port]` section of the beads credentials file (`BEADS_CREDENTIALS_FILE`, default `~/.config/beads/credentials`) |
 | `BEADS_DOLT_SERVER_DATABASE` | Dolt database name (default: `dolt_database` in `.beads/metadata.json`, else `beads`) |
 | `BEADS_DOLT_SERVER_SOCKET` | Connect through this Unix socket instead of TCP |
-| `BEADS_DOLT_SERVER_TLS` | `true` connects with TLS (also `dolt_server_tls` in `.beads/metadata.json`) |
+| `BEADS_DOLT_SERVER_TLS` | `1` or `true` connects with TLS; any other value connects without it. When unset, `dolt_server_tls` in `.beads/metadata.json` decides |
+
+**Dolt version.** Server mode needs a Dolt SQL server v2.6.0 or newer, as `bd` does. Older servers are unsupported: perles doesn't refuse them, but only notes the version in the [debug log](../getting-started.md#debug-mode).
 
 **How perles finds the Dolt server.** Perles first asks `bd context --json` for the resolved mode, host, port and database. If `bd` is missing, older than v1.0.0 or fails, it resolves them itself in the order `bd` uses:
 
 - **Mode:** `BEADS_DOLT_SERVER_MODE`, the shared-server setting, a non-local host, `dolt_mode` in `.beads/metadata.json`, then `dolt.mode` in `.beads/config.yaml`; otherwise embedded, which perles reads through `bd` instead of a server (see [Embedded Dolt workspaces](#embedded-dolt-workspaces)).
 - **Port:** `BEADS_DOLT_SERVER_PORT`, then the `.beads/dolt-server.port` file `bd` writes (only for a local host), then `listener.port` in the Dolt data directory's `config.yaml`, then `dolt.port` in `.beads/config.yaml`, then `dolt_server_port` in `.beads/metadata.json` (deprecated). With no port for a local, bd-run server, perles shows the server-down screen instead of guessing.
 
-**Confirming a remote server.** Like bd 1.4, perles sends the Dolt password (`BEADS_DOLT_PASSWORD` or the credentials file) to a server on another machine only once you have confirmed it, because a cloned repository can name any server in its own files. A server counts as confirmed when `BEADS_DOLT_SERVER_HOST` in your shell names it, when the host comes only from your shell or your user `~/.config/bd/config.yaml` (and `.beads/metadata.json` names none), or when bd has recorded it as trusted for this project in `~/.config/beads/trusted-endpoints.json` (bd does that the first time a bd command uses a confirmed server). Otherwise perles shows which server it did not connect to. Run any bd command once with `BEADS_DOLT_SERVER_HOST` set, or keep it set. A loopback server needs no confirmation. Perles also refuses a host that is not a plain host name or IP address, and a socket path containing `@`, `(` or `)`.
+**Confirming a remote server.** Like bd 1.4, perles sends the Dolt password (`BEADS_DOLT_PASSWORD` or the credentials file) to a server on another machine only once you have confirmed it, because a cloned repository can name any server in its own files. These checks run only when there is a password to send; with no password, perles connects without them. A server counts as confirmed when `BEADS_DOLT_SERVER_HOST` in your shell names it, when the host comes only from your shell or your user `~/.config/bd/config.yaml` (and `.beads/metadata.json` names none), or when bd has recorded it as trusted for this project in `trusted-endpoints.json` (bd does that the first time a bd command uses a confirmed server). Otherwise perles shows which server it did not connect to. Run any bd command once with `BEADS_DOLT_SERVER_HOST` set, or keep it set. bd keeps `trusted-endpoints.json` in `$XDG_CONFIG_HOME/beads/` when `XDG_CONFIG_HOME` is set, else in `~/.config/beads/` (on Windows, in `%APPDATA%\beads\`), and perles reads it from the same place. A loopback server needs no confirmation. Perles also won't send the password through a Unix socket owned by another user, and doesn't connect. With or without a password, perles refuses a host that is not a plain host name or IP address, and a socket path containing `@`, `(` or `)`.
 
 **`.beads/.env`.** Like `bd`, perles also reads these variables from the workspace's `.beads/.env` when they are not set in your shell. It reads the file the way bd 1.4 does: values are taken literally (a value that uses `$VAR` is ignored), and keys bd refuses from that file are ignored, among them `BEADS_DOLT_SERVER_HOST`, `BEADS_CREDENTIALS_FILE`, `BEADS_SHARED_SERVER_DIR`, `BEADS_DOLT_DATA_DIR` and anything ending in `_COMMAND` or `_BIN`. Set those in your shell. Perles uses the file only to find the Dolt server and never passes its values on: `bd` reads the file itself, and AI agents don't see it.
 
@@ -156,15 +184,15 @@ The `BEADS_DOLT_*` variables only matter for the Dolt backend. See [Debug Mode](
 - Writes go through `bd`, as in server mode.
 - The lock is held only while one of those commands runs. Between rebuilds no perles process holds it, so `bd`, and agents running `bd`, never wait on an idle perles.
 
-**Freshness.** Perles watches the database's `noms/manifest` file, which `bd` rewrites on every command, reads included. It rebuilds only when the file's contents change. So plain reads such as `bd list` and `bd show` cause no rebuild, while every write does, `bd dep add` and `bd label add` included. A command that reads but also writes, such as `bd ready` waking deferred issues or a database migration, changes the file and correctly triggers a rebuild. (Server mode watches `.beads/last-touched` instead, which those two commands don't update; this is tracked as perles-chl.)
+**Freshness.** Perles watches the database's `noms/manifest` file, which `bd` rewrites on every command, reads included. It rebuilds only when the file's contents change. So plain reads such as `bd list` and `bd show` cause no rebuild, while every write does, `bd dep add` and `bd label add` included. A command that reads but also writes, such as `bd ready` waking deferred issues or a database migration, changes the file and correctly triggers a rebuild. (Server mode watches `.beads/last-touched` instead, which those two commands don't update.)
 
 - After a write, from perles or anywhere else, the board shows the change once the next snapshot lands: usually 1–2 seconds later, longer under sustained writes. Until then, queries return the previous snapshot.
 - A comment you add in perles shows up in the issue's comments right away. Board queries catch up with the next snapshot.
 - Rebuilds are paced. After each one, perles waits at least 2 seconds, or twice as long as the rebuild took if that is longer, before it starts another. Under sustained writes this keeps perles' share of the lock to about a third. A quiet workspace causes no rebuilds at all.
 - If a rebuild fails (for example, because another process held the lock past the 30-second limit), perles keeps serving the last snapshot and writes the error to the [debug log](../getting-started.md#debug-mode). It retries on the next change in the workspace (any `bd` command), a perles write, or `r`, but never sooner than the longest of 2 seconds, twice the failed rebuild's duration, or the backoff (5 seconds after the first failure, doubling up to 2 minutes). `r` resets the backoff but not the pacing, so after a 30-second lock timeout it retries about a minute later.
-- The watcher normally waits for 500ms without a change before it reacts. Agents writing every second or so never leave it such a pause, since `bd` rewrites the file throughout each command, so while the file keeps being rewritten it also reacts within about 2 seconds of a rewrite, every 2 to 2.5 seconds (and still rebuilds only if the contents changed). The board therefore keeps refreshing under sustained writes, as often as pacing allows, instead of waiting for the writes to stop. With 5,000 issues and an external `bd update` every 0.8 seconds, it refreshed every 5 to 13 seconds: rebuilds slow down while they wait on the writes for the lock, and pacing then waits twice as long.
+- The watcher normally waits for 500ms without a change before it reacts. Agents writing every second or so never leave it such a pause, since `bd` rewrites the file throughout each command, so while the file keeps being rewritten it also reacts within about 2 seconds of a rewrite, every 2 to 2.5 seconds (and still rebuilds only if the contents changed). The board therefore keeps refreshing under sustained writes, as often as pacing allows, instead of waiting for the writes to stop. Rebuilds slow down while they wait on the writes for the lock, and pacing then waits twice as long, so under heavy writes the board refreshes less often than every 2 seconds.
 
-**Workspace size.** Rebuilds take longer as the workspace grows. With 5,000 issues and an external `bd update` every 0.8 seconds (a main-branch bd build reporting v1.3.2, on an Apple M4 Pro), the median rebuild took about 1.5–1.9 seconds, and the 95th percentile 2.2–2.6 seconds. While perles rebuilt as often as pacing allowed, the 95th-percentile `bd update` rose from about 0.5 seconds to 1.4–2.0 seconds (2.4 seconds at most), and the median stayed at about 0.46 seconds. About 5,000 issues is the comfortable size for an embedded workspace with agents writing concurrently. Above that, use server mode.
+**Workspace size.** Rebuilds take longer as the workspace grows, and while perles rebuilds, `bd` commands from agents wait for the lock, so their slowest runs get slower. About 5,000 issues is the comfortable size for an embedded workspace with agents writing concurrently. Above that, use server mode.
 
 **Blocked and ready.** Perles never computes `blocked` itself. It takes its answers from `bd`'s stored `is_blocked` flags, which server mode reads directly, so `blocked = true` and `ready = true` match server mode except for the stale-flag case below (see [Blocked and Ready](../bql/index.md#blocked-and-ready)).
 
