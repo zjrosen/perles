@@ -90,51 +90,11 @@ Perles doesn't throw away uncommitted work in a worktree:
 
 ## Layout
 
-### Workflows Pane
+The dashboard shows a table of workflows, the epic tree and details of the selected workflow, and a coordinator panel with a tab for the coordinator, the message log, the observer (when enabled) and each worker.
 
-Every launched workflow appears in a table showing status, name, epic ID, working directory, worker count, health (time since the last heartbeat), uptime, and start time. The epic ID, working directory, and start time columns are hidden when the table is narrow, for example while the coordinator panel is open. A 🔔 marks a workflow whose coordinator requested your attention (cleared when you press `Enter` on it or click it), and a 🔒 marks one owned by another Perles process.
+### Worker Phases
 
-- **Pause**: Press `x` to stop all running processes for the selected workflow
-- **Resume**: Press `s` to resume a paused workflow (or start a pending one)
-- **New**: Press `n` to create a new workflow; it starts as soon as it is created
-
-### Coordinator Panel
-
-Press `ctrl+w` (or `Enter` on a workflow) to open the coordinator panel for the selected workflow. Its tabs are `Coord` (the coordinator chat), `Obs` (the observer, when `orchestration.observer_enabled` is set), `Msgs` (the message log), `CmdLog` (debug mode only), and one tab per worker. Switch tabs with `ctrl+k` / `ctrl+j` or by clicking them.
-
-The coordinator is the headless AI agent that plans and delegates work. Communicate via the chat input.
-
-**What you see:**
-
-- Status indicator on each agent tab
-- Context usage for the active tab, such as `27k/1000k` (bottom-right of the pane)
-- Queue count when messages are pending, such as `[2 queued]` (bottom-left of the pane)
-- Full conversation history
-
-**Status indicators:**
-
-| Icon | Meaning |
-|------|---------|
-| `●` (blue) | Working -- actively processing |
-| `○` (green) | Ready -- waiting for input |
-| `○` (muted) | Pending / starting |
-| `⏸` | Paused -- workflow paused |
-| `⚠` (yellow) | Stopped -- needs attention |
-| `✗` (red) | Retired or failed |
-
-### Message Log (`Msgs` Tab)
-
-Timeline of all inter-agent communication. Workers post to the message log when they finish their turns, which nudges the coordinator to read and act.
-
-Workers are enforced to end their turn with an MCP tool call to post their message. If they don't, the system intercepts and reminds them.
-
-### Worker Tabs
-
-Spawned workers appear as tabs labeled `W1`, `W2`, … with a status indicator (same icons as the coordinator). Each tab shows the worker's output, with its context usage and queue count on the pane border.
-
-**Worker phases:**
-
-Workers also track a workflow phase. Phases are internal workflow state and are not shown in the TUI; the coordinator reads them with the `query_worker_state` MCP tool.
+Workers track a workflow phase. Phases are internal workflow state and are not shown in the TUI; the coordinator reads them with the `query_worker_state` MCP tool.
 
 | Phase | Meaning |
 |-------|---------|
@@ -151,100 +111,17 @@ Set `orchestration.observer_enabled: true` and restart Perles to add an observer
 
 The observer runs on `observer_client`, not on the worker's client. With Claude, set `orchestration.claude_observer.model` to give it a cheaper model. Every batch of channel messages wakes it for another turn, so it adds to the cost of a workflow.
 
-### Chat Input Bar
-
-Text input for messaging the coordinator or posting to a shared channel. The label in the bottom-right corner of the input shows the active target:
-
-- **`DM: Coordinator`** sends directly to the coordinator
-- **`#general`**, **`#tasks`**, **`#planning`** (and **`#observer`** when the observer is enabled) post to that channel
-
-Press `Tab` to cycle targets. Switching to a channel also shows the `Msgs` tab, and switching back to `DM: Coordinator` shows the `Coord` tab. In a channel message, type `@` to mention `@coordinator`, `@worker-N`, `@observer` (when enabled), or `@here` (all participants); mentioned agents are notified.
-
-Sending a message in a channel starts a thread and makes it the active thread, so your next messages in that channel are replies to it. Press `ctrl+t` to pick a different thread. The active thread is shown top-right as `↩ <id>`, and `esc` on an empty input leaves it so your next message starts a new thread.
-
-When `ui.vim_mode` is enabled, the current vim mode is displayed (bottom-left).
-
-### Epic Tree and Details
-
-Every workflow is backed by a beads epic. View progress and task details in the tree pane. The "Cook" workflow uses an existing epic; other workflows create one automatically.
-
 ---
 
 ## Keybindings
 
-### Dashboard Mode
-
-Focus zones cycle in this order: workflow table, epic tree, epic details, then the coordinator panel (when open). With the workflow table focused:
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Move between workflows |
-| `g` / `G` | Jump to first / last workflow |
-| `Tab` / `ctrl+n` | Next focus zone |
-| `Shift+Tab` / `ctrl+p` | Previous focus zone |
-| `/` | Activate filter (`Enter` keeps the filter, `esc` clears it) |
-| `esc` | Clear filter (with no filter active, return to Kanban) |
-| `s` | Start / resume workflow |
-| `x` | Pause workflow |
-| `n` | New workflow |
-| `r` | Rename workflow |
-| `a` | Archive workflow (requires `flags.session-persistence`; not while it is running) |
-| `o` | Open session in the [web session viewer](#web-session-viewer-api) |
-| `Enter` | Focus coordinator panel (opens it if closed) |
-| `ctrl+w` | Toggle coordinator panel |
-| `ctrl+k` / `ctrl+j` | Previous / next coordinator panel tab |
-| `?` | Help |
-| `q` | Return to Kanban (workflows keep running) |
-
-### Coordinator Panel (Chat Input)
-
-With the coordinator panel focused:
-
-| Key | Action |
-|-----|--------|
-| `Enter` | Send message |
-| `alt+enter` | Insert newline |
-| `Tab` | Cycle channel (`DM: Coordinator` → `#general` → `#tasks` → `#planning`, plus `#observer` when enabled) |
-| `@` | Mention autocomplete (`@coordinator`, `@worker-N`, `@observer` when enabled, `@here`) |
-| `ctrl+t` | Thread picker (channels only, not DM) |
-| `esc` | Leave the active thread (empty input); with `vim_mode`, switch to normal mode |
-| `ctrl+k` / `ctrl+j` | Previous / next tab |
-| `ctrl+n` / `ctrl+p` / `Shift+Tab` | Move focus out of the panel |
-| `ctrl+w` | Close panel (vim normal mode only; otherwise move focus out first) |
-| `ctrl+c` | Return to Kanban |
-
-### Epic Tree View
-
-With the epic tree or details pane focused (`?` and `ctrl+w` also work here):
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` | Navigate tree (scroll when the details pane is focused, where `g` / `G` jump to top / bottom) |
-| `h` / `l` | Switch tree / details pane |
-| `Enter` | Refocus tree on selected issue |
-| `d` | Toggle direction (down: children and blocked issues; up: parent and blockers) |
-| `m` | Toggle mode (deps / children) |
-| `ctrl+e` | Edit issue |
-| `c` | Add comment (details pane) |
-| `y` | Copy ID (tree pane) / description (details pane) |
-| `q` / `esc` | Return to Kanban |
+See [Usage › Dashboard](../usage/dashboard.md) for the Dashboard keys.
 
 ---
 
 ## Slash Commands
 
-Control workers directly from the chat input:
-
-| Command | Action |
-|---------|--------|
-| `/spawn` | Spawn a new worker |
-| `/stop <process-id> [--force]` | Gracefully stop a process (`--force` kills it immediately, even mid-commit) |
-| `/retire <worker-id> [reason]` | Gracefully retire a worker (not allowed for the coordinator) |
-| `/replace <process-id> [reason]` | Replace a worker, the coordinator (`/replace coordinator`), or the observer with a fresh process |
-
-A stopped process loses its current task and queued messages but keeps its session, so a message you send it starts it again. Fabric notifications and system notices sent to a stopped or paused process wait in its queue instead of waking it; a paused workflow gets them when it resumes. A retired process is gone for good.
-
-Unknown slash commands are sent to the coordinator as plain text.
+See [Usage › Dashboard › Slash Commands](../usage/dashboard.md#slash-commands).
 
 ---
 

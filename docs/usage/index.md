@@ -11,7 +11,7 @@ The key tables on these pages show the default keys. Only the mode-switch keys (
 | **[Kanban](kanban.md)** | Default / `ctrl+space` | Organize issues in customizable board columns |
 | **[Search](search.md)** | `ctrl+space` / `/` from kanban | Full-screen BQL search with live results |
 | **[Dependency Explorer](dependency-explorer.md)** | `Enter` on an issue in kanban or search results | Visualize issue relationships as trees |
-| **[Dashboard](../orchestration/index.md)** | `ctrl+o` from kanban | Multi-agent AI workflow management (orchestration) |
+| **[Dashboard](dashboard.md)** | `ctrl+o` from kanban | Multi-agent AI workflow management (orchestration) |
 
 ## Common Keybindings
 

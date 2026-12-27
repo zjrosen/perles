@@ -23,6 +23,7 @@ nav = [
     "usage/kanban.md",
     "usage/search.md",
     "usage/dependency-explorer.md",
+    "usage/dashboard.md",
   ] },
   { "BQL Reference" = [
     "bql/index.md",

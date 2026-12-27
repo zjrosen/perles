@@ -119,59 +119,15 @@ With the `DurableRegistry`:
 
 ## Dashboard
 
-From kanban mode, press `ctrl+o` to open the dashboard (configurable via `ui.keybindings.dashboard`). The workflow table shows a notification bell (🔔, set when the coordinator calls `notify_user`), a lock (🔒, owned by another Perles process), Status, Name, EpicID, WorkDir, Workers, Health, Uptime, and Started. For the coordinator, message log, and worker panes, see [Orchestration](orchestration/index.md#layout).
+From kanban mode, press `ctrl+o` to open the dashboard (configurable via `ui.keybindings.dashboard`). Its workflow table, epic tree, coordinator panel and keys are described in [Usage › Dashboard](usage/dashboard.md).
 
 ### Workflow Table Keys
 
-| Key | Action |
-|-----|--------|
-| `j` / `↓` | Move down one workflow |
-| `k` / `↑` | Move up one workflow |
-| `g` | Go to first workflow |
-| `G` | Go to last workflow |
-| `tab` / `ctrl+n` | Next focus zone (workflow table → epic tree → epic details → coordinator panel). In the coordinator panel, `tab` cycles channels instead |
-| `shift+tab` / `ctrl+p` | Previous focus zone |
-| `/` | Activate filter |
-| `esc` | Clear filter (returns to kanban if no filter is set) |
-| `s` | Start the selected pending workflow, or resume it if paused |
-| `x` | Pause the selected running workflow (resume with `s`) |
-| `n` / `N` | Create a new workflow (it starts immediately after creation) |
-| `r` | Rename the selected workflow |
-| `a` | Archive the selected workflow (requires the `session-persistence` flag; not allowed while running) |
-| `o` | Open the selected workflow's session in the web session viewer |
-| `enter` | Open and focus the coordinator panel for the selected workflow (clears its 🔔) |
-| `ctrl+w` | Toggle the coordinator panel |
-| `ctrl+k` / `ctrl+j` | Previous / next tab in the coordinator panel |
-| `?` | Toggle help |
-| `q` / `ctrl+c` | Leave the dashboard and return to kanban |
-
-There is no stop key. Running workflows are stopped when Perles exits.
+Moved to [Usage › Dashboard › Workflow Table Keys](usage/dashboard.md#workflow-table-keys).
 
 ### Epic Tree Keys
 
-When the epic tree pane is focused:
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` or `↓` / `↑` | Move in the tree |
-| `enter` | Refocus the tree on the selected issue |
-| `d` | Toggle direction (down: children and issues it blocks; up: parent and blockers) |
-| `m` | Toggle mode (deps/children) |
-| `y` | Copy the issue ID |
-| `l` / `→` | Focus the details pane |
-| `ctrl+e` | Edit the selected issue |
-
-When the details pane is focused:
-
-| Key | Action |
-|-----|--------|
-| `j` / `k` / `g` / `G` | Scroll |
-| `h` / `←` | Focus the tree pane |
-| `y` | Copy the issue description |
-| `c` | Add a comment |
-| `ctrl+e` | Edit the selected issue |
-
-In either pane, `?` toggles help, `ctrl+w` toggles the coordinator panel, and `q` / `ctrl+c` / `esc` return to kanban.
+Moved to [Usage › Dashboard › Epic Tree Keys](usage/dashboard.md#epic-tree-keys).
 
 ---
 
@@ -886,6 +842,7 @@ Most dashboard errors appear as toasts. For details, run `perles -d` (or `perles
 ## See Also
 
 - [Orchestration](orchestration/index.md) - Orchestration guide
+- [Dashboard](usage/dashboard.md) - Dashboard panes and keys
 - [Workflow Templates](orchestration/workflows.md) - Built-in and community workflows
 - [V2 Architecture](https://github.com/zjrosen/perles/blob/main/internal/orchestration/v2/docs/README.md) - Command processor internals
 - [Configuration Reference](configuration/index.md) - Full configuration options

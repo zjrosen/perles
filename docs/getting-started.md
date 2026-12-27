@@ -126,7 +126,7 @@ The beads directory is resolved from `-b`, then the `BEADS_DIR` environment vari
 
 ## Common Keybindings
 
-Press `?` in any mode for the keys available there. The keys shared by Kanban and Search, such as `ctrl+space` (switch modes), `ctrl+o` (open the [Dashboard](orchestration/index.md)) and `ctrl+w` (AI chat panel), are listed in [Usage › Common Keybindings](usage/index.md#common-keybindings).
+Press `?` in any mode for the keys available there. The keys shared by Kanban and Search, such as `ctrl+space` (switch modes), `ctrl+o` (open the [Dashboard](usage/dashboard.md)) and `ctrl+w` (AI chat panel), are listed in [Usage › Common Keybindings](usage/index.md#common-keybindings).
 
 ---
 
