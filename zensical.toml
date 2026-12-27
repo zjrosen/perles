@@ -50,6 +50,7 @@ features = [
   "navigation.sections",
   "navigation.indexes",
   "navigation.top",
+  "navigation.footer",
   "navigation.path",
   "toc.follow",
   "search.suggest",
@@ -57,6 +58,7 @@ features = [
   "content.action.edit",
   "content.action.view",
   "content.code.copy",
+  "content.tabs.link",
 ]
 
 [project.theme.palette]

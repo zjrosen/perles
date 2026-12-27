@@ -31,12 +31,13 @@ make test-v       # Verbose tests
 make test-update  # Update golden files
 make lint         # Run golangci-lint (CI fails on lint errors)
 make mocks        # Regenerate mocks in internal/mocks/ (requires mockery)
-make docs         # Preview the documentation site (requires zensical: pip install zensical)
+make docs         # Preview the documentation site at http://127.0.0.1:8001 (see Writing docs)
+make docs-check   # Strict docs build plus the docs checks (the PR docs gate)
 ```
 
 ## Project Structure
 
-```
+```text
 perles/
 ├── main.go                 # Entry point
 ├── cmd/                    # Cobra CLI commands (root, init, daemon, workflows, themes, ...)
@@ -125,6 +126,83 @@ If you intentionally change UI output:
 4. Commit the updated golden files with your changes
 
 `make test-update` runs `go test -update` over the packages listed in the Makefile's `test-update` target. If you add golden tests to a package that isn't listed, add it there (or run `go test ./path/to/pkg/... -update`).
+
+## Writing Docs
+
+The user documentation is the [zensical](https://zensical.org/) site built from `docs/` and published to [zjrosen.github.io/perles](https://zjrosen.github.io/perles/). `docs/proposals/` is excluded from the build.
+
+### Building and checking
+
+- `make docs` serves the site locally at `http://127.0.0.1:8001`. It runs the zensical pinned in `requirements-docs.txt` (through `uv` when it is installed, otherwise after a `pip install` into the current Python).
+- `make docs-check` is the PR gate, and CI's `docs` job runs it too. Run it before you push a docs change. It runs, in order:
+    1. `scripts/docs-check/self-test`: each check below passes and fails on its fixtures in `scripts/docs-check/testdata/`, so a check can't silently become a no-op.
+    2. `zensical build --clean --strict`: every link and `#anchor` between pages resolves. Problems are only warnings without `--strict`.
+    3. `check_redirects.py`: each `redirect_maps` source page is gone from `docs/`, its target exists, and the build wrote the redirect stub.
+    4. `check_external_links.py`: links from `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `ORCHESTRATION.md` and `internal/orchestration/controlplane/README.md` into the site land on a built page, and each `#fragment` matches an `id` in the built HTML. Strict can't see these, since the files live outside `docs/`.
+    5. `check_bare_fences.py`: every opening code fence under `docs/` has a language. Its allowlist (`scripts/docs-check/bare-fence-allowlist.txt`) is empty; give a new fence a language instead of adding an entry.
+- The checks are stdlib Python 3.11+ with no network access. Don't add link checkers that go online.
+- The generated block of `docs/reference/cli.md`, between its `BEGIN GENERATED` and `END GENERATED` markers, is the golden output of `cmd/docs_cli_test.go`. Don't edit it by hand: after adding or changing a command or flag, run `go test ./cmd/... -update`.
+- Some tests read the docs (every `bql` example in `docs/bql/index.md` and `docs/usage/search.md` must parse), so run `make test` after a docs change too.
+- Upgrade zensical (the pin in `requirements-docs.txt`) in its own PR, with no content changes, so a rendering change is easy to spot.
+
+### Pages, navigation and links
+
+- The nav lives in `zensical.toml`. Every nav array has one entry per line, and a change adds or removes only its own lines, so parallel PRs don't conflict.
+- One H1 per page, matching its nav title.
+- Never reword a heading that other pages, the README or contributor docs link to. If a heading has to move to another page, leave a heading with the same text on the old page, with a one-line pointer to the new location, so old `#anchor` links still land somewhere useful.
+- Add a redirect only when a page's output URL changes (a moved or renamed page). Add it to the `redirect_maps` table, which stays the last table in `zensical.toml`, with no `#fragment` in the target (an old deep link keeps its own fragment). Delete the old page in the same commit.
+- Each fact has one owning page. Link to it rather than repeating it.
+
+### Style
+
+- **Keys.** Lower case in backticks, the way the help overlay prints them: `ctrl+o`, `enter`, `esc`, `tab`, `shift+tab`, `ctrl+space`. Write a sequence as `d` `d`.
+- **Code blocks.** Always give a language: `bash` for commands, `yaml` for config, `bql` for queries (with no `#` comments), `toml`, `json`, `go` (contributor pages only) and `text` for output.
+- **Admonitions.** `!!! warning` for cost, data loss and safety (AI cost, agent permissions, uncommitted changes in worktrees). `!!! note` for caveats. `??? info "..."` (collapsible) for internals most users don't need, such as snapshot rebuild pacing or lock behavior.
+- **Tables and lists.** Tables for references (`Key | Action`, `Option | Type | Default | Description`), numbered lists for procedures, and content tabs (`=== "Homebrew"`) for alternatives such as install methods.
+- **Behavior.** Docs describe the intended behavior. If the code doesn't do what the docs should say, file a bug in bd rather than documenting the bug.
+
+### Terminology
+
+- **Dashboard** is the mode, and **orchestration** is the system. Never write "orchestration mode".
+- A **workflow** is one run, and a **workflow template** is its definition. **Dashboard workflows** and **chat panel workflows** are the two kinds of template.
+- The process roles are **coordinator**, **worker** and **observer**.
+- The backends are **embedded Dolt**, **Dolt server mode** and **beads_rust**.
+- "Perles" in prose, `perles` for the command.
+
+### Leave out of user pages
+
+- bd issue IDs. They belong in commit messages and PR descriptions.
+- Go type and function names, unless the user types or sees them.
+- Machine-specific benchmarks.
+- "Edit `internal/...`" advice, and other contributor material. That goes in `AGENTS.md`, this file or an in-tree README.
+
+### Who owns what
+
+| Artifact | Owns |
+|---|---|
+| The site (`docs/`) | Everything a user or operator needs; the single source of truth for user-facing behavior |
+| `docs/index.md` (Home) | The pitch, the feature tour and links into the site. Requirements detail lives on Getting Started and Backends |
+| `README.md` | The pitch, a screenshot, install, a one-line requirement and a link to the site |
+| `AGENTS.md` (`CLAUDE.md` is a symlink to it) | The contributor source of truth: architecture, conventions, commands, internals. Where it repeats a user fact, it links to the site page |
+| `CONTRIBUTING.md` | The contribution and docs workflow (this section) and the opt-in integration tests |
+| In-tree READMEs (such as `internal/orchestration/controlplane/README.md`) | Design docs and internals. They link to the site with absolute URLs |
+| The in-app help overlay (`internal/ui/modals/help/`) | A short, context-specific key list. Change it together with the page that owns the keys |
+
+Pages and the README are checked against the code, not against each other.
+
+### Screenshots and video
+
+- PNG, taken at a terminal size of 120x35 with the default theme, at most 500 KB each. Some older screenshots are larger; replace them within the budget when you retake them.
+- Name new files `docs/assets/<page>-<subject>.png`, and give every image alt text.
+- Use video only where motion is the point.
+- Delete a replaced or no longer referenced asset in the same PR. Every file in `docs/assets/` should be referenced from `docs/` or `README.md`.
+- Never print an image file's contents in a terminal or a tool. Inspect images with `ls -l`, `file` or `sips -g pixelWidth -g pixelHeight`.
+- Keep the paths of `board.png` and `search.png`; `README.md` uses them.
+
+### Manual checks
+
+- Review a new or moved page in the rendered site (`make docs`), especially admonitions, content tabs and tables.
+- For a change to backend behavior or the backend pages, walk through it on a real workspace (a fresh embedded Dolt workspace from `bd init`, and a Dolt server workspace from `bd init --server` and `bd dolt start`), and record the `bd` and Dolt versions you used in the PR description.
 
 ## Pull Request Process
 

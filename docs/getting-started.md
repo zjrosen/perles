@@ -24,53 +24,53 @@ Instead of the board, perles shows a screen that explains the problem and the fi
 
 ## Installation
 
-### Homebrew (macOS/Linux)
+=== "Homebrew"
 
-```bash
-brew tap zjrosen/perles
-brew install perles
-```
+    ```bash
+    brew tap zjrosen/perles
+    brew install perles
+    ```
 
-### Install Script
+=== "Install script"
 
-```bash
-curl -sSL https://raw.githubusercontent.com/zjrosen/perles/main/install.sh | bash
-```
+    ```bash
+    curl -sSL https://raw.githubusercontent.com/zjrosen/perles/main/install.sh | bash
+    ```
 
-The script installs to `~/.local/bin` by default and warns if that directory isn't on your `PATH`. Set `INSTALL_DIR` to install somewhere else (the script falls back to `sudo` if it can't write there), or `VERSION` to install a specific release:
+    The script installs to `~/.local/bin` by default and warns if that directory isn't on your `PATH`. Set `INSTALL_DIR` to install somewhere else (the script falls back to `sudo` if it can't write there), or `VERSION` to install a specific release:
 
-```bash
-curl -sSL https://raw.githubusercontent.com/zjrosen/perles/main/install.sh | INSTALL_DIR=/usr/local/bin VERSION=vX.Y.Z bash
-```
+    ```bash
+    curl -sSL https://raw.githubusercontent.com/zjrosen/perles/main/install.sh | INSTALL_DIR=/usr/local/bin VERSION=vX.Y.Z bash
+    ```
 
-To upgrade later, run `perles update`. It re-runs the install script, so set `INSTALL_DIR` again if you used a custom location (for example `INSTALL_DIR=/usr/local/bin perles update`). Homebrew users should run `brew upgrade perles`.
+    To upgrade later, run `perles update`. It re-runs the install script, so set `INSTALL_DIR` again if you used a custom location (for example `INSTALL_DIR=/usr/local/bin perles update`). Homebrew users should run `brew upgrade perles`.
 
-### Go Install
+=== "Go install"
 
-Requires Go 1.27+:
+    Requires Go 1.27+:
 
-```bash
-go install github.com/zjrosen/perles@latest
-```
+    ```bash
+    go install github.com/zjrosen/perles@latest
+    ```
 
-### Build from Source
+=== "Build from source"
 
-```bash
-git clone https://github.com/zjrosen/perles.git
-cd perles
-make install
-```
+    ```bash
+    git clone https://github.com/zjrosen/perles.git
+    cd perles
+    make install
+    ```
 
-Requires Go 1.27+ and Node.js/npm (version in `.nvmrc`), because `make install` rebuilds the embedded web session viewer first. The built viewer is committed in `frontend/dist`, so without Node you can run `go install -trimpath .` instead (or `make build-go` to build `./perles` in the repo).
+    Requires Go 1.27+ and Node.js/npm (version in `.nvmrc`), because `make install` rebuilds the embedded web session viewer first. The built viewer is committed in `frontend/dist`, so without Node you can run `go install -trimpath .` instead (or `make build-go` to build `./perles` in the repo).
 
-### Binary Downloads
+=== "Binary downloads"
 
-Pre-built binaries for Linux and macOS (Intel and Apple Silicon) are available on the [Releases](https://github.com/zjrosen/perles/releases) page.
+    Pre-built binaries for Linux and macOS (Intel and Apple Silicon) are available on the [Releases](https://github.com/zjrosen/perles/releases) page.
 
-1. Download the archive for your platform
-2. Extract: `tar -xzf perles_*.tar.gz`
-3. Move to PATH: `sudo mv perles /usr/local/bin/`
-4. Verify: `perles --version`
+    1. Download the archive for your platform
+    2. Extract: `tar -xzf perles_*.tar.gz`
+    3. Move to PATH: `sudo mv perles /usr/local/bin/`
+    4. Verify: `perles --version`
 
 ---
 

@@ -34,8 +34,8 @@ Use `ctrl+s` from search mode to save the BQL query to a new or existing view.
 
 1. Press `ctrl+space` from kanban mode, or `/` from a column to pre-fill its BQL query
 2. Type a [BQL query](../bql/index.md) in the search input
-3. Focus starts in the search input, where `j`/`k`/`h`/`l` are typed as text. Press `Enter` (or `Tab`/`↓`) to move to the results, then navigate with `j`/`k` and switch between the list and details with `h`/`l`
-4. Press `Enter` on a result to open it in the [Dependency Explorer](dependency-explorer.md)
+3. Focus starts in the search input, where `j`/`k`/`h`/`l` are typed as text. Press `enter` (or `tab`/`↓`) to move to the results, then navigate with `j`/`k` and switch between the list and details with `h`/`l`
+4. Press `enter` on a result to open it in the [Dependency Explorer](dependency-explorer.md)
 
 ### Saving Searches
 
@@ -50,8 +50,8 @@ These are the default keys.
 | Key | Action |
 |-----|--------|
 | `/` | Focus search input |
-| `Enter` | Execute query (search input) / Open the [Dependency Explorer](dependency-explorer.md) for the selected result / Jump to the selected dependency (details) |
-| `Tab` / `ctrl+n` / `ctrl+p` | Cycle focus between search input, results, and details |
+| `enter` | Execute query (search input) / Open the [Dependency Explorer](dependency-explorer.md) for the selected result / Jump to the selected dependency (details) |
+| `tab` / `ctrl+n` / `ctrl+p` | Cycle focus between search input, results, and details |
 | `h` | Move to results list |
 | `l` | Move to details panel |
 | `j` / `k` | Navigate results |
@@ -63,12 +63,12 @@ These are the default keys.
 | `ctrl+g` | Open git diff viewer |
 | `0`-`9` | Run a [user-defined action](../configuration/index.md#user-defined-actions) (results list) |
 | `?` | Toggle help (includes a BQL reference) |
-| `Esc` | Exit to kanban mode |
+| `esc` | Exit to kanban mode |
 | `q` | Quit |
 | `ctrl+c` | Quit with confirmation |
 | Click `[+]` / `[-]` | Maximize / restore the search input, results, or details pane |
 
-While the search input is focused, other keys are typed into the query. Only `Enter`, `Tab`/`ctrl+n`/`ctrl+p`, `↓`, `ctrl+s`, `Esc`, `ctrl+space`, `ctrl+w` and `ctrl+c` act as shortcuts there (with vim mode on, `Esc` first leaves insert mode).
+While the search input is focused, other keys are typed into the query. Only `enter`, `tab`/`ctrl+n`/`ctrl+p`, `↓`, `ctrl+s`, `esc`, `ctrl+space`, `ctrl+w` and `ctrl+c` act as shortcuts there (with vim mode on, `esc` first leaves insert mode).
 
 ---
 

@@ -59,7 +59,7 @@ These are the default keys.
 | `l` / `<right>` | Move to right column |
 | `j` / `<down>` | Move down in column |
 | `k` / `<up>` | Move up in column |
-| `Enter` | Open the selected issue in the [Dependency Explorer](dependency-explorer.md) (tree view with details panel) |
+| `enter` | Open the selected issue in the [Dependency Explorer](dependency-explorer.md) (tree view with details panel) |
 
 ### Views
 

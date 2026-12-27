@@ -14,7 +14,7 @@ Visualize and navigate issue relationships -- blockers, dependencies, and parent
 
 ## Accessing the Explorer
 
-The dependency explorer is a sub-mode of search. Press `Enter` on an issue in the search results, or on a card in kanban mode (clicking a card also works), to open the explorer with that issue as the root. A details panel for the selected node sits beside the tree. Press `/` to go back to the search list.
+The dependency explorer is a sub-mode of search. Press `enter` on an issue in the search results, or on a card in kanban mode (clicking a card also works), to open the explorer with that issue as the root. A details panel for the selected node sits beside the tree. Press `/` to go back to the search list.
 
 ---
 
@@ -49,8 +49,8 @@ These are the default keys.
 | `j` / `k` | Move cursor up/down in tree |
 | `l` | Focus details panel |
 | `h` | Focus tree panel |
-| `Tab` / `ctrl+n` / `ctrl+p` | Switch focus between the tree and details panels |
-| `Enter` | Refocus tree on selected node |
+| `tab` / `ctrl+n` / `ctrl+p` | Switch focus between the tree and details panels |
+| `enter` | Refocus tree on selected node |
 | `u` | Go back to previous root |
 | `U` | Go to original root |
 | `d` | Toggle direction (up/down) |
@@ -64,7 +64,7 @@ These are the default keys.
 | `ctrl+g` | Open git diff viewer |
 | `/` | Switch to list mode |
 | `ctrl+space` | Switch to kanban mode |
-| `Esc` | Exit to kanban mode |
+| `esc` | Exit to kanban mode |
 | `?` | Toggle help |
 | `q` | Quit |
 | Click `[+]` / `[-]` | Maximize / restore the tree or details pane |
