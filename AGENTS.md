@@ -352,6 +352,26 @@ The generated block of `docs/reference/cli.md` is the golden output of `cmd/docs
 `internal/orchestration/client/providers/opencode/testdata/*.golden` are static fixtures that no
 test reads, so `make test-update` leaves them alone.
 
+### Docs Drift Tests
+
+`make test` runs `TestDocsDrift_*` tests (`docs_drift_test.go` in the package that owns each source set).
+They fail when code adds something its docs page doesn't list, or when the page lists something the
+code doesn't have:
+
+| Test package | Source | Page |
+|--------------|--------|------|
+| `internal/beads/bql`, `internal/beadsrust` | BQL fields, beads_rust limits | `docs/bql/index.md` |
+| `internal/config`, `internal/flags` | Config `mapstructure` keys, feature flags | `docs/configuration/index.md` |
+| `internal/orchestration/mcp` | Registered MCP tools per role | `docs/orchestration/index.md` |
+| `internal/keys` | Mode, help-overlay and chat-panel keys | `docs/usage/index.md`, `kanban.md`, `search.md`, `dependency-explorer.md`, `dashboard.md` |
+| `internal/registry/application` | Built-in and community `workflow` registrations | `docs/orchestration/workflows.md` |
+| `internal/orchestration/workflow` | Chat-workflow frontmatter fields, built-in chat IDs, the example | `docs/orchestration/custom-workflows.md` |
+
+A failure names the page, line, section and the row to add. If the code is right, fix the page. To leave
+something off a page on purpose, add it to the test's exclusion map with a reason; an exclusion that no
+longer matches the source fails with "delete this exclusion". The shared section and table helpers are
+in `internal/testutil/docsdrift.go`.
+
 ## Architecture Patterns
 
 ### MVC-like Structure
