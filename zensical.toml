@@ -25,7 +25,8 @@ nav = [
     "usage/dependency-explorer.md",
     "usage/dashboard.md",
   ] },
-  { "BQL Reference" = [
+  { "Reference" = [
+    "reference/cli.md",
     "bql/index.md",
   ] },
   { "Configuration" = [

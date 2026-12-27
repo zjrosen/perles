@@ -1,2 +1,5 @@
 # Preserve line endings for golden test files (prevent CRLF conversion on Windows)
 *.golden binary
+# Keep docs pages LF on Windows: cmd/docs_cli_test.go compares docs/reference/cli.md
+# byte-for-byte, and tests that read docs pages expect LF
+docs/**/*.md text eol=lf

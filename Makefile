@@ -90,6 +90,7 @@ test-update:
 		./internal/orchestration/client/providers/cursor/... \
 		./internal/orchestration/client/providers/gemini/... \
 		./internal/orchestration/client/providers/opencode/... \
+		./cmd/... \
 		-update
 
 # Run linter (requires golangci-lint)

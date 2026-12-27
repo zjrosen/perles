@@ -347,6 +347,8 @@ UPDATE_GOLDEN=1 go test ./internal/ui/shared/formmodal/...
 ```
 
 New golden-test packages must be added to the `test-update` list in the `Makefile`.
+The generated block of `docs/reference/cli.md` is the golden output of `cmd/docs_cli_test.go`, which walks
+`rootCmd`: after adding or changing a command or flag, run `go test ./cmd/... -update`.
 `internal/orchestration/client/providers/opencode/testdata/*.golden` are static fixtures that no
 test reads, so `make test-update` leaves them alone.
 
