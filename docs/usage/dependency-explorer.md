@@ -46,9 +46,9 @@ These are the default keys.
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Move cursor up/down in tree |
-| `l` | Focus details panel |
-| `h` | Focus tree panel |
+| `j` / `k` (or `↓` / `↑`) | Move cursor up/down in tree |
+| `l` / `→` | Focus details panel |
+| `h` / `←` | Focus tree panel |
 | `tab` / `ctrl+n` / `ctrl+p` | Switch focus between the tree and details panels |
 | `enter` | Refocus tree on selected node |
 | `u` | Go back to previous root |

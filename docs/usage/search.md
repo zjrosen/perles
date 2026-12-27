@@ -52,9 +52,9 @@ These are the default keys.
 | `/` | Focus search input |
 | `enter` | Execute query (search input) / Open the [Dependency Explorer](dependency-explorer.md) for the selected result / Jump to the selected dependency (details) |
 | `tab` / `ctrl+n` / `ctrl+p` | Cycle focus between search input, results, and details |
-| `h` | Move to results list |
-| `l` | Move to details panel |
-| `j` / `k` | Navigate results |
+| `h` / `←` | Move to results list |
+| `l` / `→` | Move to details panel |
+| `j` / `k` (or `↓` / `↑`) | Navigate results |
 | `y` | Copy issue ID |
 | `ctrl+s` | Save search as column |
 | `ctrl+e` | Edit issue (title, priority, parent, status, labels, description, notes) |

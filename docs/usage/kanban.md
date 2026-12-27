@@ -97,6 +97,7 @@ These are the default keys.
 | Key | Action |
 |-----|--------|
 | `ctrl+g` | Open git diff viewer |
+| `esc` | Close the help overlay |
 | `0`-`9` | Run a [user-defined action](../configuration/index.md#user-defined-actions) on the selected issue |
 | Click `[+]` / `[-]` | Maximize / restore a column (in the column's header) |
 
