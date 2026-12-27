@@ -18,6 +18,7 @@ nav = [
   { "Getting Started" = [
     "getting-started.md",
     "getting-started/backends.md",
+    "getting-started/troubleshooting.md",
   ] },
   { "Usage" = [
     "usage/index.md",

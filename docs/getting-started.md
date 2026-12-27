@@ -11,7 +11,7 @@
 - Proxied-server and HTTP (`bd connect`) workspaces aren't supported yet; `bd migrate from-proxied-server-to-server` switches a proxied-server workspace to server mode.
 - Go 1.27+ (only for `go install` or building from source; `make install` also needs Node.js/npm)
 
-Instead of the board, perles shows a screen that explains the problem and the fix when:
+Instead of the board, perles shows a screen that explains the problem and the fix when (see [Troubleshooting › Startup screens](getting-started/troubleshooting.md#startup-screens) for each one):
 
 - There's no `.beads/` directory ("No .beads directory found").
 - The beads database is older than v1.0.0.
@@ -135,8 +135,8 @@ Press `?` in any mode for the keys available there. The keys shared by Kanban an
 Debug mode provides logging and debugging tools for troubleshooting.
 
 ```bash
-# Via flag
-perles --debug
+# Via flag (-d or --debug)
+perles -d
 
 # Via environment variable
 PERLES_DEBUG=1 perles
@@ -148,6 +148,8 @@ PERLES_LOG=/tmp/perles.log perles --debug
 - **Log file**: Output written to `debug.log` (or custom path via `PERLES_LOG`)
 - **Log overlay**: Press `ctrl+x` to view logs in-app
 - **Lifecycle logging**: Startup and shutdown events are logged
+
+See [Troubleshooting](getting-started/troubleshooting.md#debug-mode) for the log overlay keys and the startup screens.
 
 When reporting bugs, include the `debug.log` file:
 
