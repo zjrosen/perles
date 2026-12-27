@@ -2,24 +2,26 @@
 │  Search Mode Help                                                                                           │
 │─────────────────────────────────────────────────────────────────────────────────────────────────────────────│
 │                                                                                                             │
-│  Navigation                   Actions                      General                                          │
-│  h          focus results     enter      open tree view    ctrl+space switch mode                           │
-│  l          focus details     y          copy issue ID     ?          toggle help                           │
-│  k/↑        move up           ctrl+s     save to view      q          quit                                  │
-│  j/↓        move down         ctrl+e     edit issue                                                         │
+│  Navigation                   Actions                             General                                   │
+│  h          focus results     enter      open tree view           ctrl+space switch mode                    │
+│  l          focus details     y          copy issue ID            ?          toggle help                    │
+│  k/↑        move up           ctrl+s     save to view             q          quit                           │
+│  j/↓        move down         ctrl+e     edit issue               0-9        user actions                   │
 │  /          focus search      ctrl+d     delete issue                                                       │
-│  esc        exit to kanban                                                                                  │
+│  esc        exit to kanban    c          add comment (details)                                              │
+│                               ctrl+g     git diff                                                           │
 │                                                                                                             │
 │                                                                                                             │
 │  BQL Fields                                                              BQL Operators                      │
 │  status              open, in_progress, blocked, deferred, closed,       =  !=       equality               │
 │                      pinned, hooked, custom                              <  >        comparison             │
 │  type                bug, feature, task, epic, chore, decision,          ~  !~       contains               │
-│                      spike, story, milestone, custom                     in          match any: in (a, b)   │
-│  priority            p0, p1, p2, p3, p4                                  and or      logical                │
-│  blocked             true, false                                         expand      up, down, all          │
-│  ready               true, false                                         depth       1-10 or * (unlimited)  │
-│  pinned              true, false                                         not         negation               │
+│                      spike, story, milestone, message, molecule,         in          match any: in (a, b)   │
+│                      gate, event, custom                                 and or      logical                │
+│  priority            p0, p1, p2, p3, p4                                  expand      up, down, all          │
+│  blocked             true, false                                         depth       1-10 or * (unlimited)  │
+│  ready               true, false                                         not         negation               │
+│  pinned              true, false                                                                            │
 │  is_template         true, false                                                                            │
 │  label               string (~ for contains)                                                                │
 │  title               string (~ for contains)                                                                │

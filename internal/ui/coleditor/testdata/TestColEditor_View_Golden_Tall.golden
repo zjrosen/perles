@@ -29,7 +29,8 @@ status              open, in_progress, blocked,             =  !=   equality    
                     custom                                  ~  !~   contains    │                                                       
 type                bug, feature, task, epic, chore,        in      match any   │                                                       
                     decision, spike, story, milestone,      and or  logical     │                                                       
-                    custom                                  not     negation    │                                                       
+                    message, molecule, gate, event,         not     negation    │                                                       
+                    custom                                                      │                                                       
 priority            p0, p1, p2, p3, p4                                          │                                                       
 blocked             true, false                                                 │                                                       
 ready               true, false                                                 │                                                       
@@ -47,7 +48,7 @@ assignee            string                                                      
 owner               string                                                      │                                                       
 sender              string                                                      │                                                       
 created_by          string                                                      │                                                       
-mol_type            string                                                      │                                                       
+mol_type            string                                                                                                              
 created             date (now, today, yesterday, -7d)                                                                                   
 updated             date (now, today, yesterday, -7d)                                                                                   
 started             date (now, today, yesterday, -7d)                                                                                   
@@ -63,7 +64,7 @@ type in (bug, task) and status != closed
 title ~ "auth" or label ~ "security"                                                                                                    
 created >= -7d order by priority                                                                                                        
 status = open and defer_until > now                                                                                                     
-not blocked and priority = p0                                                                                                           
+blocked = false and priority = p0                                                                                                       
 type = epic expand down                                                                                                                 
 type = epic expand down depth *                                                                                                         
 id = x expand up                                                                                                                        

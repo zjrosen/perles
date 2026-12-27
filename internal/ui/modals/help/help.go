@@ -29,7 +29,7 @@ type BQLOperator struct {
 func BQLFields() []BQLField {
 	return []BQLField{
 		{Name: "status", Values: "open, in_progress, blocked, deferred, closed, pinned, hooked, custom"},
-		{Name: "type", Values: "bug, feature, task, epic, chore, decision, spike, story, milestone, custom"},
+		{Name: "type", Values: "bug, feature, task, epic, chore, decision, spike, story, milestone, message, molecule, gate, event, custom"},
 		{Name: "priority", Values: "p0, p1, p2, p3, p4"},
 		{Name: "blocked", Values: "true, false"},
 		{Name: "ready", Values: "true, false"},
@@ -102,7 +102,7 @@ func BQLExamples() []string {
 		`title ~ "auth" or label ~ "security"`,
 		"created >= -7d order by priority",
 		"status = open and defer_until > now",
-		"not blocked and priority = p0",
+		"blocked = false and priority = p0",
 		"type = epic expand down",
 		"type = epic expand down depth *",
 		"id = x expand up",
@@ -110,6 +110,16 @@ func BQLExamples() []string {
 		"metadata.component != nil",
 		`type = task and metadata.team = "backend"`,
 	}
+}
+
+// compactBQLExamples is the subset of examples shown in the Search help
+// overlay (simple ones are skipped to keep it compact).
+var compactBQLExamples = []string{
+	"status = open and ready = true",
+	"type in (bug, task) and status != closed",
+	"status = open and defer_until > now",
+	"created >= -7d order by priority",
+	"type = epic expand down",
 }
 
 var (
@@ -281,8 +291,10 @@ func (m Model) renderKanbanContent() string {
 	actionsCol.WriteString(renderBinding(keys.Kanban.DeleteColumn))
 	actionsCol.WriteString(renderBinding(keys.Kanban.MoveColumnLeft))
 	actionsCol.WriteString(renderBinding(keys.Kanban.MoveColumnRight))
+	actionsCol.WriteString(renderKeyDesc("m", "toggle tree mode"))
 	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
 	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
+	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
 
 	// Views column
 	var viewsCol strings.Builder
@@ -300,15 +312,12 @@ func (m Model) renderKanbanContent() string {
 	generalCol.WriteString(renderBinding(keys.Common.Help))
 	generalCol.WriteString(renderBinding(keys.Kanban.ToggleStatus))
 	generalCol.WriteString(renderBinding(keys.Common.Quit))
+	generalCol.WriteString(m.renderUserActionsHint())
 
 	// User Actions below General (only if user has configured actions)
 	if len(m.userActions) > 0 {
 		generalCol.WriteString("\n")
-		generalCol.WriteString(sectionStyle.Render("User Actions"))
-		generalCol.WriteString("\n")
-		for _, action := range m.userActions {
-			generalCol.WriteString(renderKeyDesc(action.Key, action.Description))
-		}
+		generalCol.WriteString(m.renderUserActions())
 	}
 
 	// Join columns horizontally, aligned at top
@@ -339,6 +348,50 @@ func (m Model) renderKanbanContent() string {
 	content.WriteString(body)
 
 	return boxStyle.Width(boxWidth).Render(content.String())
+}
+
+// renderUserActionsHint renders a General row saying that 0-9 can be bound
+// in ui.actions, or nothing when actions are configured (they get their own
+// User Actions section instead).
+func (m Model) renderUserActionsHint() string {
+	if len(m.userActions) > 0 {
+		return ""
+	}
+	return renderKeyDesc("0-9", "user actions")
+}
+
+// renderUserActions renders the User Actions section listing the configured
+// actions, or nothing when none are configured.
+func (m Model) renderUserActions() string {
+	if len(m.userActions) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sectionStyle.Render("User Actions"))
+	b.WriteString("\n")
+	for _, action := range m.userActions {
+		b.WriteString(renderKeyDesc(action.Key, action.Description))
+	}
+	return b.String()
+}
+
+// joinColumns joins columns horizontally, aligned at top, with a right margin
+// on every column but the last. Empty columns are skipped.
+func joinColumns(columnStyle lipgloss.Style, cols ...string) string {
+	var nonEmpty []string
+	for _, c := range cols {
+		if c != "" {
+			nonEmpty = append(nonEmpty, c)
+		}
+	}
+	rendered := make([]string, len(nonEmpty))
+	for i, c := range nonEmpty {
+		if i < len(nonEmpty)-1 {
+			c = columnStyle.Render(c)
+		}
+		rendered[i] = c
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, rendered...)
 }
 
 func renderBinding(b key.Binding) string {
@@ -375,6 +428,8 @@ func (m Model) renderSearchContent() string {
 	actionsCol.WriteString(renderBinding(keys.Search.SaveColumn))
 	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
 	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
+	actionsCol.WriteString(renderKeyDesc("c", "add comment (details)"))
+	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
 
 	// General column
 	var generalCol strings.Builder
@@ -383,35 +438,9 @@ func (m Model) renderSearchContent() string {
 	generalCol.WriteString(renderBinding(keys.Search.SwitchMode))
 	generalCol.WriteString(renderBinding(keys.Search.Help))
 	generalCol.WriteString(renderBinding(keys.Common.Quit))
+	generalCol.WriteString(m.renderUserActionsHint())
 
-	// User Actions column (only if user has configured actions)
-	var userActionsCol strings.Builder
-	if len(m.userActions) > 0 {
-		userActionsCol.WriteString(sectionStyle.Render("User Actions"))
-		userActionsCol.WriteString("\n")
-		for _, action := range m.userActions {
-			userActionsCol.WriteString(renderKeyDesc(action.Key, action.Description))
-		}
-	}
-
-	// Join columns horizontally, aligned at top
-	var keybindingColumns string
-	if len(m.userActions) > 0 {
-		keybindingColumns = lipgloss.JoinHorizontal(
-			lipgloss.Top,
-			columnStyle.Render(navCol.String()),
-			columnStyle.Render(actionsCol.String()),
-			columnStyle.Render(generalCol.String()),
-			userActionsCol.String(), // User actions as last column
-		)
-	} else {
-		keybindingColumns = lipgloss.JoinHorizontal(
-			lipgloss.Top,
-			columnStyle.Render(navCol.String()),
-			columnStyle.Render(actionsCol.String()),
-			generalCol.String(),
-		)
-	}
+	keybindingColumns := joinColumns(columnStyle, navCol.String(), actionsCol.String(), generalCol.String(), m.renderUserActions())
 
 	// BQL Syntax section - two columns for fields/operators
 	bqlStyle := lipgloss.NewStyle().Foreground(styles.TextMutedColor)
@@ -481,15 +510,7 @@ func (m Model) renderSearchContent() string {
 	var examplesCol strings.Builder
 	examplesCol.WriteString(sectionStyle.Render("Examples"))
 	examplesCol.WriteString("\n")
-	// Show only a few examples in compact overlay (skip simple ones)
-	compactExamples := []string{
-		"status = open and ready = true",
-		"type in (bug, task) and status != closed",
-		"status = open and defer_until > now",
-		"created >= -7d order by priority",
-		"type = epic expand down",
-	}
-	for _, ex := range compactExamples {
+	for _, ex := range compactBQLExamples {
 		examplesCol.WriteString(bqlStyle.Render(ex) + "\n")
 	}
 
@@ -545,6 +566,8 @@ func (m Model) renderTreeContent() string {
 	actionsCol.WriteString(renderBinding(keys.Search.SaveColumn))
 	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
 	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
+	actionsCol.WriteString(renderKeyDesc("c", "add comment (details)"))
+	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
 
 	// General column
 	var generalCol strings.Builder
@@ -554,14 +577,10 @@ func (m Model) renderTreeContent() string {
 	generalCol.WriteString(renderBinding(keys.Kanban.SwitchMode))
 	generalCol.WriteString(renderKeyDesc("Esc", "return to kanban"))
 	generalCol.WriteString(renderKeyDesc("?", "toggle this help"))
+	generalCol.WriteString(renderBinding(keys.Common.Quit))
+	generalCol.WriteString(m.renderUserActionsHint())
 
-	// Join columns horizontally, aligned at top
-	columns := lipgloss.JoinHorizontal(
-		lipgloss.Top,
-		columnStyle.Render(navCol.String()),
-		columnStyle.Render(actionsCol.String()),
-		generalCol.String(),
-	)
+	columns := joinColumns(columnStyle, navCol.String(), actionsCol.String(), generalCol.String(), m.renderUserActions())
 
 	// Calculate box width based on columns content
 	columnsWidth := lipgloss.Width(columns)
@@ -597,7 +616,10 @@ func (m Model) renderDashboardContent() string {
 	navCol.WriteString(renderBinding(keys.Dashboard.Down))
 	navCol.WriteString(renderBinding(keys.Dashboard.GotoTop))
 	navCol.WriteString(renderBinding(keys.Dashboard.GotoBottom))
-	navCol.WriteString(renderKeyDesc("Tab", "cycle focus zone"))
+	navCol.WriteString(renderKeyDesc("tab", "next focus zone"))
+	navCol.WriteString(renderKeyDesc("shift+tab", "previous focus zone"))
+	navCol.WriteString(renderKeyDesc("/", "filter workflows"))
+	navCol.WriteString(renderKeyDesc("esc", "clear filter / kanban"))
 
 	// Workflow Actions column
 	var actionsCol strings.Builder
@@ -606,8 +628,20 @@ func (m Model) renderDashboardContent() string {
 	actionsCol.WriteString(renderBinding(keys.Dashboard.Start))
 	actionsCol.WriteString(renderBinding(keys.Dashboard.Stop))
 	actionsCol.WriteString(renderBinding(keys.Dashboard.New))
+	actionsCol.WriteString(renderBinding(keys.Dashboard.Rename))
+	actionsCol.WriteString(renderKeyDesc("a", "archive (session-persistence)"))
+	actionsCol.WriteString(renderBinding(keys.Dashboard.OpenInBrowser))
 	actionsCol.WriteString(renderBinding(keys.Dashboard.Help))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.Quit))
+	actionsCol.WriteString(renderKeyDesc("q", "back to kanban"))
+
+	// Coordinator section below Workflow Actions
+	actionsCol.WriteString("\n")
+	actionsCol.WriteString(sectionStyle.Render("Coordinator"))
+	actionsCol.WriteString("\n")
+	actionsCol.WriteString(renderKeyDesc("enter", "focus coordinator"))
+	actionsCol.WriteString(renderKeyDesc("ctrl+w", "toggle coordinator"))
+	actionsCol.WriteString(renderKeyDesc("ctrl+k", "previous tab"))
+	actionsCol.WriteString(renderKeyDesc("ctrl+j", "next tab"))
 
 	// Epic Tree column
 	var treeCol strings.Builder

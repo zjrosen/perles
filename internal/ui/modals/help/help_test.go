@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zjrosen/perles/internal/beads/bql"
 	"github.com/zjrosen/perles/internal/keys"
 
 	"github.com/charmbracelet/x/exp/teatest"
@@ -450,4 +451,45 @@ func TestHelp_UserActions_FormattingConsistentWithBuiltIn(t *testing.T) {
 	require.Contains(t, view, "Navigation", "expected view to contain Navigation section")
 	require.Contains(t, view, "Actions", "expected view to contain Actions section")
 	require.Contains(t, view, "General", "expected view to contain General section")
+}
+
+// TestHelp_BQLExamples_Parse checks that every example the help overlay and
+// the column editor show is a valid BQL query.
+func TestHelp_BQLExamples_Parse(t *testing.T) {
+	examples := append(append([]string{}, BQLExamples()...), compactBQLExamples...)
+	for _, ex := range examples {
+		query, err := bql.NewParser(ex).Parse()
+		require.NoError(t, err, "help example %q does not parse", ex)
+		require.NoError(t, bql.Validate(query), "help example %q does not validate", ex)
+	}
+}
+
+func TestHelp_DashboardView_WorkflowAndCoordinatorKeys(t *testing.T) {
+	view := NewDashboard().SetSize(120, 40).View()
+
+	for _, want := range []string{
+		"shift+tab", "filter workflows", "clear filter / kanban", "rename workflow",
+		"archive (session-persistence)", "open in browser", "back to kanban", "Coordinator",
+		"focus coordinator", "toggle coordinator", "previous tab", "next tab",
+	} {
+		require.Contains(t, view, want)
+	}
+}
+
+func TestHelp_ModeViews_ListDiffCommentAndUserActionKeys(t *testing.T) {
+	kanban := New().SetSize(160, 40).View()
+	require.Contains(t, kanban, "toggle tree mode")
+	require.Contains(t, kanban, "git diff")
+	require.Contains(t, kanban, "0-9")
+
+	for _, m := range []Model{NewSearch(), New().SetMode(ModeSearchTree)} {
+		view := m.SetSize(160, 60).View()
+		require.Contains(t, view, "add comment (details)")
+		require.Contains(t, view, "git diff")
+		require.Contains(t, view, "0-9")
+	}
+
+	withActions := NewSearch().WithUserActions([]UserAction{{Key: "1", Description: "Open Claude"}}).SetSize(160, 60).View()
+	require.NotContains(t, withActions, "0-9", "configured actions replace the 0-9 hint")
+	require.Contains(t, withActions, "Open Claude")
 }
