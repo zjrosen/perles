@@ -15,15 +15,15 @@ theme:
 
 ## Available Presets
 
-Run `perles themes` to see all available presets:
+Run `perles themes` to see all available presets. It prints each preset with this description:
 
 | Preset | Description |
 |--------|-------------|
 | `default` | Default perles theme |
-| `catppuccin-mocha` | Warm, cozy dark theme |
-| `catppuccin-latte` | Warm, cozy light theme |
-| `dracula` | Dark theme with vibrant colors |
-| `nord` | Arctic, north-bluish palette |
+| `catppuccin-mocha` | Catppuccin Mocha - warm, cozy dark theme |
+| `catppuccin-latte` | Catppuccin Latte - warm, cozy light theme |
+| `dracula` | Dracula - dark theme with vibrant colors |
+| `nord` | Nord - arctic, north-bluish palette |
 | `high-contrast` | High contrast for accessibility |
 | `gruvbox` | Retro groove color scheme |
 

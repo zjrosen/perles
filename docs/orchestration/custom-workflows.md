@@ -6,7 +6,7 @@ Create your own workflow templates to define custom orchestration patterns. Temp
 
 Place custom templates in:
 
-```
+```text
 ~/.perles/workflows/{your_workflow_name}/
 ```
 
@@ -18,7 +18,7 @@ Each workflow directory contains a `template.yaml` file and markdown templates f
 
 A workflow template consists of:
 
-```
+```text
 ~/.perles/workflows/joke-contest/
 ├── template.yaml                    # DAG definition and metadata
 ├── v1-joke-contest-epic.md          # Epic instructions (coordinator)
@@ -195,7 +195,7 @@ Nodes define a directed acyclic graph (DAG):
 
 A workflow that breaks any of these rules fails to load (see [Troubleshooting](#troubleshooting)).
 
-```
+```text
 joke-1 ──┐
           ├──> review (human) ──> judge
 joke-2 ──┘
@@ -218,7 +218,7 @@ A bare filename (no `/`) in `epic_template`, `system_prompt`, or a node `templat
 2. `~/.perles/workflows/<file>`
 3. perles' built-in shared templates
 
-Your files always take precedence. To customize a shared template for one workflow, put a file with the same name in that workflow's directory. To customize it for all your workflows, put it directly in `~/.perles/workflows/`. (Markdown files placed there are also scanned as chat panel workflows; files without workflow frontmatter are skipped with an error in `debug.log`.)
+Your files always take precedence. To customize a shared template for one workflow, put a file with the same name in that workflow's directory. To customize it for all your workflows, put it directly in `~/.perles/workflows/`. (Markdown files placed there are also scanned as [chat panel workflows](#chat-panel-workflows); files without workflow frontmatter are skipped with an error in `debug.log`.)
 
 Paths that contain `/` are relative to `~/.perles/` (e.g., `workflows/v1-human-review.md` means `~/.perles/workflows/v1-human-review.md`). If the file doesn't exist there, perles uses the file at the same path in its built-in templates. Absolute paths and paths containing `..` are rejected.
 
@@ -250,6 +250,58 @@ When you start an epic-driven workflow, perles creates no epic or tasks. The coo
 
 ---
 
+## Chat Panel Workflows
+
+The [AI chat panel](../usage/index.md#ai-chat-panel) (`ctrl+w` in Kanban or Search) has its own, simpler workflow format: a single markdown file with YAML frontmatter, not a `template.yaml` DAG. Put the file directly in `~/.perles/workflows/` with a `.md` extension, for example `~/.perles/workflows/triage.md`. Subdirectories aren't scanned. Restart perles to load it. The workflow then appears in the chat panel's Workflows tab (`ctrl+t`) and in the **Chat Panel Workflows** section of `perles workflows`.
+
+When you pick it in the Workflows tab and press `enter`, perles sends the whole file, frontmatter included, to the chat assistant as a message headed `[WORKFLOW: <name>]`. Write the body as instructions to the assistant.
+
+### Frontmatter Fields
+
+The file must start with a `---` line, and the frontmatter ends at the next `---` line.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | Yes | Name shown in the Workflows tab |
+| `description` | string | No | Text shown under the name |
+| `category` | string | No | Grouping label, such as `Work` or `Planning` |
+| `workers` | int | No | Number of workers the workflow needs. `0` or omitted spawns workers on demand. The chat panel runs a single assistant, so it doesn't use this |
+| `target_mode` | string | No | `chat` or omitted shows the workflow in the chat panel; `orchestration` hides it there. Any other value is an error |
+| `agent_roles` | map | No | Per-agent-type prompt customizations, keyed by `implementer`, `reviewer`, `researcher`, or `""` (generic). Any other key is an error. The chat panel doesn't use them |
+
+Each `agent_roles` entry takes these keys:
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `system_prompt_append` | string | Text added to the end of that agent type's system prompt |
+| `system_prompt_override` | string | Text that replaces that agent type's system prompt |
+| `constraints` | list of strings | Extra rules for that agent type |
+
+The file name without `.md` is the workflow's ID. A user file with the same ID as a built-in chat workflow (`chat_cook`, `chat_quick_plan`, `chat_research_to_tasks`, `chat_create_template_workflow`) replaces it. To hide a workflow or change its description without editing the file, use `orchestration.workflows` in your [config](../configuration/index.md).
+
+A file with no frontmatter, a missing `name`, an invalid `target_mode` or `agent_roles` key, or YAML that doesn't parse is skipped. The debug log (`perles -d`) records the file path and the error under `parsing user workflow file`.
+
+### Example
+
+`~/.perles/workflows/triage.md`:
+
+```markdown
+---
+name: "Bug Triage"
+description: "Review open bugs, set priorities, and flag duplicates"
+category: "Planning"
+target_mode: "chat"
+---
+
+# Bug Triage
+
+1. List the open bugs with `bd list --status=open --type=bug`.
+2. For each bug, suggest a priority (P0-P4) and point out likely duplicates.
+3. Show me the proposed changes as a table and wait for my approval before running any `bd update`.
+```
+
+---
+
 ## Troubleshooting
 
 If your workflow doesn't appear in the New Workflow dialog or in `perles workflows`:
@@ -259,3 +311,5 @@ If your workflow doesn't appear in the New Workflow dialog or in `perles workflo
 - **Invalid workflows are skipped individually.** A YAML parse error (or an unreadable file) skips the whole `template.yaml`. An error in one registration skips only that registration, so other workflows (and other registrations in the same file) still load. If no user workflow is valid, the log shows `loading user registrations`.
 - **Keys must be unique.** A user workflow with the same `namespace` and `key` as a built-in or community workflow replaces it. For example, the `joke-contest` key above is also used by the community Joke Contest workflow.
 - **Size limit.** A `template.yaml` larger than 1MB is skipped (`skipping oversized template.yaml`).
+
+If the workflow loads but agents call a tool that doesn't exist, search `debug.log` for `workflow template names unknown tools`. Perles checks the `system_prompt`, `epic_template` and node templates of user and community workflows for snake_case words that look like MCP tool names (they start like a real tool, such as `query_…` or `fabric_…`, or are a near-misspelling of one) but aren't tools. The warning names the template and the unknown words, and the workflow still loads. See [MCP Tools](index.md#mcp-tools) for the real names.

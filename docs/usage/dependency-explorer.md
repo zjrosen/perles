@@ -42,11 +42,14 @@ Toggle direction with `d` while in the tree view. The explorer always loads the 
 
 ## Keybindings
 
+These are the default keys.
+
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move cursor up/down in tree |
-| `l` / `Tab` | Focus details panel |
+| `l` | Focus details panel |
 | `h` | Focus tree panel |
+| `Tab` / `ctrl+n` / `ctrl+p` | Switch focus between the tree and details panels |
 | `Enter` | Refocus tree on selected node |
 | `u` | Go back to previous root |
 | `U` | Go to original root |
@@ -58,11 +61,13 @@ Toggle direction with `d` while in the tree view. The explorer always loads the 
 | `ctrl+d` | Delete selected issue |
 | `c` | Add comment (details panel) |
 | `0`-`9` | Run a [user-defined action](../configuration/index.md#user-defined-actions) on the selected issue (tree panel) |
+| `ctrl+g` | Open git diff viewer |
 | `/` | Switch to list mode |
 | `ctrl+space` | Switch to kanban mode |
 | `Esc` | Exit to kanban mode |
 | `?` | Toggle help |
 | `q` | Quit |
+| Click `[+]` / `[-]` | Maximize / restore the tree or details pane |
 
 When you save a tree with `ctrl+s`, the current root becomes the column's `issue_id`, and the form's Tree Mode toggle (preset to the explorer's current mode) picks the column's mode: Parent-Child writes `tree_mode: child`, while Dependencies is the default and writes nothing. The direction isn't saved, because kanban tree columns always show the down direction; see [Tree Columns](kanban.md#tree-columns).
 

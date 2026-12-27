@@ -45,6 +45,8 @@ Press `ctrl+s` to save the current search as a column in a new or existing view.
 
 ## Keybindings
 
+These are the default keys.
+
 | Key | Action |
 |-----|--------|
 | `/` | Focus search input |
@@ -64,6 +66,7 @@ Press `ctrl+s` to save the current search as a column in a new or existing view.
 | `Esc` | Exit to kanban mode |
 | `q` | Quit |
 | `ctrl+c` | Quit with confirmation |
+| Click `[+]` / `[-]` | Maximize / restore the search input, results, or details pane |
 
 While the search input is focused, other keys are typed into the query. Only `Enter`, `Tab`/`ctrl+n`/`ctrl+p`, `↓`, `ctrl+s`, `Esc`, `ctrl+space`, `ctrl+w` and `ctrl+c` act as shortcuts there (with vim mode on, `Esc` first leaves insert mode).
 

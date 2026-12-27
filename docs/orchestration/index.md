@@ -54,6 +54,19 @@ orchestration:
     model: ""                   # Empty = Cursor's default model
 ```
 
+Each provider runs its own command-line tool, which must be installed and signed in on the machine running perles:
+
+| Provider (`*_client` value) | CLI binary |
+|---|---|
+| `claude` | `claude` (Claude Code) |
+| `amp` | `amp` |
+| `codex` | `codex` |
+| `gemini` | `gemini` |
+| `opencode` | `opencode` |
+| `cursor` | `cursor-agent` (see [Cursor Agent](../CURSOR_AGENT.md)) |
+
+Perles looks for the binary on your `PATH` (and, for some providers, in common install locations such as `~/.local/bin`). If it can't find it, the agent fails to start.
+
 ---
 
 ## Git Worktrees
@@ -63,6 +76,15 @@ Any workflow supports working inside a git worktree. In the New Workflow dialog,
 Research and planning workflows typically don't need worktrees since they don't change code.
 
 ![New Workflow](../assets/new-workflow.png)
+
+### Worktree Safety
+
+Perles doesn't throw away uncommitted work in a worktree:
+
+- **Stopping a workflow** whose worktree has uncommitted changes is refused with "please commit, stash, or force stop to discard changes", unless the stop is forced. This includes the automatic stop when perles exits, so the workflow's worktree is left in place for you to commit or discard.
+- **A failed workflow** is never refused for uncommitted changes. It stops, and its worktree is left in place with the changes.
+- **Stopping or replacing a worker** is never refused. If the shared working directory has uncommitted changes afterwards, perles shows a warning on the worker's tab and tells the coordinator, and asks it to check `git status` before reassigning the worker's task.
+- **Removal:** perles removes a worktree only if it created it (**New Worktree**) and the workflow then fails to start. A worktree you picked with **Existing Worktree** is never removed.
 
 ---
 
@@ -226,23 +248,89 @@ Unknown slash commands are sent to the coordinator as plain text.
 
 ---
 
+## MCP Tools
+
+Agents control a workflow through MCP tools that perles serves. Each role gets its own set. You don't call these tools yourself, but their names show up in agent output and in the session's `mcp_requests.jsonl`, and [custom workflow](custom-workflows.md) templates refer to them by name.
+
+### Coordinator Tools
+
+| Tool | Who can call it | What it does for you |
+|------|-----------------|----------------------|
+| `spawn_worker` | Coordinator | Starts a new idle worker and returns its ID |
+| `assign_task` | Coordinator | Sends a beads task (fetched with `bd`) to a ready worker, with optional extra instructions |
+| `replace_worker` | Coordinator | Retires a worker, for example one that is out of context or stuck, and spawns a fresh replacement |
+| `retire_worker` | Coordinator | Retires a worker for good |
+| `stop_worker` | Coordinator | Stops a worker's current turn, gracefully by default or forcefully; the worker keeps its session |
+| `query_worker_state` | Coordinator | Lists the workers with their status, phase and current task, so the coordinator doesn't double-assign work |
+| `assign_task_review` | Coordinator | Asks a different, ready worker to review a finished implementation |
+| `assign_review_feedback` | Coordinator | Sends a denied review's feedback back to the implementer to fix |
+| `approve_commit` | Coordinator | Tells the implementer to commit after an approved review |
+| `get_task_status` | Coordinator | Reads a task's current status from beads |
+| `mark_task_complete` | Coordinator | Marks a task completed in beads |
+| `mark_task_failed` | Coordinator | Marks a task blocked or failed in beads |
+| `generate_accountability_summary` | Coordinator | Asks a worker to merge every worker's accountability summary into the session's `accountability_summary.md` |
+| `signal_workflow_complete` | Coordinator | Ends the workflow with a status (`success`, `partial` or `aborted`) and a summary |
+| `notify_user` | Coordinator | Asks for your attention at a human checkpoint: plays a sound, shows the message, and marks the workflow with 🔔 |
+
+### Worker Tools
+
+| Tool | Who can call it | What it does for you |
+|------|-----------------|----------------------|
+| `report_implementation_complete` | Workers | Reports that the assigned task is implemented and ready for review |
+| `report_review_verdict` | Workers | Reports a review verdict, `APPROVED` or `DENIED` |
+| `post_accountability_summary` | Workers | Saves the worker's summary of a committed task (commits, issues found and closed, verification) to its `accountability_summary.md` |
+
+### Fabric Messaging Tools
+
+Fabric is the channel and thread messaging behind the `Msgs` tab and the `#general`, `#tasks`, `#planning` and `#observer` channels. All three roles share these tools, with the limits shown:
+
+| Tool | Who can call it | What it does for you |
+|------|-----------------|----------------------|
+| `fabric_join` | Workers only | Announces that the worker is ready for a task, so it receives `@here` mentions |
+| `fabric_inbox` | Coordinator, workers, observer | Lists the agent's unread messages by channel |
+| `fabric_send` | Coordinator, workers; observer in `#observer` only | Posts a new message to a channel, notifying anyone it `@mentions` |
+| `fabric_reply` | Coordinator, workers; observer in `#observer` threads only | Replies in an existing thread |
+| `fabric_ack` | Coordinator, workers, observer | Marks messages as read |
+| `fabric_subscribe` | Coordinator, workers, observer | Subscribes to a channel, for every message, mentions only, or none |
+| `fabric_unsubscribe` | Coordinator, workers | Unsubscribes from a channel |
+| `fabric_attach` | Coordinator, workers, observer | Attaches a file, such as a diff or log, to a message or channel (by reference, not copied) |
+| `fabric_history` | Coordinator, workers, observer | Reads a channel's message history |
+| `fabric_read_thread` | Coordinator, workers, observer | Reads a thread with all its replies and attachments |
+| `fabric_react` | Coordinator, workers, observer | Adds or removes an emoji reaction on a message |
+
+The [observer](#observer) gets only fabric tools, so it can read everything but can't assign or control work.
+
+---
+
 ## Session Storage
 
 Session data is stored in `~/.perles/sessions/` by default (set `orchestration.session_storage.base_dir` to change it). Each project gets its own directory, named from `orchestration.session_storage.application_name` if set, otherwise the git `origin` repository name, otherwise the working directory name (`perles daemon` skips the git lookup). See [Configuration](../configuration/index.md).
 
-```
+```text
 ~/.perles/sessions/
-├── sessions.json                    # Global session index
+├── sessions.json                        # Global session index
 └── {application-name}/
-    ├── sessions.json                # Per-application index
+    ├── sessions.json                    # Per-application index
     └── 2026-01-12/
         └── {session-uuid}/
-            ├── metadata.json
+            ├── metadata.json            # Session metadata and status
             ├── coordinator/
+            │   ├── messages.jsonl       # Coordinator chat messages
+            │   └── raw.jsonl            # Raw provider output
             ├── workers/
+            │   └── {worker-id}/         # Created when the worker starts
+            │       ├── messages.jsonl
+            │       ├── raw.jsonl
+            │       └── accountability_summary.md  # Written by the worker after committing
             ├── observer/
-            ├── fabric.jsonl         # Channel messages
-            └── messages.jsonl
+            │   ├── messages.jsonl
+            │   └── observer_notes.md    # The observer's notes
+            ├── fabric.jsonl             # Channel messages
+            ├── messages.jsonl           # Inter-agent message log
+            ├── mcp_requests.jsonl       # MCP tool calls and responses
+            ├── commands.jsonl           # Commands processed by the orchestrator
+            ├── accountability_summary.md  # Merged worker summaries, when generated
+            └── summary.md               # Written when the session ends
 ```
 
 ---

@@ -49,6 +49,8 @@ The default view includes these columns (all configurable via BQL):
 
 ## Keybindings
 
+These are the default keys.
+
 ### Navigation
 
 | Key | Action |
@@ -96,6 +98,7 @@ The default view includes these columns (all configurable via BQL):
 |-----|--------|
 | `ctrl+g` | Open git diff viewer |
 | `0`-`9` | Run a [user-defined action](../configuration/index.md#user-defined-actions) on the selected issue |
+| Click `[+]` / `[-]` | Maximize / restore a column (in the column's header) |
 
 See [Common Keybindings](index.md#common-keybindings) for mode switching, the chat panel, help, and quit.
 

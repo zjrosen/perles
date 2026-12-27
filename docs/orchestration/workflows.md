@@ -45,6 +45,8 @@ orchestration:
 
 Enabled community workflows appear in the New Workflow dialog and in `perles workflows` with a `[community]` label.
 
+An ID that matches no community workflow, for example a typo, doesn't stop perles from starting. That entry is skipped, the other enabled workflows still load, and the debug log (`perles -d`) gets an `enabled community workflow not found` warning that lists the available IDs.
+
 ---
 
 ## Typical Workflow

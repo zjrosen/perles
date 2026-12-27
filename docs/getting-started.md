@@ -4,14 +4,21 @@
 
 - A [beads](https://github.com/gastownhall/beads) project (a `.beads/` directory). beads_rust projects also work if you set `backend: beads_rust` in your [config](configuration/index.md); perles doesn't detect beads_rust on its own.
 - Beads v1.0.0 or newer. To upgrade an older database, upgrade `bd`, back up `.beads` (from bd 1.4 the migration is one-way), then run `bd migrate schema` and `bd migrate`. This minimum doesn't apply to beads_rust. For multi-agent orchestration, bd v1.3.2 or newer is recommended.
-- The `bd` CLI on your `PATH`, which perles uses to create and update issues and to read embedded Dolt workspaces (`br` when using `backend: beads_rust`)
+- The `bd` CLI on your `PATH`, which perles uses to create and update issues and to read embedded Dolt workspaces. With `backend: beads_rust`, perles needs `br` on your `PATH` instead (it writes through `br` and reads `.beads/beads.db` directly); without it, perles exits with `br CLI not found in PATH`.
 - Beads in one of these Dolt modes:
     - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Embedded Dolt workspaces](configuration/index.md#embedded-dolt-workspaces) for how it works and its limits.
     - Dolt server mode (`bd init --server`) with the server running (`bd dolt start`), on Dolt 2.6.0 or newer. Server mode is recommended for very large (over about 5,000 issues) or write-heavy multi-agent workspaces. To move an existing embedded project to it (optional), run `bd backup init <dir>` and `bd backup sync`, then in a new directory `bd init --server` and `bd backup restore --force <dir>`.
 - Proxied-server and HTTP (`bd connect`) workspaces aren't supported yet; `bd migrate from-proxied-server-to-server` switches a proxied-server workspace to server mode.
 - Go 1.27+ (only for `go install` or building from source; `make install` also needs Node.js/npm)
 
-If there's no `.beads/` directory, the database is too old, the workspace uses a mode perles can't read (proxied-server, HTTP or historical SQLite), perles refuses its Dolt server (see [Confirming a remote server](configuration/index.md#environment-variables)), perles can't read an embedded workspace through `bd` (`bd` missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded), or the Dolt server isn't running, perles shows a screen explaining the problem and the fix instead of the board.
+Instead of the board, perles shows a screen that explains the problem and the fix when:
+
+- There's no `.beads/` directory ("No .beads directory found").
+- The beads database is older than v1.0.0.
+- The workspace uses a mode perles can't read: proxied-server, HTTP (`bd connect`), historical SQLite, or a storage backend other than Dolt.
+- Perles refuses the Dolt server's address (see [Confirming a remote server](configuration/index.md#environment-variables)).
+- Perles can't read an embedded workspace through `bd`: `bd` is missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded.
+- The Dolt server isn't running or can't be reached.
 
 ---
 
@@ -110,25 +117,16 @@ The beads directory is resolved from `-b`, then the `BEADS_DIR` environment vari
 | `perles workflows` | List the workflows offered by the Dashboard's New Workflow dialog and the chat panel's Workflows tab |
 | `perles registry:list` | Print workflow registrations as JSON; filter with `-n`/`--namespace` and `-l`/`--label` (repeatable, all labels must match) |
 | `perles daemon` | Run the control plane HTTP API and web session viewer without the TUI (`-p`/`--port` overrides `orchestration.api_port`; 0 = auto-assign) |
-| `perles update` | Update to the latest release via the install script (`--version vX.Y.Z` installs a specific release) |
+| `perles update` | Update to the latest release via the install script. If you're already on the latest release it prints "Already on the latest version" and does nothing. `-v`/`--version vX.Y.Z` installs a specific release. For a Homebrew install it only tells you to run `brew upgrade perles` |
 | `perles playground` | Interactive playground for UI components and theme tokens (vimtextarea, modals, pickers, tables, etc.) |
 | `perles completion <shell>` | Generate a shell completion script (`bash`, `zsh`, `fish`, `powershell`) |
+| `perles help [command]` | Show help for perles or for a command (same as `--help`) |
 
 ---
 
 ## Common Keybindings
 
-These keybindings work in Kanban and Search modes:
-
-| Key | Action |
-|-----|--------|
-| `ctrl+space` | Switch between Kanban and Search modes (configurable via `ui.keybindings.search`) |
-| `ctrl+o` | Open the [Dashboard](orchestration/index.md) (multi-workflow orchestration) from Kanban (configurable via `ui.keybindings.dashboard`) |
-| `ctrl+w` | Toggle the AI chat panel; `tab` switches focus between the chat panel and the board while it is open |
-| `ctrl+g` | Open the git diff viewer |
-| `?` | Toggle help overlay (also in the Dashboard) |
-| `q` | Quit (in Search, only when not typing in the search input); returns to Kanban from the Dashboard |
-| `ctrl+c` | Quit with confirmation; returns to Kanban from the Dashboard |
+Press `?` in any mode for the keys available there. The keys shared by Kanban and Search, such as `ctrl+space` (switch modes), `ctrl+o` (open the [Dashboard](orchestration/index.md)) and `ctrl+w` (AI chat panel), are listed in [Usage › Common Keybindings](usage/index.md#common-keybindings).
 
 ---
 
