@@ -121,8 +121,16 @@ down:
 jaeger:
 	open http://localhost:16686
 
+# Docs toolchain: zensical pinned in requirements-docs.txt (shared with CI). With uv, run it in an
+# ephemeral env on DOCS_PYTHON (the Python minor CI pins); otherwise pip-install into the current Python.
+DOCS_PYTHON ?= 3.11
+
 docs:
-	zensical serve -a 127.0.0.1:8001
+	@if command -v uv >/dev/null 2>&1; then \
+		uv run --no-project --python $(DOCS_PYTHON) --with-requirements requirements-docs.txt zensical serve -a 127.0.0.1:8001; \
+	else \
+		python3 -m pip install -r requirements-docs.txt && zensical serve -a 127.0.0.1:8001; \
+	fi
 
 index-docs:
 	qmd --index perles update

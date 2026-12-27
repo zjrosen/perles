@@ -8,10 +8,16 @@ docs_dir = "docs"
 repo_url = "https://github.com/zjrosen/perles"
 repo_name = "zjrosen/perles"
 edit_uri = "edit/main/docs/"
+exclude_docs = """
+proposals/
+.DS_Store
+"""
 
 nav = [
   { "Home" = "index.md" },
-  { "Getting Started" = "getting-started.md" },
+  { "Getting Started" = [
+    "getting-started.md",
+  ] },
   { "Usage" = [
     "usage/index.md",
     "usage/kanban.md",
