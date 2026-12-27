@@ -2,21 +2,21 @@
 
 ## Requirements
 
-- A [beads](https://github.com/gastownhall/beads) project (a `.beads/` directory). beads_rust projects also work if you set `backend: beads_rust` in your [config](configuration/index.md); perles doesn't detect beads_rust on its own.
+- A [beads](https://github.com/gastownhall/beads) project (a `.beads/` directory). beads_rust projects also work if you set `backend: beads_rust` in your [config](../configuration/index.md); perles doesn't detect beads_rust on its own.
 - Beads v1.0.0 or newer. To upgrade an older database, upgrade `bd`, back up `.beads` (from bd 1.4 the migration is one-way), then run `bd migrate schema` and `bd migrate`. This minimum doesn't apply to beads_rust. For multi-agent orchestration, bd v1.3.2 or newer is recommended.
 - The `bd` CLI on your `PATH`, which perles uses to create and update issues and to read embedded Dolt workspaces. With `backend: beads_rust`, perles needs `br` on your `PATH` instead (it writes through `br` and reads `.beads/beads.db` directly); without it, perles exits with `br CLI not found in PATH`.
 - Beads in one of these Dolt modes:
-    - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Backends › Embedded Dolt](getting-started/backends.md#embedded-dolt) for how it works and its limits.
+    - Embedded Dolt, the `bd init` default, needs bd v1.0.5 or newer. Perles reads it through `bd`, so the board catches up about 1–2 seconds after a write. See [Backends › Embedded Dolt](backends.md#embedded-dolt) for how it works and its limits.
     - Dolt server mode (`bd init --server`) with the server running (`bd dolt start`), on Dolt 2.6.0 or newer. Server mode is recommended for very large (over about 5,000 issues) or write-heavy multi-agent workspaces. To move an existing embedded project to it (optional), run `bd backup init <dir>` and `bd backup sync`, then in a new directory `bd init --server` and `bd backup restore --force <dir>`.
 - Proxied-server and HTTP (`bd connect`) workspaces aren't supported yet; `bd migrate from-proxied-server-to-server` switches a proxied-server workspace to server mode.
 - Go 1.27+ (only for `go install` or building from source; `make install` also needs Node.js/npm)
 
-Instead of the board, perles shows a screen that explains the problem and the fix when (see [Troubleshooting › Startup screens](getting-started/troubleshooting.md#startup-screens) for each one):
+Instead of the board, perles shows a screen that explains the problem and the fix when (see [Troubleshooting › Startup screens](troubleshooting.md#startup-screens) for each one):
 
 - There's no `.beads/` directory ("No .beads directory found").
 - The beads database is older than v1.0.0.
 - The workspace uses a mode perles can't read: proxied-server, HTTP (`bd connect`), historical SQLite, or a storage backend other than Dolt.
-- Perles refuses the Dolt server's address (see [Confirming a remote server](getting-started/backends.md#confirming-a-remote-server)).
+- Perles refuses the Dolt server's address (see [Confirming a remote server](backends.md#confirming-a-remote-server)).
 - Perles can't read an embedded workspace through `bd`: `bd` is missing, older than v1.0.5 or failing, or the embedded database can't be found or loaded.
 - The Dolt server isn't running or can't be reached.
 
@@ -85,7 +85,7 @@ perles
 
 You'll see the default kanban board with five columns: **Blocked**, **Deferred**, **Ready**, **In Progress**, and **Closed**.
 
-If no config file exists yet (no `--config`, no `./.perles/config.yaml` and no `~/.config/perles/config.yaml`), perles writes the default config to `.perles/config.yaml` in the current directory the first time the board opens, and saves column and view changes there. To use one config for all projects instead, create `~/.config/perles/config.yaml` before your first run. See [Configuration](configuration/index.md).
+If no config file exists yet (no `--config`, no `./.perles/config.yaml` and no `~/.config/perles/config.yaml`), perles writes the default config to `.perles/config.yaml` in the current directory the first time the board opens, and saves column and view changes there. To use one config for all projects instead, create `~/.config/perles/config.yaml` before your first run. See [Configuration](../configuration/index.md).
 
 ---
 
@@ -126,7 +126,7 @@ The beads directory is resolved from `-b`, then the `BEADS_DIR` environment vari
 
 ## Common Keybindings
 
-Press `?` in any mode for the keys available there. The keys shared by Kanban and Search, such as `ctrl+space` (switch modes), `ctrl+o` (open the [Dashboard](usage/dashboard.md)) and `ctrl+w` (AI chat panel), are listed in [Usage › Common Keybindings](usage/index.md#common-keybindings).
+Press `?` in any mode for the keys available there. The keys shared by Kanban and Search, such as `ctrl+space` (switch modes), `ctrl+o` (open the [Dashboard](../usage/dashboard.md)) and `ctrl+w` (AI chat panel), are listed in [Usage › Common Keybindings](../usage/index.md#common-keybindings).
 
 ---
 
@@ -149,7 +149,7 @@ PERLES_LOG=/tmp/perles.log perles --debug
 - **Log overlay**: Press `ctrl+x` to view logs in-app
 - **Lifecycle logging**: Startup and shutdown events are logged
 
-See [Troubleshooting](getting-started/troubleshooting.md#debug-mode) for the log overlay keys and the startup screens.
+See [Troubleshooting](troubleshooting.md#debug-mode) for the log overlay keys and the startup screens.
 
 When reporting bugs, include the `debug.log` file:
 

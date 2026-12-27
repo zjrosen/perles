@@ -104,4 +104,4 @@ perles
 - Or a beads_rust (`br`) project: set `backend: beads_rust` in your perles [config](configuration/index.md) and have `br` on your `PATH`
 - Go 1.27+ and Node.js/npm (needed by `make build`/`make install` for the frontend) if building from source. `go install` and `make build-go` need only Go.
 
-See [Getting Started](getting-started.md#requirements) for the full list.
+See [Getting Started](getting-started/index.md#requirements) for the full list.

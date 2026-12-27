@@ -6,7 +6,7 @@ This page covers debug mode, the screens perles shows instead of the board, the 
 
 ## Debug mode
 
-Start perles with `-d` (or `PERLES_DEBUG=1`) to write a debug log. [Getting Started › Debug Mode](../getting-started.md#debug-mode) has the commands.
+Start perles with `-d` (or `PERLES_DEBUG=1`) to write a debug log. [Getting Started › Debug Mode](index.md#debug-mode) has the commands.
 
 - The log goes to `debug.log` in the directory you started perles from, or to the path in `PERLES_LOG`. Perles appends to the file and never truncates it.
 - `perles daemon -d` writes the same log.
@@ -215,7 +215,7 @@ The log overlay exists only in debug mode. Start perles with `-d`.
 In the directory you started perles from, unless `PERLES_LOG` names another path.
 
 **Perles created `.perles/config.yaml` in my project.**
-On the first run with no config file anywhere, perles writes the default config there. To share one config across projects, create `~/.config/perles/config.yaml` first (see [Quick Start](../getting-started.md#quick-start)).
+On the first run with no config file anywhere, perles writes the default config there. To share one config across projects, create `~/.config/perles/config.yaml` first (see [Quick Start](index.md#quick-start)).
 
 **Which `bd` and Dolt versions do I need?**
 bd v1.0.5 or newer for embedded workspaces, a beads database at v1.0.0 or newer, and Dolt 2.6.0 or newer for server mode. See [Backends](backends.md).

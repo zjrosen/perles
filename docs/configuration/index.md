@@ -161,7 +161,7 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 
 Server mode, how perles finds the Dolt server, confirming a remote server and `.beads/.env` are described in [Backends › Dolt server mode](../getting-started/backends.md#dolt-server-mode).
 
-The `BEADS_DOLT_*` variables only matter for the Dolt backend. See [Debug Mode](../getting-started.md#debug-mode) for `PERLES_DEBUG` and `PERLES_LOG`.
+The `BEADS_DOLT_*` variables only matter for the Dolt backend. See [Debug Mode](../getting-started/index.md#debug-mode) for `PERLES_DEBUG` and `PERLES_LOG`.
 
 ---
 

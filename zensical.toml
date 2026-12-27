@@ -16,7 +16,7 @@ proposals/
 nav = [
   { "Home" = "index.md" },
   { "Getting Started" = [
-    "getting-started.md",
+    "getting-started/index.md",
     "getting-started/backends.md",
     "getting-started/troubleshooting.md",
   ] },
