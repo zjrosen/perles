@@ -1,0 +1,5 @@
+fail
+internal/orchestration/controlplane/README.md:1: ../../../docs/orchestration/guide.md#nope (-> docs/orchestration/guide.md): fragment #nope is not an id in site/orchestration/guide/index.html
+internal/orchestration/controlplane/README.md:2: ../../../docs/orchestration/gone.md (-> docs/orchestration/gone.md): no built page in site/ for it
+internal/orchestration/controlplane/README.md:3: docs/orchestration/guide.md (-> internal/orchestration/controlplane/docs/orchestration/guide.md): no such file in the repository
+internal/orchestration/controlplane/README.md:4: ../../../../elsewhere.md: resolves outside the repository

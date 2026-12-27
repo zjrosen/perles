@@ -217,7 +217,7 @@ Session data is stored in `~/.perles/sessions/` by default (set `orchestration.s
 The first time you open the dashboard, Perles starts a local HTTP server on `localhost`. It uses the port from `perles -p/--port`, else `orchestration.api_port`; `0` (the default) picks a free port.
 
 - The web session viewer is served at `/`. Press `o` on a workflow in the dashboard to open its session in your browser. If no browser can be opened, a toast shows the URL instead.
-- The workflow REST API is served under `/api/v1`: `GET /templates`, `GET /workflows`, `POST /workflows`, `GET /workflows/{id}`, `POST /workflows/{id}/start` (also `/pause` and `/resume`), `GET /health`, and Server-Sent Events streams at `GET /events` and `GET /workflows/{id}/events`. See [HTTP API](../CONTROL_PLANE.md#http-api) for request and response details.
+- The workflow REST API is served under `/api/v1`: `GET /templates`, `GET /workflows`, `POST /workflows`, `GET /workflows/{id}`, `POST /workflows/{id}/start` (also `/pause` and `/resume`), `GET /health`, and Server-Sent Events streams at `GET /events` and `GET /workflows/{id}/events`. See [HTTP API](daemon.md#http-api) for request and response details.
 - `perles daemon [-p <port>]` runs the same API and viewer without the TUI.
 
 The viewer reads sessions from `orchestration.session_storage.base_dir` (default `~/.perles/sessions`).

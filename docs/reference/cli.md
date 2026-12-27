@@ -18,7 +18,7 @@ A few things the tables below don't show:
   installed with Homebrew. It needs `curl` and `bash` on your `PATH`.
 - `perles daemon` shuts down on `SIGINT` (`ctrl+c`), `SIGTERM` or `SIGHUP`, and
   stops the agent processes its workflows started. A second signal during the
-  shutdown exits at once. See [Control Plane](../CONTROL_PLANE.md).
+  shutdown exits at once. See [Daemon and HTTP API](../orchestration/daemon.md).
 - `perles completion <shell>` prints a shell completion script. Run
   `perles completion <shell> --help` for how to load it.
 

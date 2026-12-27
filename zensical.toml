@@ -39,8 +39,8 @@ nav = [
     "orchestration/index.md",
     "orchestration/workflows.md",
     "orchestration/custom-workflows.md",
-    "CONTROL_PLANE.md",
     "CURSOR_AGENT.md",
+    "orchestration/daemon.md",
   ] },
 ]
 
@@ -66,3 +66,9 @@ accent = "indigo"
 
 [project.theme.icon]
 repo = "fontawesome/brands/github"
+
+# Redirects for pages whose output URL changed (keep this table last; no #fragments, so an old
+# deep link keeps its own fragment). The source page is deleted in the same commit, and
+# scripts/docs-check/check_redirects.py checks each entry against docs/ and the built site/.
+[project.plugins.redirects.redirect_maps]
+"CONTROL_PLANE.md" = "orchestration/daemon.md"

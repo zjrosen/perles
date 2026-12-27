@@ -1,20 +1,23 @@
-# Control Plane
+# Control Plane Internals
 
-The Control Plane runs multiple concurrent AI orchestration workflows within Perles. It provides centralized lifecycle management, health monitoring, an aggregated event stream, and an HTTP API. It is the engine behind [Orchestration](orchestration/index.md) and the Dashboard.
+This is the contributor half of the control plane documentation: architecture, event types, the Go API
+and usage examples for code inside the Perles module. The user-facing half (workflow states,
+configuration, health monitoring, the HTTP API and troubleshooting) is on the documentation site:
+[Daemon and HTTP API](https://zjrosen.github.io/perles/orchestration/daemon/), source
+[`docs/orchestration/daemon.md`](../../../docs/orchestration/daemon.md).
 
-## Overview
-
-The Control Plane provides:
+The control plane runs multiple concurrent orchestration workflows. It provides lifecycle management,
+health monitoring, an aggregated event stream, and the HTTP API in [`api/`](api/). It is the engine
+behind the [Dashboard](https://zjrosen.github.io/perles/usage/dashboard/) and `perles daemon`. The
+Kanban/Search chat panel does not use it. For the command processor each workflow runs, see the
+[V2 architecture docs](../v2/docs/README.md).
 
 - **Multi-Workflow Support**: Run multiple concurrent workflows on different epics/tasks, each with its own coordinator, workers, MCP server, and session
 - **Resource Tracking**: Per-workflow MCP server port, session directory, optional git worktree, and active worker count (there are no limits on workflows, workers, or tokens)
 - **Persistence**: Optional SQLite-backed registry for cold resume and archiving across restarts
 - **Health Monitoring**: Detection of stuck workflows, with automatic coordinator nudges in the TUI
-- **Dashboard TUI**: Bird's-eye view of all workflows with quick actions
 - **Event Aggregation**: Unified event stream from all workflows
 - **HTTP API**: REST and Server-Sent Events under `/api/v1`, served by the TUI and by `perles daemon`
-
-The Control Plane lives in `internal/orchestration/controlplane/`. The Kanban/Search chat panel does not use it.
 
 ---
 
@@ -87,7 +90,7 @@ flowchart TB
 ### Where the Control Plane Runs
 
 - **TUI (`perles`)**: The control plane and its API server are created the first time you open the dashboard. Leaving the dashboard does not stop workflows. They are shut down when Perles exits (10-second timeout).
-- **`perles daemon`**: A headless control plane with no TUI; it serves the HTTP API and the web session viewer. It always uses the in-memory registry, and workflows are shut down on `SIGINT`/`SIGTERM` (30-second timeout). See [HTTP API](#http-api).
+- **`perles daemon`**: A headless control plane with no TUI; it serves the HTTP API and the web session viewer. It always uses the in-memory registry, and workflows are shut down on `SIGINT`, `SIGTERM` or `SIGHUP` (30-second timeout; see `proctree.NotifyExit` in `cmd/daemon.go`). See [HTTP API](https://zjrosen.github.io/perles/orchestration/daemon/#http-api).
 
 ### Workflow Resources
 
@@ -117,94 +120,40 @@ With the `DurableRegistry`:
 
 ---
 
-## Dashboard
+## Workflow States (Go API)
 
-From kanban mode, press `ctrl+o` to open the dashboard (configurable via `ui.keybindings.dashboard`). Its workflow table, epic tree, coordinator panel and keys are described in [Usage › Dashboard](usage/dashboard.md).
+The states, the diagram and the user-visible triggers are described in
+[Workflow States](https://zjrosen.github.io/perles/orchestration/daemon/#workflow-states) on the site.
+This is how they map onto the `ControlPlane` methods:
 
-### Workflow Table Keys
+| Transition | Method | Called by |
+|------------|--------|-----------|
+| Pending → Running | `Start()` | The New Workflow dialog, `s` on a pending workflow, `POST /api/v1/workflows/{id}/start` |
+| Running → Paused | `Pause()` | `x`, `POST .../pause`, health auto-pause (`EnableAutoPause`), and `stopWorkflow` before it tears a running workflow down |
+| Paused → Running | `Resume()` | `s` on a paused workflow, `POST .../resume`. Workers are resumed first, then the coordinator, which receives a system message explaining that the workflow was paused and resumed |
+| Running → Completed | `Complete()` | The coordinator's `signal_workflow_complete` MCP tool (any status: `success`, `partial`, or `aborted`), through `handleLifecycleEvent` |
+| → Failed | `Fail()` | Go API only (nothing in Perles calls it today), and health auto-fail (`EnableAutoFail`, off in the TUI and the daemon) |
+| → Failed | `Supervisor.Shutdown` | `stopWorkflow`, from `Shutdown()` (not forced) |
 
-Moved to [Usage › Dashboard › Workflow Table Keys](usage/dashboard.md#workflow-table-keys).
+`Completed` and `Failed` are terminal. `Fail()` and health auto-fail release the workflow's resources the
+way a stop does (event forwarder, fabric, session, MCP HTTP server, processes, infrastructure and
+context), close the session as failed, and persist `Failed`. Unlike a stop they are never refused for
+uncommitted changes: the worktree is left in place with them, and the `workflow.failed` event's
+`WorkflowFailedPayload.UncommittedWorktree` names it.
 
-### Epic Tree Keys
-
-Moved to [Usage › Dashboard › Epic Tree Keys](usage/dashboard.md#epic-tree-keys).
-
----
-
-## Workflow States
-
-| State | Description |
-|-------|-------------|
-| `Pending` | Created but not yet started (or a start attempt failed) |
-| `Running` | Actively executing |
-| `Paused` | Processes stopped and queues cleared; the infrastructure stays allocated (or is re-created on cold resume) |
-| `Completed` | The coordinator signaled completion |
-| `Failed` | Terminal failure (explicit `Fail()`, health auto-fail if enabled, torn down during shutdown, or a persisted timed-out session) |
-
-### State Transitions
-
-```mermaid
-stateDiagram-v2
-    [*] --> Pending: Create()
-    Pending --> Running: Start()
-    Pending --> Failed: Fail()
-    Running --> Paused: Pause()
-    Paused --> Running: Resume()
-    Running --> Completed: Complete()
-    Running --> Failed: Fail() / shutdown
-    Paused --> Failed: Fail() / shutdown
-    Completed --> [*]
-    Failed --> [*]
-```
-
-| Transition | Triggered by |
-|------------|--------------|
-| Pending → Running | `Start()`: submitting the New Workflow dialog, `s` on a pending workflow, or `POST /api/v1/workflows/{id}/start` |
-| Running → Paused | `Pause()`: `x`, or `POST .../pause`. `Shutdown()` also pauses running workflows first |
-| Paused → Running | `Resume()`: `s` on a paused workflow, or `POST .../resume`. Workers are resumed first, then the coordinator, which receives a system message explaining that the workflow was paused and resumed |
-| Running → Completed | The coordinator calls the `signal_workflow_complete` MCP tool (with any status: `success`, `partial`, or `aborted`), which triggers `Complete()` |
-| → Failed | `Fail()` (Go API only; nothing in Perles currently triggers it), health auto-fail (`EnableAutoFail`, off in the TUI and the daemon), or `Shutdown()` tearing a workflow down |
-
-`Completed` and `Failed` are terminal. `Fail()` and health auto-fail release the workflow's resources the way a stop does (event forwarder, fabric, session, MCP HTTP server, processes, infrastructure and context), close the session as failed, and persist `Failed`. Unlike a stop they are never refused for uncommitted changes: the worktree is left in place with them, and the `workflow.failed` event's `WorkflowFailedPayload.UncommittedWorktree` names it. `Shutdown()` marks torn-down workflows `Failed` only in memory. With the `DurableRegistry`, the paused state saved just before teardown is what gets persisted, so those workflows come back as `Paused` and can be cold-resumed.
-
----
-
-## Configuration
-
-The Control Plane has no configuration section of its own. There are no limits on concurrent workflows, workers, AI calls, or tokens, and MCP ports are assigned by the OS. The health policy is hardcoded (see [Health Monitoring](#health-monitoring)).
-
-The settings that affect it:
-
-| Option | Default | Effect |
-|--------|---------|--------|
-| `orchestration.api_port` | `0` | Port for the HTTP API server of the TUI and `perles daemon` (`0` = auto-assign). `-p/--port` on either command overrides it |
-| `orchestration.timeouts.worktree_creation` | `30s` | Timeout for creating a workflow's git worktree |
-| `orchestration.session_storage.base_dir` | `$HOME/.perles/sessions` | Root directory for workflow sessions |
-| `orchestration.session_storage.application_name` | derived | Application directory for sessions, and the `DurableRegistry` project key |
-| `orchestration.coordinator_client` / `worker_client` | `client`, else `claude` | AI clients for the coordinator and workers |
-| `orchestration.observer_enabled` / `observer_client` | `false` / `claude` | Spawn an observer after the coordinator |
-| `orchestration.tracing.*` | disabled | OpenTelemetry spans for workflow commands and coordinator MCP tool calls |
-| `flags.session-persistence` | `false` | Use the SQLite-backed `DurableRegistry` in the TUI (enables cold resume and `a` to archive) |
-| `ui.keybindings.dashboard` | `ctrl+o` | Key that opens the dashboard from kanban mode |
-
-```yaml
-orchestration:
-  api_port: 19999                 # Fixed API port instead of auto-assign
-  timeouts:
-    worktree_creation: 60s        # Allow slower worktree checkouts
-  session_storage:
-    base_dir: ~/.perles/sessions  # Leading ~ is expanded; must be absolute
-    application_name: my-app
-
-flags:
-  session-persistence: true       # Persist dashboard workflows to ~/.perles/perles.db
-```
-
-See the [Configuration Reference](configuration/index.md#orchestration) for all orchestration, [tracing](configuration/index.md#tracing), and [feature flag](configuration/index.md#feature-flags) options.
+`Shutdown()` stops each running or paused workflow this process owns with `StopOptions{}` (not forced),
+so a workflow whose worktree has uncommitted changes is refused with `ErrUncommittedChanges` and stays
+`Paused` with its resources in place. The workflows it does tear down are marked `Failed` only in memory
+(`Supervisor.Shutdown` transitions the instance but does not update the registry). With the
+`DurableRegistry`, the paused state saved just before teardown is what gets persisted, so those workflows
+come back as `Paused` and can be cold-resumed.
 
 ---
 
 ## Health Monitoring
+
+The user-facing behavior (the Health column, the TUI and daemon policies) is described in
+[Health Monitoring](https://zjrosen.github.io/perles/orchestration/daemon/#health-monitoring) on the site.
 
 ### How Health Is Tracked
 
@@ -512,73 +461,6 @@ type Registry interface {
 
 ---
 
-## HTTP API
-
-The same HTTP API is served by `perles daemon` and by the TUI. Routes are under `/api/v1`, on `localhost`, with no authentication.
-
-- **`perles daemon`** listens on `--port`/`-p` if given, else `orchestration.api_port`, else an auto-assigned port, and prints `Perles daemon started on port <port>`.
-- **TUI** starts the server the first time you open the dashboard, on `perles -p/--port` if given, else `orchestration.api_port` (`0` = auto-assign). The port is logged in the debug log (`API server started`) and used by the dashboard's `o` key.
-
-```bash
-perles daemon              # auto-assigned port (or orchestration.api_port)
-perles daemon --port 19999
-perles daemon -d           # also write debug.log
-```
-
-### Routes
-
-| Method & Path | Description | Success |
-|---------------|-------------|---------|
-| `GET /api/v1/templates` | List workflow templates (registry namespace `workflow`), including their arguments | 200 |
-| `POST /api/v1/workflows` | Create a workflow in `Pending` state (does not start it) | 201 `{"id": "..."}` |
-| `GET /api/v1/workflows` | List workflows; optional `?state=running` and `?template_id=cook` | 200 |
-| `GET /api/v1/workflows/{id}` | Get one workflow | 200 |
-| `POST /api/v1/workflows/{id}/start` | Start a pending workflow | 204 |
-| `POST /api/v1/workflows/{id}/pause` | Pause a running workflow | 204 |
-| `POST /api/v1/workflows/{id}/resume` | Resume a paused workflow | 204 |
-| `GET /api/v1/workflows/{id}/events` | SSE stream of one workflow's events | stream |
-| `GET /api/v1/events` | SSE stream of all events | stream |
-| `GET /api/v1/health` | `{"status": "ok", "workflows": [...]}` with per-workflow health | 200 |
-
-There is no stop or delete endpoint. Errors return `{"error": "...", "code": "...", "details": "..."}`: 404 `not_found` for unknown IDs; 400 for `invalid_json`, `validation_error`, `create_failed`, `start_failed`, and `invalid_state`; 500 for `epic_creation_failed` and other failures.
-
-`POST /api/v1/workflows` accepts:
-
-| Field | Description |
-|-------|-------------|
-| `template_id` | Required. A template key from `/templates` |
-| `name` | Display name (defaults to the template ID) |
-| `args` | Template arguments. Required arguments are validated (`<Label> is required`) |
-| `labels` | Key-value labels |
-| `worktree_enabled` | Create a new git worktree |
-| `worktree_base_branch` | Base branch for the worktree |
-| `branch_name` | Custom worktree branch name |
-
-As in the dashboard, an epic-driven template (a single `epic_id` argument and no nodes, such as `cook`) uses `args.epic_id`. Any other template first creates a beads epic and tasks. The workflow runs in the server's working directory. Existing-worktree mode is not available over the API.
-
-Workflow responses include `id`, `template_id`, `name`, `state`, `initial_prompt`, `labels`, `created_at`, `started_at`, `port` (MCP port), `worktree_enabled`, `worktree_path`, `is_healthy`, `last_heartbeat_at`, `last_progress_at`, and `recovery_count`. When the HealthMonitor is not tracking a workflow, `is_healthy` is true only if it is running.
-
-```bash
-BASE=http://localhost:19999/api/v1
-
-curl -s $BASE/templates
-curl -s -X POST $BASE/workflows \
-  -H 'Content-Type: application/json' \
-  -d '{"template_id": "cook", "name": "Cook perles-abc", "args": {"epic_id": "perles-abc"}}'
-curl -s -X POST $BASE/workflows/<id>/start
-curl -N $BASE/events
-```
-
-### Event Streams
-
-The SSE endpoints send `event: connected` first, then one `event: <type>` (for example `event: worker.output`) per `ControlPlaneEvent`, with a `: heartbeat` comment every 30 seconds. Each event's `data` is JSON with `type`, `workflow_id`, `workflow_name`, `template_id`, `state`, `timestamp`, optional `process_id`/`task_id`, and `payload`. The payload is the JSON encoding of the Go payload, so process events use Go field names such as `Type`, `ProcessID`, `Role`, and `Output`.
-
-### Session Viewer
-
-The same server also serves the web session viewer at `/`, with its own endpoints under `/api/` (sessions, Fabric messaging, and files). The dashboard's `o` key opens `http://localhost:<port>/?path=<session dir>`. The viewer reads sessions from `orchestration.session_storage.base_dir` (default `~/.perles/sessions`) and refuses paths outside it.
-
----
-
 ## Usage Examples
 
 These examples are written for code inside the Perles module.
@@ -759,90 +641,3 @@ if err := cp.Shutdown(shutdownCtx); err != nil {
     fmt.Println("shutdown completed with errors:", err)
 }
 ```
-
----
-
-## Troubleshooting
-
-Most dashboard errors appear as toasts. For details, run `perles -d` (or `perles daemon -d`) and check `debug.log`.
-
-### Workflow Stuck in "Pending"
-
-**Symptoms**: An error toast appears after creating or starting a workflow, and it stays `Pending`.
-
-**Possible Causes** (`Start()` returned an error):
-
-- Git worktree creation failed: the branch is already checked out in another worktree, the worktree path already exists, or creation timed out
-- The existing worktree path is missing or not a directory
-- `creating MCP listener`: binding to `127.0.0.1` failed (loopback blocked by a sandbox or firewall)
-- `creating session`: the session directory under `orchestration.session_storage.base_dir` could not be created
-- `spawning coordinator`: the coordinator process could not be spawned (check that its AI CLI is installed and on `PATH`)
-- A `🔒 Workflow is owned by another Perles process` warning toast (not a `Start()` error): another running Perles process owns the workflow, so the dashboard does not start it
-
-**Resolution**:
-
-1. Read the toast or the debug log and fix the git, filesystem, or provider problem
-2. For slow checkouts, raise `orchestration.timeouts.worktree_creation`
-3. Press `s` to retry the start
-
-### Pause or Resume Does Nothing
-
-**Symptoms**: Pressing `x` or `s` shows no toast and the state doesn't change.
-
-**Cause**: The dashboard only shows toasts for wrong states (for example, `Workflow is already paused`). Errors from `Pause()` and `Resume()` themselves are not displayed.
-
-**Resolution**: Check the debug log. A cold resume can fail while allocating resources, for example if the workflow's session directory or the existing worktree it used was deleted.
-
-### Workflows Missing or "Failed" After a Restart
-
-**Symptoms**: Workflows from a previous run are gone, or show as `Failed`.
-
-**Possible Causes**:
-
-- The in-memory registry is in use: without `flags.session-persistence: true`, workflows only live as long as the process (always true for `perles daemon`)
-- `orchestration.session_storage.application_name` changed, so the `DurableRegistry` project key changed
-- The workflow was archived with `a`
-- A persisted session was `timed_out`, which loads as `Failed`
-
-**Resolution**: Enable `session-persistence` and keep `application_name` stable. Session logs remain in `orchestration.session_storage.base_dir` either way.
-
-### Workflow Shows "Running" After a Crash
-
-**Symptoms**: With `session-persistence`, a workflow shows `Running` after Perles was killed, but nothing happens and `s` says `Workflow is already running`.
-
-**Cause**: The persisted state is still `running`, but the workflow has no runtime in this process.
-
-**Resolution**: Press `x` to mark it paused, then `s` to cold-resume it.
-
-### Health Monitor False Positives
-
-**Symptoms**: The Health column shows `💀`, or the coordinator receives `[SYSTEM] Automatic System Health Check` messages while work is progressing.
-
-**Possible Causes**:
-
-- Workers are running long operations without producing output (only worker output counts as progress; the TUI's `ProgressTimeout` is 2 minutes)
-- The workflow is waiting on the user, so no events arrive
-
-**Resolution**: Thresholds can't be changed in `config.yaml`. They are hardcoded in `createControlPlane` (`internal/app/app.go`) and `createDaemonControlPlane` (`cmd/daemon.go`) and need a code change. In the TUI, nudges stop after 3 attempts until worker output resets the count. A stuck workflow stays `Running` and is never failed automatically. Pause (`x`) and resume (`s`) it to re-orient the coordinator, or message the coordinator directly.
-
-### Session Viewer or API Not Reachable
-
-**Symptoms**: `o` opens a URL on port 0, or the API does not respond.
-
-**Possible Causes**:
-
-- `orchestration.api_port` is already in use, so the API server failed to start (debug log: `Failed to create API server`)
-- The request is missing the `/api/v1` prefix
-- The session was written under a different `session_storage.base_dir` than the one currently configured; the viewer rejects paths outside the current base dir
-
-**Resolution**: Use a free port or `0`, and restart Perles.
-
----
-
-## See Also
-
-- [Orchestration](orchestration/index.md) - Orchestration guide
-- [Dashboard](usage/dashboard.md) - Dashboard panes and keys
-- [Workflow Templates](orchestration/workflows.md) - Built-in and community workflows
-- [V2 Architecture](https://github.com/zjrosen/perles/blob/main/internal/orchestration/v2/docs/README.md) - Command processor internals
-- [Configuration Reference](configuration/index.md) - Full configuration options

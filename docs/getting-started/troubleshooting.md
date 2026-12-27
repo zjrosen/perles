@@ -193,7 +193,7 @@ When you save notes that `bd` won't overwrite, perles retries with `--force` if 
 
 - **A Dashboard workflow doesn't show up**, or agents call a tool that doesn't exist: search `debug.log` for `skipping invalid workflow` or `workflow template names unknown tools`. [Custom Workflows › Troubleshooting](../orchestration/custom-workflows.md#troubleshooting) explains both.
 - **A community workflow doesn't show up:** search `debug.log` for `enabled community workflow not found`, which lists the available IDs. Check the name in `orchestration.community_workflows` (see [Community Workflows](../orchestration/workflows.md#community-workflows)).
-- **A workflow is stuck, or the session viewer doesn't load:** see the control plane's [Troubleshooting](../CONTROL_PLANE.md#troubleshooting).
+- **A workflow is stuck, or the session viewer doesn't load:** see [Daemon and HTTP API › Troubleshooting](../orchestration/daemon.md#troubleshooting).
 
 ---
 
