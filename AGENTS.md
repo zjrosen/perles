@@ -45,6 +45,7 @@ make playground     # Go-only build and run the playground
 make install        # Build frontend, then go install to $GOPATH/bin
 make clean          # Clean build artifacts
 make docs           # Serve the docs site locally (zensical, 127.0.0.1:8001)
+make docs-check     # Strict docs build (zensical build --clean --strict); the PR docs gate
 make index-docs     # Rebuild the local qmd docs search index
 make up / make down # Start / stop Jaeger (docker-compose) for local tracing
 make jaeger         # Open the Jaeger UI (http://localhost:16686)

@@ -1,4 +1,4 @@
-.PHONY: all build build-go build-frontend run run-all install test test-v test-update clean lint mocks mocks-clean playground up down jaeger daemon docs index-docs
+.PHONY: all build build-go build-frontend run run-all install test test-v test-update clean lint mocks mocks-clean playground up down jaeger daemon docs docs-check index-docs
 
 # Version from git (tag or commit hash)
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
@@ -131,6 +131,15 @@ docs:
 	else \
 		python3 -m pip install -r requirements-docs.txt && zensical serve -a 127.0.0.1:8001; \
 	fi
+
+# Strict docs build, the PR gate (CI's docs job runs it too). It installs nothing: by default it runs
+# the pinned zensical through uv's ephemeral env when uv is present, otherwise the zensical on PATH.
+# CI pip-installs requirements-docs.txt and passes DOCS_ZENSICAL=zensical. Checks that --strict
+# cannot see are appended after the build.
+DOCS_ZENSICAL ?= $(if $(shell command -v uv 2>/dev/null),uv run --no-project --python $(DOCS_PYTHON) --with-requirements requirements-docs.txt zensical,zensical)
+
+docs-check:
+	$(DOCS_ZENSICAL) build --clean --strict
 
 index-docs:
 	qmd --index perles update

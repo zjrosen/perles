@@ -82,3 +82,56 @@ jobs:
 
       - name: Test
         run: make test
+
+  # Decides whether the docs job runs. A workflow-level `paths:` filter would gate every job in this
+  # file, so the docs path filter lives here instead.
+  docs-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check for docs-related changes
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docs=false
+          while IFS= read -r path; do
+            case "$path" in
+              docs/*|zensical.toml|requirements-docs.txt|.github/workflows/*|Makefile|\
+              README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|ORCHESTRATION.md|\
+              internal/orchestration/controlplane/README.md|scripts/docs-check/*|\
+              .github/PULL_REQUEST_TEMPLATE.md)
+                echo "docs-related change: $path"
+                docs=true
+                ;;
+            esac
+          done < <(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+
+  # Strict docs build (make docs-check) on PRs that touch the docs paths above.
+  # This job must stay a NON-REQUIRED status check: it does not run on PRs outside its paths, so a
+  # required check would leave those PRs waiting on it. To make it required, first change it to run
+  # on every PR and skip its steps internally when no docs path changed.
+  docs:
+    needs: docs-changes
+    if: needs.docs-changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep python-version in sync with .github/workflows/docs.yml.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - run: pip install -r requirements-docs.txt
+
+      - name: Strict docs build
+        run: make docs-check DOCS_ZENSICAL=zensical

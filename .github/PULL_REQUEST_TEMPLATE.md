@@ -21,7 +21,7 @@ Closes #(issue number)
 - [ ] I have added tests that prove my fix/feature works
 - [ ] All new and existing tests pass (`make test`)
 - [ ] Lint passes (`make lint`)
-- [ ] I have updated documentation as needed
+- [ ] User-facing behavior changed → the docs page that owns it is updated (or N/A)
 - [ ] I have updated golden files if UI changed (`make test-update`)
 
 ## Screenshots (if applicable)
