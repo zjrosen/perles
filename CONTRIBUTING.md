@@ -103,6 +103,16 @@ PERLES_BD_CONTENTION=1 go test ./internal/beads/adapter/ -run Contention -count=
 
 Both skip, with a logged reason, under `-short`, without `bd` on `PATH`, with bd older than v1.0.5, or when bd refuses the throwaway workspace's location as unsafe; a `bd --version` they cannot parse fails them. Some checks skip on older bd too (a release candidate counts as older than its release): the `export.exclude_owners` and `bd schema` checks need bd v1.3.0+ (v1.2.2 re-released the v1.1.2 code without them), and the exact `bd blocked --flags --raw` path needs bd v1.4.0-rc.1 or later (older versions use the `bd blocked --json` listing). The contention benchmark also needs `lsof` for its lock checks, and skips only those without it.
 
+### Cursor Integration Tests (Opt-in)
+
+Optional integration tests exercise the real Cursor Agent CLI. They are build-tagged, so `make test` and CI never run them, and they skip automatically when `cursor-agent` is not installed or not configured:
+
+```bash
+go test -tags=cursor_integration ./internal/orchestration/client/providers/cursor
+```
+
+They use the `composer-1` model, and are meant for local development with Cursor installed.
+
 ### Golden Tests
 
 We use [teatest](https://github.com/charmbracelet/x/tree/main/exp/teatest) for TUI snapshot testing. These tests compare rendered output against golden files stored in `testdata/` directories.

@@ -39,7 +39,7 @@ nav = [
     "orchestration/index.md",
     "orchestration/workflows.md",
     "orchestration/custom-workflows.md",
-    "CURSOR_AGENT.md",
+    "orchestration/providers.md",
     "orchestration/daemon.md",
   ] },
 ]
@@ -72,3 +72,4 @@ repo = "fontawesome/brands/github"
 # scripts/docs-check/check_redirects.py checks each entry against docs/ and the built site/.
 [project.plugins.redirects.redirect_maps]
 "CONTROL_PLANE.md" = "orchestration/daemon.md"
+"CURSOR_AGENT.md" = "orchestration/providers.md"

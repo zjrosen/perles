@@ -54,18 +54,16 @@ orchestration:
     model: ""                   # Empty = Cursor's default model
 ```
 
-Each provider runs its own command-line tool, which must be installed and signed in on the machine running perles:
+Each provider runs its own command-line tool, which must be installed and signed in on the machine running perles. [AI Providers](providers.md) covers each one: its CLI, sign-in, config keys, default model, MCP delivery and limitations.
 
-| Provider (`*_client` value) | CLI binary |
+| Provider (`*_client` value) | Details |
 |---|---|
-| `claude` | `claude` (Claude Code) |
-| `amp` | `amp` |
-| `codex` | `codex` |
-| `gemini` | `gemini` |
-| `opencode` | `opencode` |
-| `cursor` | `cursor-agent` (see [Cursor Agent](../CURSOR_AGENT.md)) |
-
-Perles looks for the binary on your `PATH` (and, for some providers, in common install locations such as `~/.local/bin`). If it can't find it, the agent fails to start.
+| `claude` | [Claude](providers.md#claude) |
+| `amp` | [Amp](providers.md#amp) |
+| `codex` | [Codex](providers.md#codex) |
+| `gemini` | [Gemini](providers.md#gemini) |
+| `opencode` | [OpenCode](providers.md#opencode) |
+| `cursor` | [Cursor](providers.md#cursor) |
 
 ---
 
