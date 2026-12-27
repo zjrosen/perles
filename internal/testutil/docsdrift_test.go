@@ -69,3 +69,13 @@ func TestCutDocSection_TildeAndLongFences(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []DocTableRow{{Line: 12, Cells: []string{"`x`", "y"}}}, rows)
 }
+
+func TestDocHeadings_LevelsAndFences(t *testing.T) {
+	page := "# Title\r\n\r\n## Fields\r\n```sh\r\n## not a heading\r\n```\r\n### Sub\r\n####No space\r\n"
+	require.Equal(t, []DocHeading{
+		{Line: 1, Level: 1, Text: "# Title"},
+		{Line: 3, Level: 2, Text: "## Fields"},
+		{Line: 7, Level: 3, Text: "### Sub"},
+		{Line: 8, Level: 4, Text: "####No space"},
+	}, DocHeadings(page))
+}

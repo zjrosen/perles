@@ -21,17 +21,21 @@ type DocTableRow struct {
 	Cells []string // trimmed cell contents
 }
 
-// CutDocSection returns the section of content that starts at the line equal
-// to heading (after trimming) and ends before the next heading of any level,
-// so a "##" section stops at its first "###" subsection; cut a subsection by
-// its own heading. "#" lines inside fenced code blocks (``` or ~~~, three or
-// more) are not headings. CRLF line endings are normalized first. It fails
-// when the heading is not on the page.
-func CutDocSection(page, content, heading string) (DocSection, error) {
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	start := -1
+// DocHeading is one heading line of a markdown docs page, as listed by
+// DocHeadings.
+type DocHeading struct {
+	Line  int    // 1-based line on the page
+	Level int    // number of leading #, e.g. 2 for "## Fields"
+	Text  string // the trimmed heading line, e.g. "## Fields"
+}
+
+// DocHeadings returns the headings of content in page order. "#" lines inside
+// fenced code blocks (``` or ~~~, three or more) are not headings. CRLF line
+// endings are normalized first.
+func DocHeadings(content string) []DocHeading {
+	var headings []DocHeading
 	fence := "" // the opening fence run while inside a fenced code block
-	for i, line := range lines {
+	for i, line := range docLines(content) {
 		trimmed := strings.TrimSpace(line)
 		if fence != "" {
 			if run := fenceRun(trimmed); run != "" && run[0] == fence[0] && len(run) >= len(fence) &&
@@ -44,20 +48,39 @@ func CutDocSection(page, content, heading string) (DocSection, error) {
 			fence = run
 			continue
 		}
-		if start < 0 {
-			if trimmed == heading {
-				start = i
-			}
+		if strings.HasPrefix(trimmed, "#") {
+			level := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
+			headings = append(headings, DocHeading{Line: i + 1, Level: level, Text: trimmed})
+		}
+	}
+	return headings
+}
+
+// CutDocSection returns the section of content that starts at the heading
+// equal to heading (after trimming) and ends before the next heading of any
+// level, so a "##" section stops at its first "###" subsection; cut a
+// subsection by its own heading. Headings are found by DocHeadings, so "#"
+// lines inside fenced code blocks are skipped and CRLF line endings are
+// normalized. It fails when the heading is not on the page.
+func CutDocSection(page, content, heading string) (DocSection, error) {
+	lines := docLines(content)
+	headings := DocHeadings(content)
+	for i, h := range headings {
+		if h.Text != heading {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "#") {
-			return DocSection{Page: page, Heading: heading, Line: start + 1, Lines: lines[start+1 : i]}, nil
+		end := len(lines)
+		if i+1 < len(headings) {
+			end = headings[i+1].Line - 1
 		}
+		return DocSection{Page: page, Heading: heading, Line: h.Line, Lines: lines[h.Line:end]}, nil
 	}
-	if start < 0 {
-		return DocSection{}, fmt.Errorf("%s: section missing: no %q heading", page, heading)
-	}
-	return DocSection{Page: page, Heading: heading, Line: start + 1, Lines: lines[start+1:]}, nil
+	return DocSection{}, fmt.Errorf("%s: section missing: no %q heading", page, heading)
+}
+
+// docLines splits content into lines after normalizing CRLF line endings.
+func docLines(content string) []string {
+	return strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 }
 
 // TableRows returns the data rows of the markdown tables in the section. A
