@@ -2,7 +2,7 @@
 
 Perles operates in multiple modes, each offering a different way to view and interact with your issues. Switch between them using keyboard shortcuts.
 
-The key tables on these pages show the default keys. Only the mode-switch keys (`ui.keybindings.search` and `ui.keybindings.dashboard`) can be changed; see [Configuration](../configuration/index.md).
+The key tables on these pages show the default keys. Only the mode-switch keys (`ui.keybindings.search` and `ui.keybindings.dashboard`) can be changed, and you can bind your own [user-defined actions](../configuration/index.md#user-defined-actions) to `0`-`9` (`ui.actions`).
 
 ## Application Modes
 
@@ -19,8 +19,8 @@ These work in Kanban and Search modes. In Search, `ctrl+e`, `ctrl+g`, `?` and `q
 
 | Key | Action |
 |-----|--------|
-| `ctrl+space` | Switch between Kanban and Search (configurable via `ui.keybindings.search`) |
-| `ctrl+o` | Open the Dashboard from Kanban (configurable via `ui.keybindings.dashboard`) |
+| `ctrl+space` | Switch between Kanban and Search |
+| `ctrl+o` | Open the Dashboard from Kanban |
 | `ctrl+e` | Edit the selected issue (also in the Dashboard epic tree) |
 | `ctrl+w` | Toggle the [AI chat panel](#ai-chat-panel) |
 | `ctrl+g` | Open the git diff viewer (press `?` inside it for its keys, `esc` or `q` to close) |

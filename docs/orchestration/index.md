@@ -83,7 +83,7 @@ Perles doesn't throw away uncommitted work in a worktree:
 
 - **Stopping a workflow** whose worktree has uncommitted changes is refused with "please commit, stash, or force stop to discard changes", unless the stop is forced. This includes the automatic stop when perles exits, so the workflow's worktree is left in place for you to commit or discard.
 - **A failed workflow** is never refused for uncommitted changes. It stops, and its worktree is left in place with the changes.
-- **Stopping or replacing a worker** is never refused. If the shared working directory has uncommitted changes afterwards, perles shows a warning on the worker's tab and tells the coordinator, and asks it to check `git status` before reassigning the worker's task.
+- **Stopping or replacing a worker** is never refused. If the shared working directory has uncommitted changes afterwards, perles shows a warning on the worker's tab and tells the coordinator. When the worker was implementing a task, the warning calls the changes its possible partial edits and asks the coordinator to check `git status` before reassigning that task. For any other worker, such as a reviewer, it is only a note that the worktree has uncommitted changes.
 - **Removal:** perles removes a worktree only if it created it (**New Worktree**) and the workflow then fails to start. A worktree you picked with **Existing Worktree** is never removed.
 
 ---
@@ -260,7 +260,7 @@ Agents control a workflow through MCP tools that perles serves. Each role gets i
 | `assign_task` | Coordinator | Sends a beads task (fetched with `bd`) to a ready worker, with optional extra instructions |
 | `replace_worker` | Coordinator | Retires a worker, for example one that is out of context or stuck, and spawns a fresh replacement |
 | `retire_worker` | Coordinator | Retires a worker for good |
-| `stop_worker` | Coordinator | Stops a worker's current turn, gracefully by default or forcefully; the worker keeps its session |
+| `stop_worker` | Coordinator | Stops a worker process, gracefully by default or forcefully. The worker becomes Stopped and keeps its session, so a new message starts it again; its queued messages are dropped and its task is released |
 | `query_worker_state` | Coordinator | Lists the workers with their status, phase and current task, so the coordinator doesn't double-assign work |
 | `assign_task_review` | Coordinator | Asks a different, ready worker to review a finished implementation |
 | `assign_review_feedback` | Coordinator | Sends a denied review's feedback back to the implementer to fix |
@@ -318,7 +318,7 @@ Session data is stored in `~/.perles/sessions/` by default (set `orchestration.s
             │   ├── messages.jsonl       # Coordinator chat messages
             │   └── raw.jsonl            # Raw provider output
             ├── workers/
-            │   └── {worker-id}/         # Created when the worker starts
+            │   └── {worker-id}/         # Created when the worker's output is first written
             │       ├── messages.jsonl
             │       ├── raw.jsonl
             │       └── accountability_summary.md  # Written by the worker after committing

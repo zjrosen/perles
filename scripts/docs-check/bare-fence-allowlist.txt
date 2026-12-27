@@ -1,4 +1,3 @@
 # Known bare opening fences (docs/-relative path:line) read by check_bare_fences.py.
-# Each entry is removed by the docs step that adds the fence's language: 1.1 (bql), 1.3 (orchestration),
-# 3.2 (CURSOR_AGENT.md moves). A stale entry fails the check, so delete the line when its fence is fixed.
+# Each entry is removed by the docs step that adds the fence's language: 3.2 (CURSOR_AGENT.md moves). A stale entry fails the check, so delete the line when its fence is fixed.
 CURSOR_AGENT.md:27
