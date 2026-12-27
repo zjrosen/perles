@@ -4,11 +4,13 @@ BQL (Beads Query Language) is the query language used throughout Perles to filte
 
 ## Basic Syntax
 
-```
+```text
 field operator value [and|or field operator value ...] [expand ...] [order by ...]
 ```
 
 The `expand` and `order by` clauses are optional. When both are used, `expand` must come first. BQL has no comment syntax.
+
+Keywords are case-insensitive, so `AND`, `ORDER BY` and `EXPAND DOWN` work like `and`, `order by` and `expand down`. Field names are case-sensitive: `Status = open` fails with an unknown-field error.
 
 ---
 
@@ -85,7 +87,7 @@ The `backend` option is described in [Configuration](../configuration/index.md#g
 
 ### Blocked and Ready
 
-BQL follows bd's own definitions. `blocked = true` matches the issues `bd blocked` lists: on current beads databases that is bd's maintained `is_blocked` flag (which includes issues blocked through a blocked parent), excluding closed and pinned issues. A flag on an issue with no `blocks`, `parent-child`, `conditional-blocks` or `waits-for` dependency is stale (bd never sets it there) and is ignored, as `bd ready` from bd 1.4.0 ignores it, so such an issue is not blocked and can be ready. On older databases without that flag it means an issue that is not closed, pinned or in a custom `done`/`frozen` status and has a `blocks` dependency on an issue that is not in one of those statuses either.
+BQL follows bd's own definitions. `blocked = true` matches the issues `bd blocked` lists: on current beads databases that is bd's maintained `is_blocked` flag (which includes issues blocked through a blocked parent), excluding closed and pinned issues. A flag on an issue with no `blocks`, `parent-child`, `conditional-blocks` or `waits-for` dependency is stale (bd never sets it there) and is ignored, as `bd ready` from bd 1.4.0 ignores it, so such an issue is not blocked and can be ready. On older Dolt databases without that flag it means an issue that is not closed, pinned or in a custom `done`/`frozen` status and has a `blocks` dependency on an issue that is not in one of those statuses either.
 
 `ready = true` matches `bd ready`: status `open` (or a custom status with category `active`, which `bd ready` counts from bd v1.3.1), not blocked, not pinned, not ephemeral, not deferred into the future, no deferred parent (one with status `deferred`, which plain `bd defer` sets without a date, or deferred into the future; perles hides the children of a parent deferred without a date with every bd, and `bd ready` will too once a release includes beads #8346, which is on beads main but not in bd 1.4.2), and not one of bd's internal types (`gate`, `molecule`, `message`, `merge-request`, `rig`, `agent`, `role`). With `backend: beads_rust`, `ready` means open, unblocked and not deferred into the future, and `blocked` means having a `blocks` dependency on an open, in-progress, blocked or deferred issue.
 
@@ -116,6 +118,8 @@ Issues can have custom metadata stored as JSON key-value pairs. Use the `metadat
 | `!~` | Not contains pattern (key must exist) | `metadata.team !~ infra` |
 | `= nil` | Key does not exist | `metadata.team = nil` |
 | `!= nil` | Key exists (including a key set to JSON `null`) | `metadata.team != nil` |
+
+`~ nil` and `!~ nil` are also accepted. Both mean "key does not exist", like `= nil`.
 
 #### Metadata Examples
 
@@ -182,7 +186,7 @@ Dots do not reach into nested JSON objects, so `{"jira": {"sprint": "Q1-2026"}}`
 | `in` | In list | `status in (open, in_progress)` |
 | `not in` | Not in list | `label not in (backlog)` |
 
-Unquoted values can use any letters, not just ASCII ones (`title ~ größe`, `label = fête`). Quote a value that holds spaces or other punctuation.
+Unquoted values can use any letters, not just ASCII ones (`title ~ größe`, `label = fête`), plus digits and the characters `_ - : . / @ # +` (`label = area:auth/api`). Quote a value that holds spaces or other punctuation, or that starts with a digit or `-` but is not a number or a date offset such as `-7d` (`label = "2026-q1"`). Values can be quoted with `"` or `'`. Quoted strings have no escape sequences, so a value cannot contain its own quote character: use the other quote (`title ~ "it's"`).
 
 `~` and `!~` match a substring anywhere in the value. `%` and `_` in the search text act as SQL `LIKE` wildcards (any run of characters, and any single character). With `backend: beads_rust` (SQLite), `~` and `!~` ignore case only for ASCII letters.
 
@@ -268,6 +272,7 @@ type = bug order by priority asc, created desc
 - Direction defaults to `asc`.
 - Without `order by`, results are sorted by `updated desc` (most recently updated first).
 - `label`, `blocked`, and `ready` cannot be used in `order by`. The query fails at run time.
+- `metadata.*` fields cannot be used in `order by`. The query fails validation.
 - With `expand`, `order by` sorts only the issues matched by the filter. Expanded issues follow them, most recently updated first.
 
 ---
@@ -276,7 +281,7 @@ type = bug order by priority asc, created desc
 
 The `expand` keyword includes related issues in results, allowing you to see complete issue hierarchies and dependency chains. Expanded issues are added whatever the filter says, so `type = epic and status = open expand down` can include closed children.
 
-```
+```text
 <filter> expand <direction> [depth <n>]
 ```
 
@@ -296,7 +301,7 @@ Expansion follows every dependency, whatever its type.
 |-------|-------------|
 | `depth 1` | Direct relationships only (default) |
 | `depth 2-10` | Include relationships up to N levels deep |
-| `depth *` | Unlimited depth (follows all relationships) |
+| `depth *` | Unlimited depth (follows all relationships, up to 100 levels) |
 
 ### Expand Examples
 

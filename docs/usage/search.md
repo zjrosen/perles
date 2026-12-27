@@ -71,20 +71,33 @@ While the search input is focused, other keys are typed into the query. Only `En
 
 ## Search Examples
 
+Find critical bugs:
+
 ```bql
-# Find critical bugs
 type = bug and priority = P0
+```
 
-# Ready work excluding backlog
+Ready work excluding backlog:
+
+```bql
 status = open and ready = true and label not in (backlog)
+```
 
-# Recently updated high-priority items
+Recently updated high-priority items:
+
+```bql
 priority <= P1 and updated >= -24h order by updated desc
+```
 
-# Search by title
+Search by title:
+
+```bql
 title ~ authentication or title ~ login
+```
 
-# Epic with its full hierarchy
+Epic with its full hierarchy:
+
+```bql
 type = epic expand down depth *
 ```
 
