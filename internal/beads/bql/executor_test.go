@@ -3281,6 +3281,40 @@ func TestExecutor_MetadataQueries(t *testing.T) {
 	})
 }
 
+// Unquoted numbers, booleans and date words match as text on text fields (perles-fh9).
+func TestExecutor_UnquotedValuesOnTextFields(t *testing.T) {
+	db := setupDB(t, func(b *testutil.Builder) *testutil.Builder {
+		return b.
+			WithIssue("uv-1", testutil.Title("Plan 2026 roadmap"), testutil.Labels("2026")).
+			WithIssue("uv-2", testutil.Title("Ship it today"), testutil.Labels("p1")).
+			WithIssue("uv-3", testutil.Title("Flag is true"), testutil.Assignee("alice"))
+	})
+	defer func() { _ = db.Close() }()
+
+	executor := newTestExecutor(t, db)
+
+	tests := map[string][]string{
+		"title ~ 2026":        {"uv-1"},
+		"title !~ 2026":       {"uv-2", "uv-3"},
+		"title ~ today":       {"uv-2"},
+		"title ~ true":        {"uv-3"},
+		"label = 2026":        {"uv-1"},
+		"label in (p1, 2026)": {"uv-1", "uv-2"},
+		"assignee = nil":      {"uv-1", "uv-2"},
+	}
+	for query, want := range tests {
+		t.Run(query, func(t *testing.T) {
+			issues, err := executor.Execute(query)
+			require.NoError(t, err)
+			got := make([]string, 0, len(issues))
+			for _, issue := range issues {
+				got = append(got, issue.ID)
+			}
+			require.ElementsMatch(t, want, got)
+		})
+	}
+}
+
 // TestExecutor_MetadataValueComparisons runs metadata value comparisons against
 // real SQLite, which has no JSON_UNQUOTE and whose json_extract returns
 // INTEGER/REAL for numbers and 1/0 for booleans. Values must compare as the

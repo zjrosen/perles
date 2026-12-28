@@ -186,7 +186,7 @@ Dots do not reach into nested JSON objects, so `{"jira": {"sprint": "Q1-2026"}}`
 | `in` | In list | `status in (open, in_progress)` |
 | `not in` | Not in list | `label not in (backlog)` |
 
-Unquoted values can use any letters, not just ASCII ones (`title ~ größe`, `label = fête`), plus digits and the characters `_ - : . / @ # +` (`label = area:auth/api`). Quote a value that holds spaces or other punctuation, or that starts with a digit or `-` but is not a number or a date offset such as `-7d` (`label = "2026-q1"`). Values can be quoted with `"` or `'`. Quoted strings have no escape sequences, so a value cannot contain its own quote character: use the other quote (`title ~ "it's"`).
+Unquoted values can use any letters, not just ASCII ones (`title ~ größe`, `label = fête`), plus digits and the characters `_ - : . / @ # +` (`label = area:auth/api`). Quote a value that holds spaces or other punctuation, or that starts with a digit or `-` but is not a number or a date offset such as `-7d` (`label = "2026-q1"`). On text fields, unquoted numbers, `true`/`false`, priorities and date words are plain text (`title ~ 2026`, `title ~ today`, `label = p1`). Values can be quoted with `"` or `'`. Quoted strings have no escape sequences, so a value cannot contain its own quote character: use the other quote (`title ~ "it's"`).
 
 `~` and `!~` match a substring anywhere in the value. `%` and `_` in the search text act as SQL `LIKE` wildcards (any run of characters, and any single character). With `backend: beads_rust` (SQLite), `~` and `!~` ignore case only for ASCII letters.
 

@@ -271,14 +271,14 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 		// Supports exact match (=, !=) and partial match (~, !~)
 		switch e.Op {
 		case TokenContains:
-			return "i.id IN (SELECT issue_id FROM labels WHERE " + b.likeSQL("label", TokenContains, e.Value.String) + ")"
+			return "i.id IN (SELECT issue_id FROM labels WHERE " + b.likeSQL("label", TokenContains, e.Value.Text()) + ")"
 		case TokenNotContains:
-			return "i.id NOT IN (SELECT issue_id FROM labels WHERE " + b.likeSQL("label", TokenContains, e.Value.String) + ")"
+			return "i.id NOT IN (SELECT issue_id FROM labels WHERE " + b.likeSQL("label", TokenContains, e.Value.Text()) + ")"
 		case TokenNeq:
-			b.params = append(b.params, e.Value.String)
+			b.params = append(b.params, e.Value.Text())
 			return "i.id NOT IN (SELECT issue_id FROM labels WHERE label = ?)"
 		default: // TokenEq
-			b.params = append(b.params, e.Value.String)
+			b.params = append(b.params, e.Value.Text())
 			return "i.id IN (SELECT issue_id FROM labels WHERE label = ?)"
 		}
 	}
@@ -293,9 +293,9 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 		extracted := b.metadataValueSQL(path)
 		switch e.Op {
 		case TokenContains, TokenNotContains:
-			return b.likeSQL(extracted, e.Op, e.Value.String)
+			return b.likeSQL(extracted, e.Op, e.Value.Text())
 		default:
-			b.params = append(b.params, e.Value.String)
+			b.params = append(b.params, e.Value.Text())
 			return fmt.Sprintf("%s %s ?", extracted, b.opToSQL(e.Op))
 		}
 	}
@@ -309,8 +309,9 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 		return fmt.Sprintf("%s %s ?", column, b.opToSQL(e.Op))
 	}
 
-	// Handle date comparisons
-	if e.Value.Type == ValueDate {
+	// Handle date comparisons. The field decides, not just the value: on a text field an
+	// unquoted today or 7d is plain text.
+	if e.Value.Type == ValueDate && ValidFields[e.Field] == FieldDate {
 		dateSQL := b.dateToSQL(e.Value.String)
 		if b.dialect == appbeads.DialectMySQL {
 			// MySQL/Dolt handles datetime types natively, no wrapping needed
@@ -325,9 +326,9 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 	if nullableStringFields[e.Field] {
 		switch e.Op {
 		case TokenContains, TokenNotContains:
-			return b.likeSQL(fmt.Sprintf("COALESCE(%s, '')", column), e.Op, e.Value.String)
+			return b.likeSQL(fmt.Sprintf("COALESCE(%s, '')", column), e.Op, e.Value.Text())
 		default:
-			b.params = append(b.params, e.Value.String)
+			b.params = append(b.params, e.Value.Text())
 			return fmt.Sprintf("COALESCE(%s, '') %s ?", column, b.opToSQL(e.Op))
 		}
 	}
@@ -335,11 +336,11 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 	// Handle contains/not contains operators
 	switch e.Op {
 	case TokenContains, TokenNotContains:
-		return b.likeSQL(column, e.Op, e.Value.String)
+		return b.likeSQL(column, e.Op, e.Value.Text())
 	}
 
 	// Standard comparison
-	b.params = append(b.params, e.Value.String)
+	b.params = append(b.params, e.Value.Text())
 	return fmt.Sprintf("%s %s ?", column, b.opToSQL(e.Op))
 }
 
@@ -350,7 +351,7 @@ func (b *SQLBuilder) buildIn(e *InExpr) string {
 		placeholders := make([]string, len(e.Values))
 		for i, v := range e.Values {
 			placeholders[i] = "?"
-			b.params = append(b.params, v.String)
+			b.params = append(b.params, v.Text())
 		}
 		subquery := fmt.Sprintf("i.id IN (SELECT issue_id FROM labels WHERE label IN (%s))",
 			strings.Join(placeholders, ", "))
@@ -368,7 +369,7 @@ func (b *SQLBuilder) buildIn(e *InExpr) string {
 		if e.Field == "priority" {
 			b.params = append(b.params, v.Int)
 		} else {
-			b.params = append(b.params, v.String)
+			b.params = append(b.params, v.Text())
 		}
 	}
 

@@ -976,6 +976,59 @@ func TestSQLBuilder_NewFields(t *testing.T) {
 	}
 }
 
+// Unquoted numbers, booleans, priorities and date words are plain text on text and enum
+// fields (perles-fh9): numbers and booleans used to become an empty string, so "title ~ 2026"
+// matched every issue, and date words turned the comparison into a date one.
+func TestSQLBuilder_UnquotedValuesOnTextFields(t *testing.T) {
+	tests := []struct {
+		input      string
+		wantSQLite string
+		wantMySQL  string
+		wantParams []any
+	}{
+		{"title ~ 2026", "i.title LIKE ?", "LOWER(i.title) LIKE ?", []any{"%2026%"}},
+		{"title !~ 007", "i.title NOT LIKE ?", "LOWER(i.title) NOT LIKE ?", []any{"%007%"}},
+		{"title ~ true", "i.title LIKE ?", "LOWER(i.title) LIKE ?", []any{"%true%"}},
+		{"title ~ today", "i.title LIKE ?", "LOWER(i.title) LIKE ?", []any{"%today%"}},
+		{"title = Today", "i.title = ?", "i.title = ?", []any{"Today"}},
+		{"title ~ 7d", "i.title LIKE ?", "LOWER(i.title) LIKE ?", []any{"%7d%"}},
+		{"title = P1", "i.title = ?", "i.title = ?", []any{"P1"}},
+		{"owner ~ 42", "COALESCE(i.owner, '') LIKE ?", "LOWER(COALESCE(i.owner, '')) LIKE ?", []any{"%42%"}},
+		{"assignee = now", "COALESCE(i.assignee, '') = ?", "COALESCE(i.assignee, '') = ?", []any{"now"}},
+		{"assignee = nil", "COALESCE(i.assignee, '') = ?", "COALESCE(i.assignee, '') = ?", []any{""}},
+		{"status = today", "i.status = ?", "i.status = ?", []any{"today"}},
+		{"id in (1, false)", "i.id IN (?, ?)", "i.id IN (?, ?)", []any{"1", "false"}},
+		{
+			"label = 2026",
+			"i.id IN (SELECT issue_id FROM labels WHERE label = ?)",
+			"i.id IN (SELECT issue_id FROM labels WHERE label = ?)",
+			[]any{"2026"},
+		},
+		{
+			"label in (p1, 2026, Today)",
+			"i.id IN (SELECT issue_id FROM labels WHERE label IN (?, ?, ?))",
+			"i.id IN (SELECT issue_id FROM labels WHERE label IN (?, ?, ?))",
+			[]any{"p1", "2026", "Today"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			query, err := NewParser(tt.input).Parse()
+			require.NoError(t, err)
+			require.NoError(t, Validate(query))
+
+			where, _, params := NewSQLBuilder(query, appbeads.DialectSQLite).Build()
+			require.Equal(t, tt.wantSQLite, where)
+			require.Equal(t, tt.wantParams, params)
+
+			where, _, params = NewSQLBuilder(query, appbeads.DialectMySQL).Build()
+			require.Equal(t, tt.wantMySQL, where)
+			require.Equal(t, tt.wantParams, params)
+		})
+	}
+}
+
 func TestJSONMetadataPath(t *testing.T) {
 	require.Equal(t, `$."team"`, jsonMetadataPath("team"))
 	require.Equal(t, `$."gc.routed_to"`, jsonMetadataPath("gc.routed_to"))

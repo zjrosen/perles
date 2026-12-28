@@ -84,6 +84,20 @@ type Value struct {
 	Bool   bool   // Boolean value (for ValueBool)
 }
 
+// Text returns the value as text, for text and enum fields. The parser types unquoted values
+// without knowing the field, so 2026, true and Today are read there as they were written.
+// nil is the empty string, so "assignee = nil" finds unassigned issues.
+func (v Value) Text() string {
+	switch v.Type {
+	case ValueString:
+		return v.String
+	case ValueNull:
+		return ""
+	default:
+		return v.Raw
+	}
+}
+
 // OrderTerm represents a single ORDER BY term.
 type OrderTerm struct {
 	Field string
