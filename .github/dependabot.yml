@@ -9,6 +9,11 @@ updates:
     labels:
       - "dependencies"
       - "go"
+    ignore:
+      # teatest has no tagged releases. Dependabot resolves it to the parent module
+      # github.com/charmbracelet/x v0.1.0, which lacks the package, and the whole job
+      # fails. Update it by hand: go get github.com/charmbracelet/x/exp/teatest@main
+      - dependency-name: "github.com/charmbracelet/x/exp/teatest"
 
   - package-ecosystem: "github-actions"
     directory: "/"

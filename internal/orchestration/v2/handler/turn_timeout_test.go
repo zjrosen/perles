@@ -136,15 +136,20 @@ func TestTurnTimeout_SilentFakeCLI_TimedOut(t *testing.T) {
 
 // A fake CLI that keeps writing is not idle-timed-out; turn_max_duration ends it.
 func TestTurnTimeout_ChattyFakeCLI_MaxDuration(t *testing.T) {
-	// Ticks every 20ms against a 1s idle timeout: 50x margin for a loaded machine.
-	const maxDur = 2 * time.Second
+	// Max must exceed Idle, so that only ticks resetting the idle timer let the
+	// turn reach it. Idle is long because a loaded Windows CI runner has stalled
+	// the CLI's output for over 1s.
+	const (
+		idle   = 5 * time.Second
+		maxDur = 6 * time.Second
+	)
 	start := time.Now()
 	cmd, pid := runFakeCLITurn(t,
-		process.TurnTimeouts{Idle: time.Second, Max: maxDur},
+		process.TurnTimeouts{Idle: idle, Max: maxDur},
 		"-tick", (20 * time.Millisecond).String())
 
-	require.GreaterOrEqual(t, time.Since(start), maxDur, "the idle timeout never fired: ticks reset it")
-	require.ErrorIs(t, cmd.Error, process.ErrTurnMaxDuration)
+	require.ErrorIs(t, cmd.Error, process.ErrTurnMaxDuration, "ticks must keep resetting the idle timeout")
+	require.GreaterOrEqual(t, time.Since(start), maxDur)
 	fakeclitest.RequireGone(t, 5*time.Second, pid)
 
 	ev := handleTurnComplete(t, cmd)

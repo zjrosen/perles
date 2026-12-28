@@ -955,6 +955,8 @@ func TestBufferedWriter_FlushOnTimer(t *testing.T) {
 	// Use a short flush interval for testing (50ms)
 	writer := NewBufferedWriterWithConfig(file, 256, 50*time.Millisecond)
 	require.NotNil(t, writer)
+	// Close even if an assertion fails: Windows can't delete an open file.
+	t.Cleanup(func() { _ = writer.Close() })
 
 	// Write a few events (well below threshold)
 	for i := 0; i < 5; i++ {
@@ -962,14 +964,11 @@ func TestBufferedWriter_FlushOnTimer(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Buffer should have 5 items
-	require.Equal(t, 5, writer.Len())
-
-	// Wait for periodic flush (with some margin)
-	time.Sleep(100 * time.Millisecond)
-
-	// Buffer should be empty after timer flush
-	require.Equal(t, 0, writer.Len())
+	// Only the timer can empty the buffer: 5 events are far below the flush
+	// threshold. Poll instead of sleeping, as a loaded CI runner can delay the
+	// flush well past its interval.
+	require.Eventually(t, func() bool { return writer.Len() == 0 },
+		10*time.Second, 5*time.Millisecond, "the timer never flushed the buffer")
 
 	// Verify file has the events
 	data, err := os.ReadFile(filePath)
