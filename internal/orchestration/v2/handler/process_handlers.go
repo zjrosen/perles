@@ -1740,6 +1740,16 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 	// Emit events
 	var resultEvents []any
 
+	// Warn, don't refuse (D13): the replaced worker may leave partial edits in the shared
+	// worktree. The coordinator sees the warning in the replace_worker tool result; a replace
+	// from elsewhere (the dashboard's /replace) also queues it for the coordinator. The warning
+	// event is on the old worker, so it goes before the retired event: nothing may follow that.
+	warning := uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "replaced")
+	warningEvent, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, source != command.SourceMCPTool)
+	if warningEvent != nil {
+		resultEvents = append(resultEvents, warningEvent)
+	}
+
 	// Old worker retired
 	retiredEvent := events.NewProcessEvent(events.ProcessStatusChange, proc.ID, events.RoleWorker).
 		WithStatus(events.ProcessStatusRetired).
@@ -1751,18 +1761,10 @@ func (h *ReplaceProcessHandler) replaceWorker(ctx context.Context, proc *reposit
 		WithStatus(newProc.Status)
 	resultEvents = append(resultEvents, spawnedEvent)
 
-	// Warn, don't refuse (D13): the replaced worker may leave partial edits in the shared
-	// worktree. The coordinator sees the warning in the replace_worker tool result; a replace
-	// from elsewhere (the dashboard's /replace) also queues it for the coordinator.
-	warning := uncommittedChangesWarning(h.uncommittedCheck, proc.ID, implementedTaskID, "replaced")
 	resultEvents = append(resultEvents, reviewEvents...)
 	var followUp []command.Command
 	if reviewNotice != nil {
 		followUp = append(followUp, reviewNotice)
-	}
-	event, notify := uncommittedChangesNotice(warning, proc, oldTaskID, h.processRepo, source != command.SourceMCPTool)
-	if event != nil {
-		resultEvents = append(resultEvents, event)
 	}
 	if notify != nil {
 		followUp = append(followUp, notify)

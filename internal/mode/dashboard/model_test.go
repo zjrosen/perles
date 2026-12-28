@@ -965,6 +965,56 @@ func TestModel_EventWorkerRetired_UpdatesCache(t *testing.T) {
 	require.Equal(t, events.ProcessStatusRetired, state.WorkerStatus["worker-1"])
 }
 
+// A late event for a retired worker (such as the uncommitted-changes warning of a replace in a
+// dirty worktree) must not bring it back as a live worker (perles-6zx).
+func TestModel_RetiredWorker_NotResurrectedByLateEvents(t *testing.T) {
+	worker := func(typ events.ProcessEventType) events.ProcessEvent {
+		return events.NewProcessEvent(typ, "worker-1", events.RoleWorker)
+	}
+	incoming := worker(events.ProcessIncoming)
+	incoming.Message = "are you there?"
+
+	tests := []struct {
+		name    string
+		typ     controlplane.EventType
+		payload events.ProcessEvent
+	}{
+		{"output", controlplane.EventWorkerOutput,
+			worker(events.ProcessOutput).WithOutput("Warning: worker-1 was replaced while the shared worktree has uncommitted changes")},
+		{"ready", controlplane.EventWorkerOutput, worker(events.ProcessReady)},
+		{"working", controlplane.EventWorkerOutput, worker(events.ProcessWorking)},
+		{"queue changed", controlplane.EventWorkerOutput, worker(events.ProcessQueueChanged)},
+		{"status change", controlplane.EventWorkerOutput,
+			worker(events.ProcessStatusChange).WithStatus(events.ProcessStatusStopped)},
+		{"incoming", controlplane.EventWorkerIncoming, incoming},
+		{"spawned", controlplane.EventWorkerSpawned, worker(events.ProcessSpawned)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := createTestModel(t, []*controlplane.WorkflowInstance{
+				createTestWorkflow("wf-1", "Workflow 1", controlplane.WorkflowRunning),
+			})
+			send := func(typ controlplane.EventType, payload events.ProcessEvent) {
+				result, _ := m.Update(controlplane.ControlPlaneEvent{Type: typ, WorkflowID: "wf-1", Payload: payload})
+				m = result.(Model)
+			}
+
+			send(controlplane.EventWorkerSpawned, worker(events.ProcessSpawned))
+			send(controlplane.EventWorkerRetired,
+				worker(events.ProcessStatusChange).WithStatus(events.ProcessStatusRetired))
+			send(controlplane.EventWorkerSpawned,
+				events.NewProcessEvent(events.ProcessSpawned, "worker-2", events.RoleWorker))
+			send(tt.typ, tt.payload)
+
+			state := m.workflowUIState["wf-1"]
+			require.Equal(t, []string{"worker-2"}, state.WorkerIDs)
+			require.Equal(t, events.ProcessStatusRetired, state.WorkerStatus["worker-1"])
+			require.Equal(t, events.ProcessStatusReady, state.WorkerStatus["worker-2"])
+		})
+	}
+}
+
 func TestModel_NonSelectedWorkflowEventsStillUpdateCache(t *testing.T) {
 	workflows := []*controlplane.WorkflowInstance{
 		createTestWorkflow("wf-1", "Workflow 1", controlplane.WorkflowRunning),

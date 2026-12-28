@@ -1588,9 +1588,9 @@ func (m *Model) updateCachedUIState(event controlplane.ControlPlaneEvent) {
 	case controlplane.EventWorkerOutput:
 		if payload, ok := event.Payload.(events.ProcessEvent); ok {
 			workerID := payload.ProcessID
-			// Ensure worker exists in cache
-			if !slices.Contains(uiState.WorkerIDs, workerID) {
-				m.addWorkerToCache(uiState, workerID)
+			// Ensure worker exists in cache; late events for a retired worker are ignored
+			if !m.addWorkerToCache(uiState, workerID) {
+				break
 			}
 			// Update worker status based on event type
 			switch payload.Type {
@@ -1644,9 +1644,9 @@ func (m *Model) updateCachedUIState(event controlplane.ControlPlaneEvent) {
 		if payload, ok := event.Payload.(events.ProcessEvent); ok {
 			workerID := payload.ProcessID
 			if payload.Message != "" {
-				// Ensure worker exists in cache
-				if !slices.Contains(uiState.WorkerIDs, workerID) {
-					m.addWorkerToCache(uiState, workerID)
+				// Ensure worker exists in cache; late messages to a retired worker are ignored
+				if !m.addWorkerToCache(uiState, workerID) {
+					break
 				}
 				messages := uiState.WorkerMessages[workerID]
 				messages = append(messages, chatrender.Message{
@@ -1799,14 +1799,18 @@ func (m *Model) appendWorkerMessageToCache(state *WorkflowUIState, payload event
 	state.WorkerMessages[workerID] = messages
 }
 
-// addWorkerToCache adds a worker to the cached UI state.
-func (m *Model) addWorkerToCache(state *WorkflowUIState, workerID string) {
-	// Check if worker already exists
-	if slices.Contains(state.WorkerIDs, workerID) {
-		return
+// addWorkerToCache ensures a worker is in the cached UI state, adding it as Ready if it is
+// new. It reports whether the worker is live: a retired worker is never added back (Retired
+// is terminal and worker IDs are not reused), so callers must skip events for it.
+func (m *Model) addWorkerToCache(state *WorkflowUIState, workerID string) bool {
+	if state.WorkerStatus[workerID] == events.ProcessStatusRetired {
+		return false
 	}
-	state.WorkerIDs = append(state.WorkerIDs, workerID)
-	state.WorkerStatus[workerID] = events.ProcessStatusReady
+	if !slices.Contains(state.WorkerIDs, workerID) {
+		state.WorkerIDs = append(state.WorkerIDs, workerID)
+		state.WorkerStatus[workerID] = events.ProcessStatusReady
+	}
+	return true
 }
 
 // removeWorkerFromCache marks a worker as retired in the cached UI state.

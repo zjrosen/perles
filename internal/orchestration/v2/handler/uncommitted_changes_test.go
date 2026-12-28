@@ -147,6 +147,19 @@ func TestReplaceProcessHandler_UncommittedChanges_WarnsAndSucceeds(t *testing.T)
 	require.Equal(t, replaceResult.Warning, replaceResult.GetWarning())
 	requireWarningEvent(t, result, replaceResult.Warning)
 	require.Empty(t, result.FollowUp, "the coordinator sees the warning in the tool result")
+
+	// The retired event is the old worker's last one: a later event would bring it back in
+	// the dashboard (perles-6zx).
+	var oldWorkerEvents []events.ProcessEvent
+	for _, e := range result.Events {
+		if pe := e.(events.ProcessEvent); pe.ProcessID == "worker-1" {
+			oldWorkerEvents = append(oldWorkerEvents, pe)
+		}
+	}
+	require.Len(t, oldWorkerEvents, 2)
+	require.Equal(t, events.ProcessOutput, oldWorkerEvents[0].Type)
+	require.Equal(t, events.ProcessStatusChange, oldWorkerEvents[1].Type)
+	require.Equal(t, events.ProcessStatusRetired, oldWorkerEvents[1].Status)
 }
 
 // D13: a replace the coordinator did not ask for (the dashboard's /replace) also queues the
