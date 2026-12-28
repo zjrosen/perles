@@ -134,6 +134,34 @@ func TestValidate_InvalidOperator(t *testing.T) {
 	}
 }
 
+// ~ and !~ have no meaning on priority; they used to validate and compile to =, so
+// "priority !~ P1" returned exactly the P1 issues (perles-d73).
+func TestValidate_PriorityContainsRejected(t *testing.T) {
+	rejected := map[string]string{
+		"priority ~ P1":                      `operator "~" is not valid for priority field "priority"`,
+		"priority !~ P1":                     `operator "!~" is not valid for priority field "priority"`,
+		"priority !~ 1":                      `operator "!~" is not valid for priority field "priority"`,
+		"type = bug and not (priority ~ P1)": `operator "~" is not valid for priority field "priority"`,
+	}
+	for input, want := range rejected {
+		t.Run(input, func(t *testing.T) {
+			query, err := NewParser(input).Parse()
+			require.NoError(t, err)
+			require.EqualError(t, Validate(query), want)
+		})
+	}
+
+	for _, input := range []string{
+		"priority = P1", "priority != P1", "priority < P2", "priority > P2", "priority <= P1", "priority >= 1",
+	} {
+		t.Run(input, func(t *testing.T) {
+			query, err := NewParser(input).Parse()
+			require.NoError(t, err)
+			require.NoError(t, Validate(query))
+		})
+	}
+}
+
 func TestValidate_InvalidValue(t *testing.T) {
 	tests := []struct {
 		name  string

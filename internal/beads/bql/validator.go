@@ -218,8 +218,10 @@ func validateOperator(field string, fieldType FieldType, op TokenType) error {
 		}
 
 	case FieldPriority:
-		// Priority supports all comparison operators
-		// (already validated by parser)
+		// Priority supports comparison operators, but not ~
+		if op == TokenContains || op == TokenNotContains {
+			return fmt.Errorf("operator %q is not valid for priority field %q", op, field)
+		}
 
 	case FieldDate:
 		// Date supports comparison operators, but not ~
