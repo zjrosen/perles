@@ -485,41 +485,18 @@ var DiffViewer = struct {
 	),
 }
 
-// ShortHelp returns keybindings for the short help view (kanban mode).
-func ShortHelp() []key.Binding {
-	return []key.Binding{Common.Help, Kanban.QuitConfirm}
-}
-
-// FullHelp returns keybindings for the full help view (kanban mode).
-func FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{Common.Up, Common.Down, Common.Left, Common.Right},
-		{Kanban.Enter, Kanban.Refresh, Kanban.Yank, Kanban.NewIssue, Component.EditAction, Component.DelAction, Kanban.AddColumn, Kanban.EditColumn, Kanban.MoveColumnLeft, Kanban.MoveColumnRight},
-		{Kanban.NextView, Kanban.PrevView, Kanban.ViewMenu, Kanban.DeleteColumn},
-		{Common.Help, Kanban.ToggleStatus, Kanban.QuitConfirm},
-	}
-}
-
 // Dashboard contains keybindings specific to dashboard mode.
 var Dashboard = struct {
-	Up              key.Binding
-	Down            key.Binding
-	Left            key.Binding
-	Right           key.Binding
-	Tab             key.Binding
-	GotoTop         key.Binding
-	GotoBottom      key.Binding
-	Enter           key.Binding
-	Start           key.Binding
-	Stop            key.Binding
-	New             key.Binding
-	Rename          key.Binding
-	Filter          key.Binding
-	ClearFilter     key.Binding
-	Help            key.Binding
-	Quit            key.Binding
-	CoordinatorChat key.Binding
-	OpenInBrowser   key.Binding
+	Up            key.Binding
+	Down          key.Binding
+	GotoTop       key.Binding
+	GotoBottom    key.Binding
+	Start         key.Binding
+	Stop          key.Binding
+	New           key.Binding
+	Rename        key.Binding
+	Help          key.Binding
+	OpenInBrowser key.Binding
 }{
 	Up: key.NewBinding(
 		key.WithKeys("k", "up"),
@@ -529,18 +506,6 @@ var Dashboard = struct {
 		key.WithKeys("j", "down"),
 		key.WithHelp("j/↓", "move down"),
 	),
-	Left: key.NewBinding(
-		key.WithKeys("h", "left"),
-		key.WithHelp("h/←", "focus list"),
-	),
-	Right: key.NewBinding(
-		key.WithKeys("l", "right"),
-		key.WithHelp("l/→", "focus details"),
-	),
-	Tab: key.NewBinding(
-		key.WithKeys("tab"),
-		key.WithHelp("tab", "cycle focus"),
-	),
 	GotoTop: key.NewBinding(
 		key.WithKeys("g"),
 		key.WithHelp("g", "go to first"),
@@ -548,10 +513,6 @@ var Dashboard = struct {
 	GotoBottom: key.NewBinding(
 		key.WithKeys("G"),
 		key.WithHelp("G", "go to last"),
-	),
-	Enter: key.NewBinding(
-		key.WithKeys("enter"),
-		key.WithHelp("enter", "focus coordinator chat"),
 	),
 	Start: key.NewBinding(
 		key.WithKeys("s"),
@@ -569,25 +530,9 @@ var Dashboard = struct {
 		key.WithKeys("r"),
 		key.WithHelp("r", "rename workflow"),
 	),
-	Filter: key.NewBinding(
-		key.WithKeys("/"),
-		key.WithHelp("/", "filter"),
-	),
-	ClearFilter: key.NewBinding(
-		key.WithKeys("esc"),
-		key.WithHelp("esc", "clear filter"),
-	),
 	Help: key.NewBinding(
 		key.WithKeys("?"),
 		key.WithHelp("?", "toggle help"),
-	),
-	Quit: key.NewBinding(
-		key.WithKeys("q"),
-		key.WithHelp("q", "quit"),
-	),
-	CoordinatorChat: key.NewBinding(
-		key.WithKeys("ctrl+w"),
-		key.WithHelp("ctrl+w", "coordinator chat"),
 	),
 	OpenInBrowser: key.NewBinding(
 		key.WithKeys("o"),
@@ -610,25 +555,6 @@ func DiffViewerFullHelp() [][]key.Binding {
 		{DiffViewer.NextFile, DiffViewer.PrevFile, DiffViewer.FocusLeft, DiffViewer.FocusRight},
 		{DiffViewer.ScrollUp, DiffViewer.ScrollDown, DiffViewer.NextHunk, DiffViewer.PrevHunk},
 		{DiffViewer.CopyHunk, DiffViewer.ToggleViewMode, DiffViewer.Help, DiffViewer.Close},
-	}
-}
-
-// DashboardShortHelp returns keybindings for the short help view (dashboard mode).
-func DashboardShortHelp() []key.Binding {
-	return []key.Binding{
-		Dashboard.Help,
-		Dashboard.Filter,
-		Dashboard.Quit,
-	}
-}
-
-// DashboardFullHelp returns keybindings for the full help view (dashboard mode).
-func DashboardFullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{Dashboard.Up, Dashboard.Down, Dashboard.GotoTop, Dashboard.GotoBottom},
-		{Dashboard.Enter, Dashboard.Stop},
-		{Dashboard.New, Dashboard.Rename, Dashboard.Filter, Dashboard.ClearFilter},
-		{Dashboard.Help, Dashboard.Quit},
 	}
 }
 
