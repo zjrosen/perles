@@ -234,25 +234,25 @@ func (m *Model) triggerEpicTreeLoad() tea.Cmd {
 
 // handleEpicTreeKeysFocusTree handles key events when the tree pane has focus within the epic view.
 func (m Model) handleEpicTreeKeysFocusTree(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
-	switch msg.String() {
-	case "y": // Yank (copy) issue ID to clipboard
+	switch {
+	case key.Matches(msg, keys.Dashboard.Yank): // Copy issue ID to clipboard
 		return m.yankTreeIssueID()
 
-	case "j", "down":
+	case key.Matches(msg, keys.Dashboard.Down):
 		if m.epicTree != nil {
 			m.epicTree.MoveCursor(1)
 			m.updateEpicDetail()
 		}
 		return m, nil
 
-	case "k", "up":
+	case key.Matches(msg, keys.Dashboard.Up):
 		if m.epicTree != nil {
 			m.epicTree.MoveCursor(-1)
 			m.updateEpicDetail()
 		}
 		return m, nil
 
-	case "enter":
+	case key.Matches(msg, keys.Dashboard.TreeRefocus):
 		// Refocus tree on selected node
 		if m.epicTree != nil {
 			node := m.epicTree.SelectedNode()
@@ -263,11 +263,11 @@ func (m Model) handleEpicTreeKeysFocusTree(msg tea.KeyMsg) (mode.Controller, tea
 		}
 		return m, nil
 
-	case "d":
+	case key.Matches(msg, keys.Dashboard.TreeDirection):
 		// Toggle direction (down/up) and reload the tree for the new direction
 		return m.toggleEpicTreeDirection()
 
-	case "m":
+	case key.Matches(msg, keys.Component.ModeToggle):
 		// Toggle mode (deps/children)
 		if m.epicTree != nil {
 			m.epicTree.ToggleMode()
@@ -276,17 +276,16 @@ func (m Model) handleEpicTreeKeysFocusTree(msg tea.KeyMsg) (mode.Controller, tea
 		}
 		return m, nil
 
-	case "l", "right":
+	case key.Matches(msg, keys.Dashboard.DetailsPane):
 		// Switch to details pane
 		m.epicViewFocus = EpicFocusDetails
 		return m, nil
 
-	case "h", "left":
+	case key.Matches(msg, keys.Dashboard.TreePane):
 		// No-op, already at leftmost pane
 		return m, nil
 	}
 
-	// Handle key bindings that require key.Matches
 	if key.Matches(msg, keys.Component.EditAction) {
 		if m.epicTree != nil {
 			if node := m.epicTree.SelectedNode(); node != nil {
@@ -305,20 +304,20 @@ func (m Model) handleEpicTreeKeysFocusTree(msg tea.KeyMsg) (mode.Controller, tea
 
 // handleEpicTreeKeysFocusDetails handles key events when the details pane has focus within the epic view.
 func (m Model) handleEpicTreeKeysFocusDetails(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
-	switch msg.String() {
-	case "y": // Yank (copy) issue description to clipboard
+	switch {
+	case key.Matches(msg, keys.Dashboard.Yank): // Copy issue description to clipboard
 		return m.yankIssueDescription()
 
-	case "h", "left":
+	case key.Matches(msg, keys.Dashboard.TreePane):
 		// Switch to tree pane
 		m.epicViewFocus = EpicFocusTree
 		return m, nil
 
-	case "l", "right":
+	case key.Matches(msg, keys.Dashboard.DetailsPane):
 		// No-op, already at rightmost pane
 		return m, nil
 
-	case "j", "k", "g", "G":
+	case key.Matches(msg, keys.Dashboard.DetailsScroll):
 		// Forward scroll keys to details panel
 		if m.hasEpicDetail {
 			var cmd tea.Cmd
@@ -328,7 +327,6 @@ func (m Model) handleEpicTreeKeysFocusDetails(msg tea.KeyMsg) (mode.Controller, 
 		return m, nil
 	}
 
-	// Handle key bindings that require key.Matches
 	if key.Matches(msg, keys.Component.EditAction) {
 		// Details panel shows the tree's selected issue, so use same source
 		if m.epicTree != nil {

@@ -508,13 +508,12 @@ func (m Model) Update(msg tea.Msg) (mode.Controller, tea.Cmd) {
 	if m.showCoordinatorPanel && m.coordinatorPanel != nil && m.coordinatorPanel.IsFocused() && !m.coordinatorPanel.IsInputInNormalMode() {
 		if keyMsg, ok := msg.(tea.KeyMsg); ok {
 			// Ctrl+C shows quit modal (consistent with other modes)
-			if keyMsg.String() == "ctrl+c" {
+			if key.Matches(keyMsg, keys.Dashboard.QuitConfirm) {
 				return m, func() tea.Msg { return QuitMsg{} }
 			}
 
 			// Allow tab/shift+tab to pass through for focus cycling even in insert mode
-			if keyMsg.Type == tea.KeyTab || keyMsg.Type == tea.KeyShiftTab ||
-				keyMsg.String() == "ctrl+n" || keyMsg.String() == "ctrl+p" {
+			if key.Matches(keyMsg, keys.Dashboard.NextZone, keys.Dashboard.PrevZone) {
 				// Fall through to handleKeyMsg for focus cycling
 			} else {
 				// Forward all other key events to panel (ESC will switch to normal mode via vimtextarea)
@@ -963,10 +962,8 @@ func (m Model) listenForEvents() tea.Cmd {
 func (m Model) handleKeyMsg(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 	// If help modal is showing, handle help-specific keys
 	if m.showHelp {
-		switch msg.String() {
-		case "?", "esc":
+		if key.Matches(msg, keys.Dashboard.CloseHelp) {
 			m.showHelp = false
-			return m, nil
 		}
 		return m, nil
 	}
@@ -982,21 +979,17 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 
 	// Handle focus cycling keys (work regardless of current focus)
 	// Exception: when coordinator is focused, Tab cycles channels instead of focus
-	switch msg.String() {
-	case "tab":
-		if m.focus == FocusCoordinator && m.coordinatorPanel != nil {
-			// Tab cycles channels when in coordinator panel
-			m.coordinatorPanel.CycleChannel()
-			return m, nil
-		}
+	switch {
+	case key.Matches(msg, keys.Dashboard.CycleChannel) && m.focus == FocusCoordinator && m.coordinatorPanel != nil:
+		// Tab cycles channels when in coordinator panel
+		m.coordinatorPanel.CycleChannel()
+		return m, nil
+
+	case key.Matches(msg, keys.Dashboard.NextZone): // tab, or ctrl+n (always)
 		m.cycleFocusForward()
 		return m, nil
 
-	case "ctrl+n": // Cycle focus forward (always)
-		m.cycleFocusForward()
-		return m, nil
-
-	case "shift+tab", "ctrl+p": // Cycle focus backward
+	case key.Matches(msg, keys.Dashboard.PrevZone):
 		m.cycleFocusBackward()
 		return m, nil
 	}
@@ -1020,47 +1013,42 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 	filteredWorkflows := m.getFilteredWorkflows()
 	workflowCount := len(filteredWorkflows)
 
+	switch {
 	// Navigation
-	switch msg.String() {
-	case "j", "down":
+	case key.Matches(msg, keys.Dashboard.Down):
 		if workflowCount > 0 && m.selectedIndex < workflowCount-1 {
 			cmd := m.handleWorkflowSelectionChange(m.selectedIndex + 1)
 			return m, cmd
 		}
 		return m, nil
 
-	case "k", "up":
+	case key.Matches(msg, keys.Dashboard.Up):
 		if m.selectedIndex > 0 {
 			cmd := m.handleWorkflowSelectionChange(m.selectedIndex - 1)
 			return m, cmd
 		}
 		return m, nil
 
-	case "g": // Go to first workflow
+	case key.Matches(msg, keys.Dashboard.GotoTop):
 		cmd := m.handleWorkflowSelectionChange(0)
 		return m, cmd
 
-	case "G": // Go to last workflow
+	case key.Matches(msg, keys.Dashboard.GotoBottom):
 		if workflowCount > 0 {
 			cmd := m.handleWorkflowSelectionChange(workflowCount - 1)
 			return m, cmd
 		}
 		return m, nil
-	}
 
-	// Global actions (available from table focus)
-	switch {
 	case key.Matches(msg, keys.Dashboard.Rename):
 		return m.renameSelectedWorkflow()
-	}
 
-	switch msg.String() {
 	// Filter
-	case "/": // Activate filter
+	case key.Matches(msg, keys.Dashboard.Filter):
 		m.filter = m.filter.Activate()
 		return m, m.filter.Init()
 
-	case "esc": // Clear filter, or quit if no filter
+	case key.Matches(msg, keys.Dashboard.Back): // Clear filter, or quit if no filter
 		if m.filter.HasFilter() {
 			m.filter = m.filter.Clear()
 			m.selectedIndex = 0
@@ -1069,13 +1057,13 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 		return m, func() tea.Msg { return QuitMsg{} }
 
 	// Help
-	case "?": // Toggle help
+	case key.Matches(msg, keys.Dashboard.Help):
 		m.showHelp = !m.showHelp
 		m.helpModal = m.helpModal.SetSize(m.width, m.height)
 		return m, nil
 
 	// Quick actions
-	case "s": // Start or Resume workflow
+	case key.Matches(msg, keys.Dashboard.Start): // Start or Resume workflow
 		workflow := m.SelectedWorkflow()
 		if workflow == nil {
 			return m, nil
@@ -1085,36 +1073,36 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 		}
 		return m.startSelectedWorkflow()
 
-	case "x": // Pause workflow
+	case key.Matches(msg, keys.Dashboard.Stop): // Pause workflow
 		return m.pauseSelectedWorkflow()
 
-	case "a": // Archive workflow (only when session persistence is enabled)
+	case key.Matches(msg, keys.Dashboard.Archive): // Only when session persistence is enabled
 		return m.archiveSelectedWorkflow()
 
-	case "o": // Open session in browser
+	case key.Matches(msg, keys.Dashboard.OpenInBrowser):
 		return m.openSessionInBrowser()
 
-	case "n", "N": // New workflow (always starts immediately)
+	case key.Matches(msg, keys.Dashboard.New): // New workflow (always starts immediately)
 		return m.openNewWorkflowModal()
 
-	case "ctrl+w": // Toggle coordinator chat panel
+	case key.Matches(msg, keys.Dashboard.ToggleCoordinator):
 		return m.toggleCoordinatorPanel()
 
-	case "ctrl+k": // Previous tab in coordinator panel
+	case key.Matches(msg, keys.Dashboard.PrevTab):
 		if m.showCoordinatorPanel && m.coordinatorPanel != nil {
 			m.coordinatorPanel.PrevTab()
 			return m, nil
 		}
 		return m, nil
 
-	case "ctrl+j": // Next tab in coordinator panel
+	case key.Matches(msg, keys.Dashboard.NextTab):
 		if m.showCoordinatorPanel && m.coordinatorPanel != nil {
 			m.coordinatorPanel.NextTab()
 			return m, nil
 		}
 		return m, nil
 
-	case "enter": // Focus coordinator panel for selected workflow
+	case key.Matches(msg, keys.Dashboard.FocusCoordinator): // For the selected workflow
 		// Clear notification flag for the selected workflow
 		if wf := m.SelectedWorkflow(); wf != nil {
 			m.clearNotificationForWorkflow(wf.ID)
@@ -1133,7 +1121,7 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 		}
 		return m, nil
 
-	case "q", "ctrl+c":
+	case key.Matches(msg, keys.Dashboard.Quit):
 		return m, func() tea.Msg { return QuitMsg{} }
 	}
 
@@ -1144,16 +1132,16 @@ func (m Model) handleTableKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 // Dispatches to tree pane or details pane handler based on epicViewFocus.
 func (m Model) handleEpicTreeKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) {
 	// Handle global keys that should work from epic view
-	switch msg.String() {
-	case "?": // Toggle help
+	switch {
+	case key.Matches(msg, keys.Dashboard.Help):
 		m.showHelp = !m.showHelp
 		m.helpModal = m.helpModal.SetSize(m.width, m.height)
 		return m, nil
 
-	case "ctrl+w": // Toggle coordinator chat panel
+	case key.Matches(msg, keys.Dashboard.ToggleCoordinator):
 		return m.toggleCoordinatorPanel()
 
-	case "q", "ctrl+c", "esc":
+	case key.Matches(msg, keys.Dashboard.Quit, keys.Dashboard.Back):
 		return m, func() tea.Msg { return QuitMsg{} }
 	}
 
@@ -1173,29 +1161,29 @@ func (m Model) handleCoordinatorKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) 
 	// If the input is in normal mode, forward vim motion keys to the vimtextarea
 	// so j/k/h/l etc. work as expected for cursor navigation
 	if m.coordinatorPanel != nil && m.coordinatorPanel.IsInputInNormalMode() {
-		switch msg.String() {
+		switch {
 		// Dashboard-level keys that should NOT be forwarded to vimtextarea
-		case "?": // Toggle help
+		case key.Matches(msg, keys.Dashboard.Help):
 			m.showHelp = !m.showHelp
 			m.helpModal = m.helpModal.SetSize(m.width, m.height)
 			return m, nil
 
-		case "ctrl+w": // Toggle coordinator chat panel (closes it)
+		case key.Matches(msg, keys.Dashboard.ToggleCoordinator): // Closes the panel
 			m.showCoordinatorPanel = false
 			m.coordinatorPanel = nil
 			m.focus = FocusTable
 			m.updateComponentFocusStates()
 			return m, nil
 
-		case "ctrl+k": // Previous tab in coordinator panel
+		case key.Matches(msg, keys.Dashboard.PrevTab):
 			m.coordinatorPanel.PrevTab()
 			return m, nil
 
-		case "ctrl+j": // Next tab in coordinator panel
+		case key.Matches(msg, keys.Dashboard.NextTab):
 			m.coordinatorPanel.NextTab()
 			return m, nil
 
-		case "q", "ctrl+c":
+		case key.Matches(msg, keys.Dashboard.Quit):
 			return m, func() tea.Msg { return QuitMsg{} }
 
 		default:
@@ -1206,34 +1194,34 @@ func (m Model) handleCoordinatorKeys(msg tea.KeyMsg) (mode.Controller, tea.Cmd) 
 		}
 	}
 
-	switch msg.String() {
-	case "?": // Toggle help
+	switch {
+	case key.Matches(msg, keys.Dashboard.Help):
 		m.showHelp = !m.showHelp
 		m.helpModal = m.helpModal.SetSize(m.width, m.height)
 		return m, nil
 
-	case "ctrl+w": // Toggle coordinator chat panel (closes it)
+	case key.Matches(msg, keys.Dashboard.ToggleCoordinator): // Closes the panel
 		m.showCoordinatorPanel = false
 		m.coordinatorPanel = nil
 		m.focus = FocusTable
 		m.updateComponentFocusStates()
 		return m, nil
 
-	case "ctrl+k": // Previous tab in coordinator panel
+	case key.Matches(msg, keys.Dashboard.PrevTab):
 		if m.coordinatorPanel != nil {
 			m.coordinatorPanel.PrevTab()
 			return m, nil
 		}
 		return m, nil
 
-	case "ctrl+j": // Next tab in coordinator panel
+	case key.Matches(msg, keys.Dashboard.NextTab):
 		if m.coordinatorPanel != nil {
 			m.coordinatorPanel.NextTab()
 			return m, nil
 		}
 		return m, nil
 
-	case "q", "ctrl+c", "esc":
+	case key.Matches(msg, keys.Dashboard.Quit, keys.Dashboard.Back):
 		return m, func() tea.Msg { return QuitMsg{} }
 	}
 

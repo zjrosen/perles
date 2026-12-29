@@ -182,6 +182,10 @@ var Search = struct {
 	Help        key.Binding
 	Quit        key.Binding
 	QuitConfirm key.Binding // Ctrl+C quit with confirmation (search-specific)
+	InputDown   key.Binding // Down arrow in the search input moves to results
+	TreeBack    key.Binding // Tree sub-mode: previous root
+	TreeRoot    key.Binding // Tree sub-mode: original root
+	TreeDir     key.Binding // Tree sub-mode: toggle direction
 }{
 	Up: key.NewBinding(
 		key.WithKeys("k", "up"),
@@ -235,13 +239,31 @@ var Search = struct {
 		key.WithKeys("?"),
 		key.WithHelp("?", "toggle help"),
 	),
+	// Quit is q alone: ctrl+c is QuitConfirm, and in the help overlay ctrl+c
+	// does nothing.
 	Quit: key.NewBinding(
-		key.WithKeys("q", "ctrl+c"),
+		key.WithKeys("q"),
 		key.WithHelp("q", "quit"),
 	),
 	QuitConfirm: key.NewBinding(
 		key.WithKeys("ctrl+c"),
 		key.WithHelp("ctrl+c", "quit"),
+	),
+	InputDown: key.NewBinding(
+		key.WithKeys("down"),
+		key.WithHelp("↓", "focus results"),
+	),
+	TreeBack: key.NewBinding(
+		key.WithKeys("u"),
+		key.WithHelp("u", "previous root"),
+	),
+	TreeRoot: key.NewBinding(
+		key.WithKeys("U"),
+		key.WithHelp("U", "original root"),
+	),
+	TreeDir: key.NewBinding(
+		key.WithKeys("d"),
+		key.WithHelp("d", "toggle direction"),
 	),
 }
 
@@ -368,6 +390,10 @@ var App = struct {
 	ChatPrevTab     key.Binding
 	ChatNextSession key.Binding
 	ChatPrevSession key.Binding
+	ChatCycleTab    key.Binding // ctrl+] cycles the chat panel tabs
+	ChatWorkflows   key.Binding // ctrl+t jumps to the Workflows tab
+	ChatQuit        key.Binding // ctrl+c asks to quit from the chat panel
+	ChatRetire      key.Binding // d (twice) retires a session in the Sessions tab
 }{
 	ToggleChatPanel: key.NewBinding(
 		key.WithKeys("ctrl+w"),
@@ -392,6 +418,23 @@ var App = struct {
 	ChatPrevSession: key.NewBinding(
 		key.WithKeys("ctrl+p"),
 		key.WithHelp("ctrl+p", "prev chat session"),
+	),
+	// ctrl+[ is not used: terminals send it as esc.
+	ChatCycleTab: key.NewBinding(
+		key.WithKeys("ctrl+]"),
+		key.WithHelp("ctrl+]", "cycle chat tabs"),
+	),
+	ChatWorkflows: key.NewBinding(
+		key.WithKeys("ctrl+t"),
+		key.WithHelp("ctrl+t", "workflows tab"),
+	),
+	ChatQuit: key.NewBinding(
+		key.WithKeys("ctrl+c"),
+		key.WithHelp("ctrl+c", "quit"),
+	),
+	ChatRetire: key.NewBinding(
+		key.WithKeys("d"),
+		key.WithHelp("d d", "retire session"),
 	),
 }
 
@@ -497,6 +540,28 @@ var Dashboard = struct {
 	Rename        key.Binding
 	Help          key.Binding
 	OpenInBrowser key.Binding
+
+	CloseHelp         key.Binding // Closes the help overlay
+	Filter            key.Binding
+	Back              key.Binding // esc: clear filter, else back to kanban
+	Quit              key.Binding // q/ctrl+c: back to kanban
+	QuitConfirm       key.Binding // ctrl+c while typing in the coordinator input
+	Archive           key.Binding
+	FocusCoordinator  key.Binding
+	ToggleCoordinator key.Binding
+	PrevTab           key.Binding // Previous coordinator panel tab
+	NextTab           key.Binding // Next coordinator panel tab
+	NextZone          key.Binding // Next focus zone
+	PrevZone          key.Binding // Previous focus zone
+	CycleChannel      key.Binding // tab in the coordinator panel
+	ThreadPicker      key.Binding
+	ClearThread       key.Binding // esc with an empty coordinator input
+	Yank              key.Binding // Epic tree: copy ID; details: copy description
+	TreeRefocus       key.Binding
+	TreeDirection     key.Binding
+	TreePane          key.Binding // Epic view: focus the tree pane
+	DetailsPane       key.Binding // Epic view: focus the details pane
+	DetailsScroll     key.Binding // Scroll keys forwarded to the epic details pane
 }{
 	Up: key.NewBinding(
 		key.WithKeys("k", "up"),
@@ -537,6 +602,91 @@ var Dashboard = struct {
 	OpenInBrowser: key.NewBinding(
 		key.WithKeys("o"),
 		key.WithHelp("o", "open in browser"),
+	),
+	CloseHelp: key.NewBinding(
+		key.WithKeys("?", "esc"),
+		key.WithHelp("?/esc", "close help"),
+	),
+	Filter: key.NewBinding(
+		key.WithKeys("/"),
+		key.WithHelp("/", "filter workflows"),
+	),
+	Back: key.NewBinding(
+		key.WithKeys("esc"),
+		key.WithHelp("esc", "clear filter / back to kanban"),
+	),
+	Quit: key.NewBinding(
+		key.WithKeys("q", "ctrl+c"),
+		key.WithHelp("q", "back to kanban"),
+	),
+	QuitConfirm: key.NewBinding(
+		key.WithKeys("ctrl+c"),
+		key.WithHelp("ctrl+c", "back to kanban"),
+	),
+	Archive: key.NewBinding(
+		key.WithKeys("a"),
+		key.WithHelp("a", "archive workflow"),
+	),
+	FocusCoordinator: key.NewBinding(
+		key.WithKeys("enter"),
+		key.WithHelp("enter", "focus coordinator"),
+	),
+	ToggleCoordinator: key.NewBinding(
+		key.WithKeys("ctrl+w"),
+		key.WithHelp("ctrl+w", "toggle coordinator panel"),
+	),
+	PrevTab: key.NewBinding(
+		key.WithKeys("ctrl+k"),
+		key.WithHelp("ctrl+k", "previous tab"),
+	),
+	NextTab: key.NewBinding(
+		key.WithKeys("ctrl+j"),
+		key.WithHelp("ctrl+j", "next tab"),
+	),
+	NextZone: key.NewBinding(
+		key.WithKeys("tab", "ctrl+n"),
+		key.WithHelp("tab/ctrl+n", "next zone"),
+	),
+	PrevZone: key.NewBinding(
+		key.WithKeys("shift+tab", "ctrl+p"),
+		key.WithHelp("shift+tab/ctrl+p", "previous zone"),
+	),
+	CycleChannel: key.NewBinding(
+		key.WithKeys("tab"),
+		key.WithHelp("tab", "cycle message channel"),
+	),
+	ThreadPicker: key.NewBinding(
+		key.WithKeys("ctrl+t"),
+		key.WithHelp("ctrl+t", "thread picker"),
+	),
+	ClearThread: key.NewBinding(
+		key.WithKeys("esc"),
+		key.WithHelp("esc", "leave thread"),
+	),
+	Yank: key.NewBinding(
+		key.WithKeys("y"),
+		key.WithHelp("y", "copy ID / description"),
+	),
+	TreeRefocus: key.NewBinding(
+		key.WithKeys("enter"),
+		key.WithHelp("enter", "refocus on issue"),
+	),
+	TreeDirection: key.NewBinding(
+		key.WithKeys("d"),
+		key.WithHelp("d", "toggle direction"),
+	),
+	TreePane: key.NewBinding(
+		key.WithKeys("h", "left"),
+		key.WithHelp("h", "tree pane"),
+	),
+	DetailsPane: key.NewBinding(
+		key.WithKeys("l", "right"),
+		key.WithHelp("l", "details pane"),
+	),
+	// The arrow keys are not forwarded: only j/k/g/G scroll the details.
+	DetailsScroll: key.NewBinding(
+		key.WithKeys("j", "k", "g", "G"),
+		key.WithHelp("j/k/g/G", "scroll details"),
 	),
 }
 

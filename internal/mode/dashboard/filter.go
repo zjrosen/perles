@@ -3,10 +3,12 @@ package dashboard
 import (
 	"strings"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
 	"github.com/zjrosen/perles/internal/ui/styles"
 )
@@ -91,11 +93,11 @@ func (f FilterState) Update(msg tea.Msg) (FilterState, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
-		switch msg.Type {
-		case tea.KeyEsc:
+		switch {
+		case key.Matches(msg, keys.Common.Escape):
 			// Escape clears filter and deactivates
 			return f.Clear(), nil
-		case tea.KeyEnter:
+		case key.Matches(msg, keys.Common.Enter):
 			// Enter confirms filter and deactivates input but keeps filter
 			f.filterText = f.textInput.Value()
 			f.active = false

@@ -38,7 +38,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m.handleBoardKey(msg)
 	case ViewHelp:
 		switch {
-		case msg.Type == tea.KeyCtrlC:
+		case key.Matches(msg, keys.Kanban.QuitConfirm):
 			return m, func() tea.Msg { return mode.RequestQuitMsg{} }
 		case key.Matches(msg, keys.Common.Quit):
 			return m, tea.Quit
@@ -70,13 +70,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 func (m Model) handleBoardKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	// Dismiss error on any key press (except Ctrl+C)
 	// Don't return early - let the key continue to be processed
-	if m.err != nil && msg.Type != tea.KeyCtrlC {
+	if m.err != nil && !key.Matches(msg, keys.Kanban.QuitConfirm) {
 		m.err = nil
 		m.errContext = ""
 	}
 
 	switch {
-	case msg.Type == tea.KeyCtrlC:
+	case key.Matches(msg, keys.Kanban.QuitConfirm):
 		return m, func() tea.Msg { return mode.RequestQuitMsg{} }
 
 	case key.Matches(msg, keys.Common.Quit):
@@ -368,7 +368,7 @@ func (m Model) handleBoardKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleColumnEditorKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil
@@ -381,7 +381,7 @@ func (m Model) handleColumnEditorKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleNewViewModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil
@@ -394,7 +394,7 @@ func (m Model) handleNewViewModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleDeleteViewModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil
@@ -407,7 +407,7 @@ func (m Model) handleDeleteViewModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleEditIssueKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil
@@ -420,7 +420,7 @@ func (m Model) handleEditIssueKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleDeleteIssueKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		m.deleteIssueIDs = nil
@@ -464,7 +464,7 @@ func (m Model) openDeleteConfirm(msg details.DeleteIssueMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleViewMenuKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil
@@ -477,7 +477,7 @@ func (m Model) handleViewMenuKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleDeleteColumnModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		m.pendingDeleteColumn = -1
@@ -491,7 +491,7 @@ func (m Model) handleDeleteColumnModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleRenameViewModalKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	if msg.Type == tea.KeyCtrlC {
+	if key.Matches(msg, keys.Kanban.QuitConfirm) {
 		// Close overlay instead of quitting
 		m.view = ViewBoard
 		return m, nil

@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	zone "github.com/lrstanley/bubblezone"
 
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/mode"
 	"github.com/zjrosen/perles/internal/orchestration/events"
 	"github.com/zjrosen/perles/internal/orchestration/metrics"
@@ -316,38 +318,38 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 		// Handle tab switching with Ctrl+] (cycles through tabs)
 		// Note: Ctrl+[ is not used because it's indistinguishable from Escape in terminals
-		if msg.Type == tea.KeyCtrlCloseBracket {
+		if key.Matches(msg, keys.App.ChatCycleTab) {
 			m = m.NextTab()
 			return m, nil
 		}
 
 		// Handle tab switching with Ctrl+K (previous tab) and Ctrl+J (next tab)
-		if msg.Type == tea.KeyCtrlK {
+		if key.Matches(msg, keys.App.ChatPrevTab) {
 			m = m.PrevTab()
 			return m, nil
 		}
-		if msg.Type == tea.KeyCtrlJ {
+		if key.Matches(msg, keys.App.ChatNextTab) {
 			m = m.NextTab()
 			return m, nil
 		}
 
 		// Handle Ctrl+C for quit - always show quit modal regardless of vim mode
-		if msg.Type == tea.KeyCtrlC {
+		if key.Matches(msg, keys.App.ChatQuit) {
 			return m, func() tea.Msg { return RequestQuitMsg{} }
 		}
 
 		// Handle Ctrl+N/P for session cycling (works in Chat and Sessions tabs)
-		if msg.Type == tea.KeyCtrlN {
+		if key.Matches(msg, keys.App.ChatNextSession) {
 			m = m.NextSession()
 			return m, nil
 		}
-		if msg.Type == tea.KeyCtrlP {
+		if key.Matches(msg, keys.App.ChatPrevSession) {
 			m = m.PrevSession()
 			return m, nil
 		}
 
 		// Handle Ctrl+T to jump to Workflows tab
-		if msg.Type == tea.KeyCtrlT {
+		if key.Matches(msg, keys.App.ChatWorkflows) {
 			m.activeTab = TabWorkflows
 			return m, nil
 		}
@@ -358,8 +360,8 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			// Clamp cursor to valid range (handles case where sessions were removed)
 			m = m.clampSessionListCursor()
 
-			switch msg.String() {
-			case "j", "down":
+			switch {
+			case key.Matches(msg, keys.Common.Down):
 				// Move cursor down in session list - also clears pending retire
 				m.pendingRetireSessionID = ""
 				// Max cursor is len(sessions) since index 0 is "Create new session"
@@ -367,14 +369,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 					m.sessionListCursor++
 				}
 				return m, nil
-			case "k", "up":
+			case key.Matches(msg, keys.Common.Up):
 				// Move cursor up in session list - also clears pending retire
 				m.pendingRetireSessionID = ""
 				if m.sessionListCursor > 0 {
 					m.sessionListCursor--
 				}
 				return m, nil
-			case "enter":
+			case key.Matches(msg, keys.Common.Enter):
 				m.pendingRetireSessionID = ""
 				if m.sessionListCursor == 0 {
 					// "Create new session" option selected
@@ -388,7 +390,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 					m.activeTab = TabChat
 				}
 				return m, nil
-			case "d":
+			case key.Matches(msg, keys.App.ChatRetire):
 				// Retire/delete the selected session (two-step confirmation)
 				// Only works on session items (not "Create new session" at index 0)
 				if m.sessionListCursor == 0 {
@@ -409,7 +411,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 					}
 				}
 				return m, nil
-			case "esc":
+			case key.Matches(msg, keys.Common.Escape):
 				// Cancel pending retirement
 				m.pendingRetireSessionID = ""
 				return m, nil
@@ -426,20 +428,20 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 			m = m.clampWorkflowListCursor()
 			workflows := m.getWorkflowsForTab()
 
-			switch msg.String() {
-			case "j", "down":
+			switch {
+			case key.Matches(msg, keys.Common.Down):
 				// Move cursor down in workflow list
 				if m.workflowListCursor < len(workflows)-1 {
 					m.workflowListCursor++
 				}
 				return m, nil
-			case "k", "up":
+			case key.Matches(msg, keys.Common.Up):
 				// Move cursor up in workflow list
 				if m.workflowListCursor > 0 {
 					m.workflowListCursor--
 				}
 				return m, nil
-			case "enter":
+			case key.Matches(msg, keys.Common.Enter):
 				// Select workflow and switch to Chat tab
 				if len(workflows) > 0 && m.workflowListCursor < len(workflows) {
 					return m.selectWorkflowFromTab(workflows[m.workflowListCursor])

@@ -1031,7 +1031,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	switch m.view {
 	case ViewHelp:
 		switch {
-		case msg.String() == "q":
+		case key.Matches(msg, keys.Search.Quit):
 			return m, tea.Quit
 		case key.Matches(msg, keys.Common.Escape), key.Matches(msg, keys.Common.Help):
 			m.view = ViewSearch
@@ -1045,7 +1045,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, cmd
 
 	case ViewSaveAction:
-		if msg.Type == tea.KeyCtrlC {
+		if key.Matches(msg, keys.Search.QuitConfirm) {
 			// Close overlay instead of quitting
 			m.view = ViewSearch
 			return m, nil
@@ -1061,7 +1061,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, cmd
 
 	case ViewDeleteConfirm:
-		if msg.Type == tea.KeyCtrlC {
+		if key.Matches(msg, keys.Search.QuitConfirm) {
 			// Close overlay instead of quitting
 			m.view = ViewSearch
 			m.selectedIssue = nil
@@ -1074,7 +1074,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, cmd
 
 	case ViewAddComment:
-		if msg.Type == tea.KeyCtrlC {
+		if key.Matches(msg, keys.Search.QuitConfirm) {
 			m.view = ViewSearch
 			return m, nil
 		}
@@ -1083,7 +1083,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, cmd
 
 	case ViewEditIssue:
-		if msg.Type == tea.KeyCtrlC {
+		if key.Matches(msg, keys.Search.QuitConfirm) {
 			// Close overlay instead of quitting
 			m.view = ViewSearch
 			return m, nil
@@ -1096,8 +1096,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 	// When focused on search input, only intercept specific keys
 	// All other keys (including j/k/h/l) go to the input
-	// IMPORTANT: We use msg.String() for some keys here because key.Matches() would
-	// intercept keys that should type into the input (e.g., j/k/h/l)
+	// Only bindings with no printable keys are matched here: keys.Search.Down
+	// (j/down) would intercept keys that should type into the input (j/k/h/l).
 	if m.focus == FocusSearch {
 		// When vim is enabled and in insert mode, ESC should switch to normal mode (handled by vimtextarea)
 		// Only exit search when vim is disabled or already in normal mode
@@ -1107,15 +1107,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 
 		switch {
-		case msg.Type == tea.KeyCtrlC:
+		case key.Matches(msg, keys.Search.QuitConfirm):
 			return m, func() tea.Msg { return mode.RequestQuitMsg{} }
-		case msg.String() == "tab" || msg.String() == "ctrl+n":
+		case key.Matches(msg, keys.Component.Tab, keys.Component.Next):
 			// Exit search input, move to results
 			m.input.Blur()
 			m.focus = FocusResults
 			m.showSearchErr = true // Show any pending error now
 			return m, nil
-		case msg.String() == "ctrl+p":
+		case key.Matches(msg, keys.Component.Prev):
 			// Cycle backward from search to details
 			m.input.Blur()
 			m.showSearchErr = true
@@ -1152,7 +1152,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			}).SetSize(m.width, m.height).SetBoxWidth(30)
 			m.view = ViewSaveAction
 			return m, nil
-		case msg.String() == "down":
+		case key.Matches(msg, keys.Search.InputDown):
 			// Down arrow always moves to results
 			m.input.Blur()
 			m.focus = FocusResults
@@ -1177,9 +1177,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 	// Tree sub-mode specific handling (when focused on tree panel)
 	if m.subMode == mode.SubModeTree && m.focus == FocusResults {
 		switch {
-		case msg.Type == tea.KeyCtrlC:
+		case key.Matches(msg, keys.Search.QuitConfirm):
 			return m, func() tea.Msg { return mode.RequestQuitMsg{} }
-		case msg.String() == "q":
+		case key.Matches(msg, keys.Search.Quit):
 			return m, tea.Quit
 		case key.Matches(msg, keys.Search.Blur):
 			return m, func() tea.Msg { return ExitToKanbanMsg{} }
@@ -1208,13 +1208,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			return m, nil
 		case key.Matches(msg, keys.Search.OpenTree):
 			return m.refocusTree()
-		case msg.String() == "u":
+		case key.Matches(msg, keys.Search.TreeBack):
 			return m.treeGoBack()
-		case msg.String() == "U":
+		case key.Matches(msg, keys.Search.TreeRoot):
 			return m.treeGoToOriginal()
-		case msg.String() == "d":
+		case key.Matches(msg, keys.Search.TreeDir):
 			return m.toggleTreeDirection()
-		case msg.String() == "m":
+		case key.Matches(msg, keys.Component.ModeToggle):
 			return m.toggleTreeMode()
 		case key.Matches(msg, keys.Search.SaveColumn):
 			// Save current tree as column
@@ -1257,10 +1257,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		case key.Matches(msg, keys.Search.Yank):
 			// Yank (copy) issue ID to clipboard
 			return m.yankTreeIssueID()
-		case msg.String() == "tab" || msg.String() == "ctrl+n":
+		case key.Matches(msg, keys.Component.Tab, keys.Component.Next):
 			m.focus = FocusDetails
 			return m, nil
-		case msg.String() == "ctrl+p":
+		case key.Matches(msg, keys.Component.Prev):
 			m.focus = FocusDetails
 			return m, nil
 		}
@@ -1268,10 +1268,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 	// Not in search input - handle navigation and global keys
 	switch {
-	case msg.Type == tea.KeyCtrlC:
+	case key.Matches(msg, keys.Search.QuitConfirm):
 		return m, func() tea.Msg { return mode.RequestQuitMsg{} }
 
-	case msg.String() == "q":
+	case key.Matches(msg, keys.Search.Quit):
 		return m, tea.Quit
 
 	case key.Matches(msg, keys.Search.Blur):
@@ -1352,7 +1352,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case msg.String() == "ctrl+n":
+	case key.Matches(msg, keys.Component.Next):
 		// In tree sub-mode: cycle Results <-> Details (no search input)
 		if m.subMode == mode.SubModeTree {
 			switch m.focus {
@@ -1378,7 +1378,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case msg.String() == "ctrl+p":
+	case key.Matches(msg, keys.Component.Prev):
 		// In tree sub-mode: cycle Details <-> Results (no search input)
 		if m.subMode == mode.SubModeTree {
 			switch m.focus {
@@ -1404,7 +1404,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case msg.String() == "tab":
+	case key.Matches(msg, keys.Component.Tab):
 		// In tree sub-mode: cycle Results <-> Details (no search input)
 		if m.subMode == mode.SubModeTree {
 			switch m.focus {

@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/mode"
 	"github.com/zjrosen/perles/internal/mode/shared"
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
@@ -661,11 +663,11 @@ func (p *CoordinatorPanel) Update(msg tea.Msg) (*CoordinatorPanel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		// Handle tab navigation keys (always, regardless of focus)
-		switch msg.String() {
-		case "ctrl+k":
+		switch {
+		case key.Matches(msg, keys.Dashboard.PrevTab):
 			p.PrevTab()
 			return p, nil
-		case "ctrl+j":
+		case key.Matches(msg, keys.Dashboard.NextTab):
 			p.NextTab()
 			return p, nil
 		}
@@ -704,7 +706,7 @@ func (p *CoordinatorPanel) Update(msg tea.Msg) (*CoordinatorPanel, tea.Cmd) {
 			}
 
 			// Handle Ctrl+t for thread picker (toggle - only for fabric channels, not DM)
-			if msg.String() == "ctrl+t" && !p.mentionModel.IsActive() {
+			if key.Matches(msg, keys.Dashboard.ThreadPicker) && !p.mentionModel.IsActive() {
 				// If picker is already open, close it
 				if p.threadPickerModel.IsActive() {
 					p.threadPickerModel = p.threadPickerModel.Deactivate()
@@ -730,14 +732,14 @@ func (p *CoordinatorPanel) Update(msg tea.Msg) (*CoordinatorPanel, tea.Cmd) {
 			}
 
 			// Handle Tab for channel cycling (only when not in autocomplete)
-			if msg.String() == "tab" && !p.mentionModel.IsActive() && !p.threadPickerModel.IsActive() {
+			if key.Matches(msg, keys.Dashboard.CycleChannel) && !p.mentionModel.IsActive() && !p.threadPickerModel.IsActive() {
 				p.CycleChannel()
 				return p, nil
 			}
 
 			// Handle Esc to clear active thread (when in insert mode with empty input)
 			// If input has content, Esc is handled by vimtextarea to switch to normal mode
-			if msg.String() == "esc" && p.ActiveThreadID() != "" && p.input.Value() == "" {
+			if key.Matches(msg, keys.Dashboard.ClearThread) && p.ActiveThreadID() != "" && p.input.Value() == "" {
 				p.ClearActiveThread()
 				return p, nil
 			}
