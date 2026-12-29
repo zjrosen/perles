@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -100,6 +101,39 @@ func TestHandler_Get(t *testing.T) {
 	assert.Equal(t, "running", resp.State)
 	assert.Equal(t, 19001, resp.Port)
 	assert.True(t, resp.IsHealthy)
+}
+
+// ended_at is the completion time of a finished workflow, and is left out otherwise.
+func TestHandler_Get_EndedAt(t *testing.T) {
+	ended := time.Date(2026, 12, 26, 16, 41, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		state       controlplane.WorkflowState
+		completedAt *time.Time
+		want        any
+	}{
+		"completed": {controlplane.WorkflowCompleted, &ended, "2026-12-26T16:41:00Z"},
+		"failed":    {controlplane.WorkflowFailed, &ended, "2026-12-26T16:41:00Z"},
+		"running":   {controlplane.WorkflowRunning, nil, nil},
+		"paused":    {controlplane.WorkflowPaused, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mockCP := mocks.NewMockControlPlane(t)
+			mockCP.EXPECT().Get(mock.Anything, controlplane.WorkflowID("wf-123")).
+				Return(&controlplane.WorkflowInstance{ID: "wf-123", State: tc.state, CompletedAt: tc.completedAt}, nil).Once()
+			mockCP.EXPECT().GetHealthStatus(controlplane.WorkflowID("wf-123")).
+				Return(controlplane.HealthStatus{}, false).Once()
+
+			w := httptest.NewRecorder()
+			NewHandler(mockCP).Routes().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/workflows/wf-123", nil))
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var resp map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			got, present := resp["ended_at"]
+			require.Equal(t, tc.want != nil, present)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestHandler_Get_NotFound(t *testing.T) {

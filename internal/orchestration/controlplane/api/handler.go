@@ -611,6 +611,9 @@ func (h *Handler) workflowToResponse(wf *controlplane.WorkflowInstance) Workflow
 	if snap.StartedAt != nil {
 		resp.StartedAt = snap.StartedAt
 	}
+	if snap.State.IsTerminal() {
+		resp.EndedAt = snap.CompletedAt
+	}
 
 	// Add health status if available
 	if status, ok := h.cp.GetHealthStatus(wf.ID); ok {
