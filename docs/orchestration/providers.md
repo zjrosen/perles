@@ -23,7 +23,7 @@ Each provider has its own settings block under `orchestration` (`claude`, `amp`,
 - **Finding the CLI.** Perles checks the provider's known install locations listed below, in order, and then your `PATH` (on Windows the binary name gets a `.exe` suffix). If the CLI isn't found, the agent fails to start with an error listing every path checked.
 - **Signing in.** Perles doesn't sign the CLI in for you. Install it and sign in with its own login (or API key) on the machine that runs perles before you start a workflow.
 - **Full permissions.** Every agent runs with its CLI's skip-permissions mode, so it never stops to ask for approval. See the cost and permissions warning on [Orchestration](index.md).
-- **MCP tools.** Each agent reaches perles' MCP server over HTTP: the coordinator as `perles-orchestrator` (`/mcp`), a worker as `perles-worker` (`/worker/<id>`) and the observer as `perles-observer` (`/observer`). Each provider gets that server in its own format, described in its section.
+- **MCP tools.** Each agent reaches perles' MCP server over HTTP: the coordinator as `perles-orchestrator` (`/mcp`), a worker as `perles-worker` (`/worker/<id>`; Gemini and Cursor name it after the worker ID, e.g. `perles-worker-1`) and the observer as `perles-observer` (`/observer`). Each provider gets that server in its own format, described in its section.
 - **System prompt.** Only Claude Code takes the system prompt as a separate flag (`--append-system-prompt`). Every other provider receives it in front of the prompt, separated by a blank line.
 - **`BEADS_DIR`.** When perles has a beads directory, each agent gets it in `BEADS_DIR`, so `bd` commands the agent runs use the same workspace.
 
@@ -71,14 +71,18 @@ Each provider has its own settings block under `orchestration` (`claude`, `amp`,
 | | |
 |---|---|
 | CLI binary | `gemini` (Gemini CLI, `npm install -g @google/gemini-cli`). Known locations: `~/.npm/bin/gemini`, `/opt/homebrew/bin/gemini`, `/usr/local/bin/gemini`, then `PATH` |
-| Auth | Checked before every spawn, in order: the Gemini CLI OAuth token file `~/.gemini/mcp-oauth-tokens-v2.json`, then `GEMINI_API_KEY`, then `GOOGLE_API_KEY`. With none of them the agent fails with `gemini: no authentication found` |
+| Auth | Checked before every spawn, in order: the Google login Gemini CLI saves in `~/.gemini/oauth_creds.json` (under `GEMINI_CLI_HOME` when that is set), then `GEMINI_API_KEY`, then `GOOGLE_API_KEY`. With none of them the agent fails with `gemini: no authentication found` |
 | Config keys | `gemini.model` |
 | Default model | `gemini-3.8-flash` (set e.g. `gemini-3.1-pro-preview` to override) |
-| MCP delivery | Merged into `{workDir}/.gemini/settings.json` as `{"mcpServers":{"<name>":{"httpUrl":"..."}}}` before each spawn |
-| Headless flags | `-m <model> --yolo --output-format stream-json`; follow-up messages add `--resume <session-id>` and pass the prompt with `-p` |
-| Limitations | Perles merges its MCP server entry into `{workDir}/.gemini/settings.json`, and the merge rewrites the file with sorted keys and its own two-space indentation, so your layout of the file isn't preserved. No tool allow/deny lists |
+| MCP delivery | Merged into `{workDir}/.gemini/settings.json` as `{"mcpServers":{"<name>":{"httpUrl":"..."}}}` before each spawn. Each worker has its own entry, named `perles-<worker-id>` (e.g. `perles-worker-1`) |
+| Headless flags | `-m <model> --allowed-mcp-server-names <names> --yolo --output-format stream-json`; follow-up messages add `--resume <session-id>` and pass the prompt with `-p` |
+| Limitations | One shared `settings.json` per work directory: perles re-indents it with two spaces, and entries from earlier runs are never removed. MCP servers from Gemini extensions or system settings aren't available to agents (see below). No tool allow/deny lists |
 
-The `settings.json` merge keeps your other settings and servers (their values, not their order or formatting), holds an advisory lock (kept outside the work directory) for the whole read-merge-write, and replaces the file atomically. If the existing file isn't valid JSON, perles leaves it alone and the agent fails to spawn; fix or delete the file.
+With `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, Gemini CLI keeps the Google login in the OS keychain or an encrypted file, which perles can't check, so it starts the agent and leaves a missing login for Gemini to report.
+
+The `settings.json` merge works like [Cursor's](#how-the-current-solution-works): it keeps your other settings and servers with their values and in their order, holds an advisory lock (kept outside the work directory) for the whole read-merge-write, and replaces the file atomically. An empty file counts as no file. If the existing file isn't a JSON object (comments included), or its `mcpServers` isn't an object, perles leaves it alone and the agent fails to spawn; fix or delete the file.
+
+Gemini connects to every server in the file, so perles passes `--allowed-mcp-server-names` with the agent's own server plus the servers you define in the workspace and user (`~/.gemini/settings.json`) settings, minus any that `mcp.allowed` or `mcp.excluded` rule out there. An agent therefore never gets the tools of the coordinator or of another worker. Names starting with `perles-` are reserved for perles' own servers. User settings that aren't plain JSON are skipped with a warning in the debug log.
 
 ## OpenCode
 

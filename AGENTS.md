@@ -933,7 +933,7 @@ This limitation ensures no conflicts with built-in keybindings across all modes.
 - `BD_JSON_ENVELOPE`: never inherited by perles' `bd` subprocesses (pinned to `0`, since perles parses bare `--json` output)
 - `VISUAL` / `EDITOR`: External editor opened with `ctrl+g` in text inputs (falls back to `vi`)
 - `BROWSER`: Command used to open the session viewer (dashboard `o`)
-- `GEMINI_API_KEY` / `GOOGLE_API_KEY`: Gemini auth when there is no `~/.gemini` OAuth token
+- `GEMINI_API_KEY` / `GOOGLE_API_KEY`: Gemini auth when there is no Google login in `~/.gemini/oauth_creds.json`
 - `TMUX`, `SSH_TTY` / `SSH_CLIENT` / `SSH_CONNECTION`, `STY`: Clipboard detection (OSC 52 over SSH and in GNU screen, native tools otherwise)
 - `UPDATE_GOLDEN=1`: Updates formmodal golden files only (`internal/ui/shared/formmodal`); other golden tests use `-update` / `make test-update`
 

@@ -1,4 +1,7 @@
-package cursor
+// Package mcpfile merges perles' MCP servers into the JSON settings file a CLI reads
+// them from ({workDir}/.cursor/mcp.json, {workDir}/.gemini/settings.json). Every
+// process of a workflow shares that file, and the user may keep settings in it.
+package mcpfile
 
 import (
 	"bytes"
@@ -8,12 +11,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/internal/atomicfile"
 	"github.com/zjrosen/perles/internal/orchestration/internal/filelock"
 )
 
-// mcpServersKey is the top-level key of .cursor/mcp.json that holds the servers.
+// mcpServersKey is the top-level key that holds the servers.
 const mcpServersKey = "mcpServers"
 
 // utf8BOM is the byte order mark some editors put at the start of a UTF-8 file.
@@ -25,26 +30,59 @@ type jsonMember struct {
 	value json.RawMessage
 }
 
-// writeMCPConfigFile writes the MCP server configuration to .cursor/mcp.json
-// in the given work directory. If the file already exists, the perles servers
-// in mcpConfigJSON are merged into it: every other top-level key and every
-// other server is kept with its value and in its place, a perles server that is
-// already listed is replaced in place, and a new one is appended to mcpServers.
-// Re-running with the same config leaves the file byte-identical.
+// workerPathPrefix starts the path of a worker endpoint (http://localhost:PORT/worker/ID).
+const workerPathPrefix = "/worker/"
+
+// ServerName returns the name of s in a shared file: a worker server is named
+// perles-ID after the worker ID in its URL path, so workers don't overwrite each
+// other's entry, and any other server keeps its name.
+func ServerName(s client.MCPServer) (string, error) {
+	if s.Name != client.WorkerServerName {
+		return s.Name, nil
+	}
+	workerID, err := workerIDFromURL(s.URL)
+	if err != nil {
+		return "", err
+	}
+	return "perles-" + workerID, nil
+}
+
+// workerIDFromURL returns the worker ID from a worker endpoint URL
+// (scheme://host/worker/ID). Everything after /worker/ is the ID, byte for byte, as
+// ServersForRole inserted it: URL parsing would unescape or split an ID holding %, ? or #.
+func workerIDFromURL(rawURL string) (string, error) {
+	_, rest, ok := strings.Cut(rawURL, "://")
+	if ok {
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			if workerID, ok := strings.CutPrefix(rest[i:], workerPathPrefix); ok && workerID != "" {
+				return workerID, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("worker MCP server URL %q has no %sID path", rawURL, workerPathPrefix)
+}
+
+// Merge writes the servers of configJSON ({"mcpServers":{...}}) to the file name, a
+// slash-separated path such as ".cursor/mcp.json", in workDir. If the file already
+// exists, the servers are merged into it: every other top-level key and every
+// other server is kept with its value and in its place, a server that is already
+// listed is replaced in place, and a new one is appended to mcpServers.
+// Re-running with the same config leaves the file byte-identical. An empty workDir
+// or configJSON is a no-op.
 //
 // An existing file that is empty or only whitespace is treated as missing, and a
-// leading UTF-8 BOM is dropped. Any other existing file that is not a JSON object, or whose mcpServers is not an
-// object (or null), is an error and is left untouched, as Gemini's
-// settings.json merge does. The file is replaced atomically (temp file and
-// rename), so cursor-agent never reads a partly written file, and the whole
-// read-merge-write holds an advisory lock (filelock.PathFor, outside workDir),
-// so concurrent writers, in this process or another, keep every server.
-func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
-	if workDir == "" || mcpConfigJSON == "" {
+// leading UTF-8 BOM is dropped. Any other existing file that is not a JSON object,
+// or whose mcpServers is not an object (or null), is an error and is left
+// untouched. The file is replaced atomically (temp file and rename), so a CLI
+// never reads a partly written file, and the whole read-merge-write holds an
+// advisory lock (filelock.PathFor, outside workDir), so concurrent writers, in
+// this process or another, keep every server.
+func Merge(workDir, name, configJSON string) error {
+	if workDir == "" || configJSON == "" {
 		return nil
 	}
 
-	incoming, err := decodeObject([]byte(mcpConfigJSON))
+	incoming, err := decodeObject([]byte(configJSON))
 	if err != nil {
 		return fmt.Errorf("parsing MCP config: %w", err)
 	}
@@ -58,27 +96,26 @@ func writeMCPConfigFile(workDir, mcpConfigJSON string) error {
 		}
 	}
 
-	cursorDir := filepath.Join(workDir, ".cursor")
-	mcpPath := filepath.Join(cursorDir, "mcp.json")
-	if err := os.MkdirAll(cursorDir, 0o750); err != nil {
-		return fmt.Errorf("creating .cursor directory: %w", err)
+	path := filepath.Join(workDir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("creating the directory of %s: %w", name, err)
 	}
 	// Two perles processes spawning in one work dir would otherwise each read the
 	// file, and the second rename would drop the first one's server.
-	lockPath, err := filelock.PathFor(mcpPath)
+	lockPath, err := filelock.PathFor(path)
 	if err != nil {
-		return fmt.Errorf("locking .cursor/mcp.json: %w", err)
+		return fmt.Errorf("locking %s: %w", name, err)
 	}
 	return filelock.With(lockPath, filelock.DefaultTimeout, func() error {
-		return mergeMCPConfigFile(mcpPath, incomingServers)
+		return mergeFile(path, name, incomingServers)
 	})
 }
 
-// mergeMCPConfigFile merges servers into the file at mcpPath and replaces it.
-// The caller holds the lock on mcpPath.
-func mergeMCPConfigFile(mcpPath string, servers []jsonMember) error {
+// mergeFile merges servers into the file at path, called name in errors, and
+// replaces it. The caller holds the lock on path.
+func mergeFile(path, name string, servers []jsonMember) error {
 	var existing []jsonMember
-	data, err := os.ReadFile(mcpPath) //nolint:gosec // G304: mcpPath is constructed from trusted workDir parameter
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path is constructed from trusted workDir parameter
 	switch {
 	case err == nil:
 		// Editors may save a UTF-8 BOM; the merged file is written without it.
@@ -86,23 +123,23 @@ func mergeMCPConfigFile(mcpPath string, servers []jsonMember) error {
 		// An empty or whitespace-only file (from touch or an editor) counts as no file.
 		if len(bytes.TrimSpace(data)) > 0 {
 			if existing, err = decodeObject(data); err != nil {
-				return fmt.Errorf("parsing existing .cursor/mcp.json: %w", err)
+				return fmt.Errorf("parsing existing %s: %w", name, err)
 			}
 		}
 	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("reading .cursor/mcp.json: %w", err)
+		return fmt.Errorf("reading %s: %w", name, err)
 	}
 
 	merged, err := mergeServers(existing, servers)
 	if err != nil {
-		return err
+		return fmt.Errorf("merging into %s: %w", name, err)
 	}
 	out, err := encodeObject(merged)
 	if err != nil {
 		return fmt.Errorf("encoding merged MCP config: %w", err)
 	}
-	if err := atomicfile.WriteFile(mcpPath, out); err != nil {
-		return fmt.Errorf("writing .cursor/mcp.json: %w", err)
+	if err := atomicfile.WriteFile(path, out); err != nil {
+		return fmt.Errorf("writing %s: %w", name, err)
 	}
 	return nil
 }
@@ -118,7 +155,7 @@ func mergeServers(top, servers []jsonMember) ([]jsonMember, error) {
 		if !bytes.Equal(bytes.TrimSpace(m.value), []byte("null")) {
 			var err error
 			if current, err = decodeObject(m.value); err != nil {
-				return nil, fmt.Errorf("existing .cursor/mcp.json mcpServers is not an object: %w", err)
+				return nil, fmt.Errorf("existing mcpServers is not an object: %w", err)
 			}
 		}
 		value, err := encodeCompact(upsert(current, servers))

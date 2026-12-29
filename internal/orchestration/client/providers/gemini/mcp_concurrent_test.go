@@ -38,7 +38,7 @@ const concurrentUserFile = `{"userSetting": true, "mcpServers": {"user-server": 
 func writeServers(workDir string, writer int) error {
 	for j := range writesPerWriter {
 		cfg := fmt.Sprintf(`{"mcpServers":{"perles-w%d-%d":{"url":"http://localhost:9000/worker/%d"}}}`, writer, j, writer)
-		if err := setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg}); err != nil {
+		if _, err := setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg}); err != nil {
 			return err
 		}
 	}
@@ -157,7 +157,8 @@ func TestSetupMCPConfig_ReplacesAtomicallyKeepingModeAndSymlink(t *testing.T) {
 		path := filepath.Join(workDir, ".gemini", "settings.json")
 		require.NoError(t, os.Chmod(path, 0o640))
 
-		require.NoError(t, setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg}))
+		_, err := setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg})
+		require.NoError(t, err)
 
 		entries, err := os.ReadDir(filepath.Dir(path))
 		require.NoError(t, err)
@@ -181,7 +182,8 @@ func TestSetupMCPConfig_ReplacesAtomicallyKeepingModeAndSymlink(t *testing.T) {
 		link := filepath.Join(workDir, ".gemini", "settings.json")
 		require.NoError(t, os.Symlink(target, link))
 
-		require.NoError(t, setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg}))
+		_, err := setupMCPConfig(Config{WorkDir: workDir, MCPConfig: cfg})
+		require.NoError(t, err)
 
 		info, err := os.Lstat(link)
 		require.NoError(t, err)

@@ -50,7 +50,8 @@ func mcpOutput(t *testing.T, cfg client.Config) []byte {
 	t.Helper()
 	c, err := gemini.ConfigFromClient(cfg)
 	require.NoError(t, err)
-	require.NoError(t, gemini.SetupMCPConfig(c))
+	_, err = gemini.SetupMCPConfig(c)
+	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(cfg.WorkDir, ".gemini", "settings.json"))
 	require.NoError(t, err)
 	return data
@@ -92,6 +93,6 @@ const userFile = `{
   "general": {"vimMode": true},
   "mcpServers": {
     "user-server": {"command": "npx", "args": ["-y", "user-mcp"]},
-    "perles-worker": {"httpUrl": "http://localhost:1/stale"}
+    "perles-worker-7": {"httpUrl": "http://localhost:1/stale"}
   }
 }`

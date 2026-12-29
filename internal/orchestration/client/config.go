@@ -50,6 +50,7 @@ type Config struct {
 
 // Perles MCP server names. An agent's MCP tool names are qualified with them
 // (e.g. mcp__perles-worker__fabric_send), so they are part of the prompt contract.
+// Cursor and Gemini name the worker server after the worker ID instead (mcpfile.ServerName).
 const (
 	CoordinatorServerName = "perles-orchestrator"
 	WorkerServerName      = "perles-worker"

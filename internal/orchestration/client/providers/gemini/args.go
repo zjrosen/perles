@@ -1,5 +1,7 @@
 package gemini
 
+import "strings"
+
 // buildArgs constructs the command line arguments for Gemini CLI.
 //
 // Gemini CLI uses the following argument pattern:
@@ -7,6 +9,7 @@ package gemini
 //   - Prompt: positional for new sessions, "-p" flag when resuming (required by Gemini CLI)
 //   - Model: ["-m", "<model>"]
 //   - Session resume: ["--resume", "<session-id>"] (to continue existing session)
+//   - MCP servers: ["--allowed-mcp-server-names", "<name>,<name>"] (before another flag: it takes a list)
 //   - Approval mode: ["--approval-mode", "<mode>"] (takes precedence over --yolo)
 //   - Skip permissions: ["--yolo"] (when SkipPermissions)
 func buildArgs(cfg Config) []string {
@@ -20,6 +23,10 @@ func buildArgs(cfg Config) []string {
 	// Session resume (--resume flag)
 	if cfg.SessionID != "" {
 		args = append(args, "--resume", cfg.SessionID)
+	}
+
+	if len(cfg.AllowedMCPServers) > 0 {
+		args = append(args, "--allowed-mcp-server-names", strings.Join(cfg.AllowedMCPServers, ","))
 	}
 
 	args = append(args, "--yolo")

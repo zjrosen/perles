@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "perles-worker": {
+    "perles-worker-7": {
       "httpUrl": "http://localhost:8467/worker/worker-7"
     }
   }

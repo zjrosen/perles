@@ -34,6 +34,7 @@ func installFakeGemini(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("GEMINI_CLI_HOME", "")
 }
 
 func cancelAndWait(t *testing.T, proc client.HeadlessProcess) {
@@ -80,6 +81,7 @@ func TestSpawn_RequiresAuth(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("GEMINI_CLI_HOME", "")
 	_, err := Spawn(context.Background(), Config{WorkDir: t.TempDir()})
 	require.ErrorIs(t, err, ErrNoAuth)
 }

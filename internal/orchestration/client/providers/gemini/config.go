@@ -16,6 +16,10 @@ type Config struct {
 	SkipPermissions bool   // Enables --yolo
 	Timeout         time.Duration
 	MCPConfig       string // JSON for settings.json
+
+	// AllowedMCPServers are the only MCP servers the process connects to (all when
+	// empty). Set at spawn, from the merged settings.json.
+	AllowedMCPServers []string
 }
 
 // configFromClient converts a client.Config to a gemini.Config.

@@ -22,25 +22,36 @@ var errTest = errors.New("test error")
 // Authentication Validation Tests
 // =============================================================================
 
-func TestValidateAuth_OAuthToken(t *testing.T) {
-	// Create temp home directory with OAuth token
-	tempDir := t.TempDir()
-	geminiDir := filepath.Join(tempDir, ".gemini")
-	require.NoError(t, os.MkdirAll(geminiDir, 0755))
+// The file names are the ones Gemini CLI 0.74.1 uses (config/storage.js,
+// code_assist/oauth2.js in @google/gemini-cli-core).
+func TestValidateAuth_GoogleLogin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file    string
+		env     map[string]string
+		wantErr error
+	}{
+		"google login":             {file: "oauth_creds.json"},
+		"MCP server login only":    {file: "mcp-oauth-tokens-v2.json", wantErr: ErrNoAuth},
+		"login in the OS keychain": {file: "settings.json", env: map[string]string{forceEncryptedStorageEnv: "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".gemini"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".gemini", tc.file), []byte(`{}`), 0o600))
+			for _, key := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_CLI_HOME", forceEncryptedStorageEnv} {
+				t.Setenv(key, tc.env[key])
+			}
 
-	tokenPath := filepath.Join(geminiDir, "mcp-oauth-tokens-v2.json")
-	require.NoError(t, os.WriteFile(tokenPath, []byte(`{"tokens": "test"}`), 0600))
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			require.ErrorIs(t, validateAuth(), tc.wantErr)
 
-	// Override HOME/USERPROFILE for this test (t.Setenv handles both platforms)
-	t.Setenv("HOME", tempDir)
-	t.Setenv("USERPROFILE", tempDir)
-
-	// Clear API key env vars to ensure OAuth is the only valid auth
-	t.Setenv("GEMINI_API_KEY", "")
-	t.Setenv("GOOGLE_API_KEY", "")
-
-	err := validateAuth()
-	require.NoError(t, err)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", t.TempDir())
+			t.Setenv("GEMINI_CLI_HOME", home)
+			require.ErrorIs(t, validateAuth(), tc.wantErr)
+		})
+	}
 }
 
 func TestValidateAuth_GeminiAPIKey(t *testing.T) {
@@ -612,7 +623,7 @@ func TestSetupMCPConfig_EmptyMCPConfig_NoOp(t *testing.T) {
 		MCPConfig: "", // Empty - should be no-op
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify .gemini directory was NOT created
@@ -638,7 +649,7 @@ func TestSetupMCPConfig_NewFile_Created(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify settings.json was created
@@ -689,7 +700,7 @@ func TestSetupMCPConfig_ExistingSettings_AddsMCPServers(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify settings.json was updated
@@ -748,7 +759,7 @@ func TestSetupMCPConfig_ExistingMCPServers_Merged(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify settings.json was updated
@@ -786,9 +797,9 @@ func TestSetupMCPConfig_InvalidMCPConfigJSON_ReturnsError(t *testing.T) {
 		MCPConfig: "{ invalid json }",
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "failed to parse MCPConfig JSON")
+	require.Contains(t, err.Error(), "parsing MCP config")
 }
 
 func TestSetupMCPConfig_InvalidExistingSettingsJSON_ReturnsError(t *testing.T) {
@@ -814,9 +825,9 @@ func TestSetupMCPConfig_InvalidExistingSettingsJSON_ReturnsError(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "failed to parse existing settings.json")
+	require.Contains(t, err.Error(), "parsing existing .gemini/settings.json")
 
 	// Verify original file was NOT modified (no corruption)
 	data, readErr := os.ReadFile(settingsPath)
@@ -845,7 +856,7 @@ func TestSetupMCPConfig_DirectoryCreation(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err = setupMCPConfig(cfg)
+	_, err = setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify .gemini directory was created
@@ -864,7 +875,7 @@ func TestSetupMCPConfig_ProperFormatting(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify settings.json is properly formatted (indented)
@@ -911,7 +922,7 @@ func TestSetupMCPConfig_OverwritesSameServer(t *testing.T) {
 		MCPConfig: mcpConfig,
 	}
 
-	err := setupMCPConfig(cfg)
+	_, err := setupMCPConfig(cfg)
 	require.NoError(t, err)
 
 	// Verify settings.json was updated

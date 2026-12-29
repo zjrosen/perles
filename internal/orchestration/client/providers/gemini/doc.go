@@ -58,14 +58,13 @@
 //
 // # MCP Configuration
 //
-// Gemini supports MCP server configuration via settings.json with merge-safe
-// handling. The orchestration system generates appropriate configuration at
-// spawn time; the merge holds an advisory lock (kept outside the work dir) so
-// concurrent spawns in one work dir keep each other's servers, and replaces the
-// file atomically.
+// Before each spawn the process's MCP server is merged into
+// {workDir}/.gemini/settings.json (package mcpfile). Each worker has its own entry,
+// perles-<workerID>, and --allowed-mcp-server-names keeps a process off the
+// servers of the others.
 //
 // # Authentication
 //
-// Gemini CLI uses Google Cloud authentication. Ensure credentials are configured
-// via `gcloud auth login` or service account credentials before use.
+// Sign in with Google in the Gemini CLI (saved in ~/.gemini/oauth_creds.json), or set
+// GEMINI_API_KEY or GOOGLE_API_KEY.
 package gemini
