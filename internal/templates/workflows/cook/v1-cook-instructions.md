@@ -184,27 +184,39 @@ The reviewer will call `report_review_verdict(verdict, comments)` which:
 
 **If APPROVED:**
 
-1. **Approve commit** using the structured tool:
+1. **Triage the reviewer's minor/optional findings.** An APPROVED verdict often lists minors. Decide
+   each one before approving the commit; never leave one undecided:
+   - **Fold in** (small, in scope): pass it in `approve_commit`'s `instructions`. The implementer makes
+     the change, reruns the affected tests and lint, then commits.
+   - **Defer** (out of scope or large): record it as a follow-up for the user (or in the tracker if
+     the user wants issues filed) before marking the task complete.
+   - **Drop** (not worth doing): say so, with the reason, in your status update.
+
+2. **Approve commit** using the structured tool:
    ```
    approve_commit(
        implementer_id="<implementer-id>",
        task_id="<task-id>",
-       commit_message="<suggested commit message>"  // optional
+       commit_message="<suggested commit message>",  // optional; message text only
+       instructions="<minors to fold in before committing>"  // optional
    )
    ```
+   - Put anything the worker must DO in `instructions`. `commit_message` is shown to the worker as
+     the suggested message text, so instructions written there are easily ignored.
    - This automatically:
      - Validates task is in `approved` status
      - Sets implementer phase to `Committing`
      - Sends commit instructions to implementer
      - Adds BD comment: "Commit approved"
 
-2. **Wait for commit confirmation** from implementer
+3. **Wait for commit confirmation** from implementer, then check `git show --stat HEAD`: the commit
+   should contain the task's files (and any folded-in changes) and nothing unrelated
 
-3. **Mark task complete**: `mark_task_complete(task_id="<task-id>")`
+4. **Mark task complete**: `mark_task_complete(task_id="<task-id>")`
 
-4. **Cycle out workers** (see Step 5)
+5. **Cycle out workers** (see Step 5)
 
-5. **Move to next task**
+6. **Move to next task**
 
 **If DENIED:**
 
@@ -347,7 +359,7 @@ Use structured MCP tools for all state-changing operations:
 | Assign implementation | `assign_task(worker_id, task_id)` | Start task with deterministic tracking |
 | Assign review | `assign_task_review(reviewer_id, task_id, implementer_id, summary)` | Assign reviewer with validation |
 | Send denial feedback | `assign_review_feedback(implementer_id, task_id, feedback)` | Send fixes needed after denial |
-| Approve commit | `approve_commit(implementer_id, task_id, commit_message)` | Authorize implementer to commit |
+| Approve commit | `approve_commit(implementer_id, task_id, commit_message, instructions)` | Authorize implementer to commit, optionally after small changes |
 
 ### Worker → Coordinator: Structured Tools (State Transitions)
 
@@ -444,10 +456,11 @@ Every commit should include:
 
 Part of <task-id>
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>
+<attribution trailer, if any>
 ```
+
+End the message with the attribution lines your harness specifies (for example the co-author trailer
+from Claude Code's system reminder). Don't hardcode a model name here; it goes stale.
 
 ## Todo List Management
 
@@ -647,7 +660,7 @@ Coordinator: signal_workflow_complete(
 | `assign_task` | `worker_id`, `task_id`, `summary` (optional) | Assign implementation task to worker |
 | `assign_task_review` | `reviewer_id`, `task_id`, `implementer_id`, `summary` | Assign reviewer (validates ≠ implementer) |
 | `assign_review_feedback` | `implementer_id`, `task_id`, `feedback` | Send denial feedback to implementer |
-| `approve_commit` | `implementer_id`, `task_id`, `commit_message` (optional) | Authorize worker to commit |
+| `approve_commit` | `implementer_id`, `task_id`, `commit_message` (optional), `instructions` (optional) | Authorize worker to commit, after any listed changes |
 
 #### Query and Management Tools
 

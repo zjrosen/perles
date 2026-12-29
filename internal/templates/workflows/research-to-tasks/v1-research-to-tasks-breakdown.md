@@ -19,6 +19,15 @@ Read the research document, create a beads epic, break it down into implementabl
 2. **Tasks should be small** - Completable in one session
 3. **Set proper dependencies** - Use `bd dep add` for inter-task ordering
 4. **Reference the research doc** - In the epic description
+5. **Scope by dependencies, not by a symbol list** - When a task removes, renames or changes a symbol,
+   grep its callers yourself and name everything that has to change with it (other dead code that
+   only it used, tests, docs pages, drift tests), so the task's own acceptance check can pass
+   without the implementer widening scope
+6. **Line numbers are hints** - Cite `file:line` to point the way, but name the symbol too
+   (`keys.go:489 ShortHelp`); earlier tasks in the epic shift lines
+7. **Prefer acceptance checks that read structured data** - e.g. "a test asserts every binding in the
+   group is rendered" rather than a check that parses another file's source, which the next task
+   may reshape
 
 ## Instructions
 

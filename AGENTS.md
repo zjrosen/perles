@@ -375,6 +375,11 @@ something off a page on purpose, add it to the test's exclusion map with a reaso
 longer matches the source fails with "delete this exclusion". The shared section and table helpers are
 in `internal/testutil/docsdrift.go`.
 
+When writing a drift test, read the structured source directly (a registry, a `key.Binding` group, a
+struct's tags) rather than parsing another file's Go source with `go/ast`: AST extractors break when that
+file is refactored. When a refactor makes a detector obsolete, turn it into a ban that fails on the old
+form (as the keys test does for string and `tea.KeyX` compares) instead of deleting it.
+
 ## Architecture Patterns
 
 ### MVC-like Structure
@@ -934,51 +939,43 @@ This limitation ensures no conflicts with built-in keybindings across all modes.
 
 ## Keyboard Shortcuts
 
-### Kanban Mode
+The full per-mode key list is generated: [docs/reference/keybindings.md](docs/reference/keybindings.md)
+(from the help groups in `internal/keys/help.go`, the same groups the `?` overlay renders). Don't copy
+key tables here; they drift. Context the generated page doesn't carry:
 
-- **Navigation:** `h/j/k/l` or arrow keys
-- **Column management:** `a` (add), `e` (edit), `d` (delete), `Ctrl+h/l` (move), `m` (toggle deps/child on a tree column)
-- **View management:** `Ctrl+j`/`Ctrl+n` (next), `Ctrl+k`/`Ctrl+p` (previous), `Ctrl+v` (menu)
-- **Actions:** `Enter` (open tree view), `n` (new issue), `ctrl+e` (edit issue: status, priority, etc.), `ctrl+d` (delete issue), `y` (copy ID), `ctrl+g` (git diff)
-- **Mode switch:** `Ctrl+Space` (search), `/` (search column), `Ctrl+O` (dashboard); `Ctrl+Space` and `Ctrl+O` are configurable via `ui.keybindings`
-- **General:** `?` (help), `q` (quit), `r` (refresh), `w` (toggle status bar)
+- **Mode switch:** `ctrl+space` (search) and `ctrl+o` (dashboard) are the only rebindable keys
+  (`ui.keybindings`); `0`-`9` are user actions in Kanban and Search (`ui.actions`), never in the dashboard.
+- **Chat panel** (Kanban and Search): `ctrl+w` toggles it; in the dashboard `ctrl+w` is the coordinator
+  panel instead. `tab` switches chat/board focus only while the panel is open.
+- **Dashboard:** `q` goes back to Kanban (it does not quit); `esc` clears the filter, then goes back to
+  Kanban. `a` (archive) needs the `session-persistence` flag. Click a pane's `[+]`/`[-]` to
+  maximize/restore it. The epic tree shows below the workflow table when there is room.
+- **Coordinator slash commands** (typed in the coordinator input, not keys):
+  `/stop <process-id> [--force]`, `/spawn`, `/retire <worker-id> [reason]`, `/replace <process-id> [reason]`.
 
-### Search Mode (Supports regular search and tree sub-mode)
+### Adding or changing a key
 
-- **Navigation:** `j/k` (move), `h/l` (focus panes), `Tab`/`Ctrl+n` and `Ctrl+p` (cycle focus)
-- **Search:** `/` (focus input), `Enter` (execute), `esc` (back to kanban)
-- **Actions:** `Enter` (open tree view), `ctrl+e` (edit issue: status, priority, etc.), `ctrl+d` (delete issue), `c` (add comment, details pane), `y` (copy ID), `ctrl+g` (git diff)
-- **Tree sub-mode:** `Enter` (refocus on node), `u` (previous root), `U` (original root), `d` (toggle direction), `m` (toggle deps/children)
-- **Save:** `Ctrl+s` (save to view)
-- **General:** `Ctrl+Space` (kanban), `?` (help), `q` (quit)
+1. Define a `key.Binding` in `internal/keys/keys.go` and match it in the handler with
+   `key.Matches(msg, keys.Group.Field)`. Never compare `msg.String()` or `msg.Type` (`tea.KeyX`):
+   `TestDocsDrift_Keys` fails on both in the handler files it scans. Typing into a text input is the only exception (forward the
+   message to the input).
+2. If the overlay should show it, add it to its mode's group in `internal/keys/help.go`
+   (`helpAs` re-labels a binding, `helpJoin` merges rows like `h/l`).
+3. Regenerate: `go test ./internal/keys/... ./internal/ui/modals/help/... -update`, then review the
+   golden diffs and check the help box still fits (the Dashboard box is 26 rows, wider than 80 columns).
+4. Update the usage page table the drift test names (the pages under `docs/usage/`).
 
-### Chat Panel (Kanban and Search)
+### Key-binding gotchas
 
-- **Toggle:** `ctrl+w` (open/close; in the dashboard `ctrl+w` is the coordinator panel), `Tab` (switch chat/board focus)
-- **Tabs:** `ctrl+j`/`ctrl+k` or `ctrl+]` (cycle Chat, Sessions, Workflows), `ctrl+t` (jump to Workflows)
-- **Sessions:** `ctrl+n`/`ctrl+p` (cycle sessions); in the Sessions tab `enter` (switch or create), `d` twice (retire)
-- **Workflows tab:** `j/k` (move), `enter` (send the selected workflow and return to Chat)
-
-### Dashboard Mode (Multi-Workflow Management)
-
-Orchestration runs from the dashboard; there is no separate orchestration mode.
-
-- **Navigation:** `j/k` or `↓/↑` (move between workflows), `g` (first), `G` (last)
-- **Focus Cycling:** `Tab` or `Ctrl+n` (next zone), `Shift+Tab` or `Ctrl+p` (prev zone); click a pane's `[+]`/`[-]` to maximize/restore it
-- **Filter:** `/` (activate filter), `esc` (clear filter; back to kanban when no filter is set)
-- **Actions:** `s` (start/resume), `x` (pause), `enter` (focus coordinator), `r` (rename), `o` (open session in browser), `a` (archive; requires the `session-persistence` flag)
-- **Create:** `n` (new workflow)
-- **Coordinator:** `ctrl+w` (toggle panel), `ctrl+k` / `ctrl+j` (previous/next tab), `Tab` (cycle message channel when the panel is focused), `ctrl+t` (thread picker, channels only), `@` (mention a process)
-- **Slash commands** (coordinator input): `/stop <process-id> [--force]`, `/spawn`, `/retire <worker-id> [reason]`, `/replace <process-id> [reason]`
-- **General:** `?` (help), `q` (back to kanban)
-
-#### Epic Tree View
-
-- **Visibility:** Shown below the workflow table whenever there is room (empty state if the workflow has no epic); focus it with `Tab`/`Shift+Tab`
-- **Navigation:** `j/k` or `↓/↑` (move in tree when tree focused; `j/k/g/G` scroll when details focused)
-- **Pane switch:** `h/l` (tree ↔ details)
-- **Tree controls:** `enter` (refocus on selected issue), `d` (toggle down/up direction), `m` (toggle deps/children mode)
-- **Actions:** `ctrl+e` (edit issue), `c` (add comment, details pane), `y` (copy ID in tree, description in details)
+- `key.Matches` compares the full key string; a `tea.KeyType` compare ignored modifiers. Switching an
+  old `msg.Type == tea.KeyTab` check to a binding stops `alt+tab` from matching.
+- Before reusing an existing binding, check its `WithKeys` equals the old key set exactly. Look-alikes
+  differ (epic details scrolls with `j/k/g/G` but not the arrow keys), and a `q`/`ctrl+c` binding is
+  only safe where an earlier case already handles `ctrl+c`.
+- Help groups are functions, not package-level vars: `ApplyConfig` rebinds keys at startup, so a var
+  would capture the defaults. Copy a `key.Binding` before calling `SetHelp` on it (`helpAs` does).
+- Key behavior tests press keys with `testutil.KeyPress("ctrl+]")` (see `*/keybindings_test.go`).
+  Write them before changing a handler and run them before and after.
 
 ## Important Gotchas
 
@@ -1103,6 +1100,12 @@ tail -f debug.log           # Watch debug output
 PERLES_DEBUG=1 ./perles     # Alternative debug enable
 ```
 
+### Shell Tooling (macOS)
+
+- BSD `sed` (the macOS default) has no `\b`, and `sed -i` needs an explicit suffix (`sed -i ''`).
+  A word-boundary rename with `sed 's/\bFoo\b/Bar/g'` silently changes nothing; use
+  `perl -pi -e 's/\bFoo\b/Bar/g' <files>` and confirm with `git diff --stat`.
+
 ### Working with Bubble Tea
 
 - Components are immutable - always return new instances
@@ -1114,10 +1117,10 @@ PERLES_DEBUG=1 ./perles     # Alternative debug enable
 
 1. Define messages in appropriate package
 2. Implement handler in Update method
-3. Add keybinding in `internal/keys/`
-4. Update help text in modals (`internal/ui/modals/help/`)
-5. Write tests including golden tests
-6. Update this document if needed
+3. Add keybindings in `internal/keys/` and list them in the mode's help group (see
+   [Adding or changing a key](#adding-or-changing-a-key))
+4. Write tests including golden tests
+5. Update this document if needed
 
 ### Performance Considerations
 
