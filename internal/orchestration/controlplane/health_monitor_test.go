@@ -700,3 +700,77 @@ func TestHealthMonitor_EventBus_CoordinatorOutputDoesNotResetRecovery(t *testing
 
 	monitor.Stop()
 }
+
+// recordingRecovery records the workflows recovery ran for.
+type recordingRecovery struct {
+	mu  sync.Mutex
+	ids []WorkflowID
+}
+
+func (r *recordingRecovery) ExecuteRecovery(_ context.Context, id WorkflowID, _ RecoveryAction) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ids = append(r.ids, id)
+	return nil
+}
+
+// A finished workflow keeps its coordinator for chat, so its process events go on. They must
+// not make the monitor track it again, call it stuck or run recovery against it.
+func TestHealthMonitor_FinishedWorkflow_IsNotRecovered(t *testing.T) {
+	const done, running = WorkflowID("done"), WorkflowID("running")
+	output := func(id WorkflowID, state WorkflowState) ControlPlaneEvent {
+		return ControlPlaneEvent{WorkflowID: id, State: state,
+			Payload: events.NewProcessEvent(events.ProcessOutput, "coordinator", events.RoleCoordinator)}
+	}
+	signal := ControlPlaneEvent{WorkflowID: done, State: WorkflowRunning,
+		Payload: events.NewProcessEvent(events.ProcessWorkflowComplete, "coordinator", events.RoleCoordinator)}
+
+	for name, sequence := range map[string][]ControlPlaneEvent{
+		"chat after completion": {signal, output(done, WorkflowRunning),
+			{Type: EventWorkflowCompleted, WorkflowID: done, State: WorkflowCompleted}, output(done, WorkflowCompleted)},
+		"completion event missed": {signal, output(done, WorkflowRunning), output(done, WorkflowCompleted)},
+		"late event with the old state": {signal,
+			{Type: EventWorkflowCompleted, WorkflowID: done, State: WorkflowCompleted}, output(done, WorkflowRunning)},
+		"failed": {output(done, WorkflowRunning),
+			{Type: EventWorkflowFailed, WorkflowID: done, State: WorkflowFailed}, output(done, WorkflowFailed)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := newMockClock(time.Now())
+			recovery := &recordingRecovery{}
+			var mu sync.Mutex
+			var stuck []WorkflowID
+			m := NewHealthMonitor(HealthMonitorConfig{
+				Policy:           DefaultHealthPolicy(),
+				Clock:            clock,
+				RecoveryExecutor: recovery,
+				OnHealthEvent: func(e HealthEvent) {
+					mu.Lock()
+					defer mu.Unlock()
+					stuck = append(stuck, e.WorkflowID)
+				},
+			}).(*defaultHealthMonitor)
+			m.ctx = context.Background()
+
+			for _, e := range append(sequence, output(running, WorkflowRunning)) {
+				m.processEvent(pubsub.Event[ControlPlaneEvent]{Payload: e})
+			}
+			_, tracked := m.GetStatus(done)
+			require.False(t, tracked)
+
+			clock.Advance(DefaultHealthPolicy().ProgressTimeout + time.Minute)
+			m.runHealthCheck()
+			m.wg.Wait()
+
+			// The running workflow is the control: it is stuck and gets recovered.
+			require.Equal(t, []WorkflowID{running}, recovery.ids)
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(stuck) == 2 // heartbeat missed, stuck suspected
+			}, 10*time.Second, time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			require.NotContains(t, stuck, done)
+		})
+	}
+}

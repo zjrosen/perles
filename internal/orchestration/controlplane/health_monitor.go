@@ -107,6 +107,10 @@ type defaultHealthMonitor struct {
 	// escalate (nudge -> replace -> pause -> fail) and mutate workflow state.
 	recovering map[WorkflowID]struct{}
 
+	// finished holds workflows seen in a terminal state. A completed workflow keeps its
+	// coordinator for chat, so its events go on; they must not track it again.
+	finished map[WorkflowID]struct{}
+
 	// Lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -135,6 +139,7 @@ func NewHealthMonitor(cfg HealthMonitorConfig) HealthMonitor {
 		onHealthEvent:    cfg.OnHealthEvent,
 		recoveryExecutor: cfg.RecoveryExecutor,
 		recovering:       make(map[WorkflowID]struct{}),
+		finished:         make(map[WorkflowID]struct{}),
 	}
 }
 
@@ -478,6 +483,10 @@ func (m *defaultHealthMonitor) eventLoopInner() {
 func (m *defaultHealthMonitor) processEvent(event pubsub.Event[ControlPlaneEvent]) {
 	cpEvent := event.Payload
 
+	if m.skipFinished(cpEvent) {
+		return
+	}
+
 	// Extract ProcessEvent from the ControlPlaneEvent payload
 	processEvent, ok := cpEvent.Payload.(events.ProcessEvent)
 	if !ok {
@@ -491,7 +500,8 @@ func (m *defaultHealthMonitor) processEvent(event pubsub.Event[ControlPlaneEvent
 		workflowID = WorkflowID(processEvent.ProcessID)
 	}
 
-	// Stop tracking completed workflows - they don't need health monitoring
+	// Stop tracking once the coordinator signals completion. The workflow's state becomes
+	// terminal shortly after, and skipFinished takes over from there.
 	if processEvent.Type == events.ProcessWorkflowComplete {
 		m.UntrackWorkflow(workflowID)
 		return
@@ -503,6 +513,22 @@ func (m *defaultHealthMonitor) processEvent(event pubsub.Event[ControlPlaneEvent
 		// Any process event is at least a heartbeat
 		m.RecordHeartbeat(workflowID)
 	}
+}
+
+// skipFinished reports whether event belongs to a workflow in a terminal state, which needs
+// no health monitoring, and stops tracking that workflow. Terminal states are final, so an
+// event that was stamped with the earlier state but arrives later is skipped too.
+func (m *defaultHealthMonitor) skipFinished(event ControlPlaneEvent) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if event.State.IsTerminal() {
+		m.finished[event.WorkflowID] = struct{}{}
+		delete(m.statuses, event.WorkflowID)
+		return true
+	}
+	_, ok := m.finished[event.WorkflowID]
+	return ok
 }
 
 // isProgressEvent determines if an event represents forward progress.

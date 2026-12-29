@@ -160,7 +160,7 @@ The user-facing behavior (the Health column, the TUI and daemon policies) is des
 The HealthMonitor subscribes to the control-plane event bus:
 
 - Any forwarded `events.ProcessEvent` counts as a **heartbeat**. Only worker `ProcessOutput` events count as **progress**, which also resets the recovery count. Coordinator output does not count, since it could be a reply to a nudge.
-- A workflow is tracked from its first process event and untracked when the coordinator signals completion. Paused workflows stay tracked.
+- A workflow is tracked from its first process event and untracked when the coordinator signals completion or its state becomes terminal. Later events of a finished workflow (its coordinator stays available for chat) are ignored. Paused workflows stay tracked.
 - Every check interval, the monitor marks a workflow unhealthy if it has had no events for longer than `HeartbeatTimeout`, and stuck if it has had no progress for longer than `ProgressTimeout`.
 - If a `RecoveryExecutor` is configured, a stuck workflow goes through this escalation: nudge (up to `MaxNudges` times, if `EnableAutoNudge`), then replace the coordinator (if `EnableAutoReplace`), then pause (if `EnableAutoPause`), then fail (if `EnableAutoFail`, once `MaxRecoveries` is reached). Attempts are at least `RecoveryBackoff` apart. When no action is left, the workflow stays `Running` in a "limbo" state.
 - A nudge sends the coordinator a `[SYSTEM] Automatic System Health Check` message asking it to check worker status and its Fabric inbox, and to call `notify_user` if it is blocked.

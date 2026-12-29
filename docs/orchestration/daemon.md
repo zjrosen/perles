@@ -161,6 +161,7 @@ The control plane watches every running workflow's events:
 - In the TUI, a stuck workflow's coordinator is **nudged**: it receives a
   `[SYSTEM] Automatic System Health Check` message asking it to check worker status and its Fabric inbox,
   and to call `notify_user` if it is blocked. Worker output resets the count.
+- A completed or failed workflow is no longer watched, even while you chat with its coordinator.
 
 The dashboard's Health column shows `❤️ <time since last event>`, `💀 <time>` once the heartbeat timeout
 is exceeded, or `-` for workflows that are not running or not yet tracked. The HTTP API reports the same
