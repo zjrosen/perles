@@ -381,19 +381,23 @@ func TestLifecycle_OperationsWaitForOperationInProgress(t *testing.T) {
 			require.Eventually(t, func() bool { return sup.inFlight.Load() == 1 }, 5*time.Second, time.Millisecond)
 
 			opErr := tt.op(cp, id)
+			// The held operation reaches its final state before it releases the lock. Don't ask
+			// whether it has returned: op can finish between the release and the return.
+			require.Zero(t, sup.inFlight.Load(), "%s returned while another lifecycle operation was in progress", tt.name)
+			inst, err := cp.Get(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantState, inst.CurrentState(), "state when %s returned", tt.name)
 			select {
 			case holdErr := <-held:
 				require.NoError(t, holdErr, "the held operation must not be disturbed")
-			default:
-				t.Fatalf("%s returned while another lifecycle operation was in progress", tt.name)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the held operation did not finish")
 			}
 			if tt.wantOpErr {
 				require.ErrorIs(t, opErr, ErrInvalidState)
 			} else {
 				require.NoError(t, opErr)
 			}
-			inst, err := cp.Get(ctx, id)
-			require.NoError(t, err)
 			require.Equal(t, tt.wantState, inst.CurrentState())
 			require.LessOrEqual(t, sup.allocations.Load(), int32(1))
 			require.Equal(t, int32(1), sup.maxInFlight.Load())
