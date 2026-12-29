@@ -2,7 +2,7 @@
 
 Perles operates in multiple modes, each offering a different way to view and interact with your issues. Switch between them using keyboard shortcuts.
 
-The key tables on these pages show the default keys. Only the mode-switch keys (`ui.keybindings.search` and `ui.keybindings.dashboard`) can be changed, and you can bind your own [user-defined actions](../configuration/index.md#user-defined-actions) to `0`-`9` (`ui.actions`).
+The key tables on these pages show the default keys. Only the mode-switch keys (`ui.keybindings.search` and `ui.keybindings.dashboard`) can be changed, and you can bind your own [user-defined actions](../configuration/index.md#user-defined-actions) to `0`-`9` (`ui.actions`). The [keybindings reference](../reference/keybindings.md) lists every key the help overlay (`?`) shows, mode by mode.
 
 ## Application Modes
 

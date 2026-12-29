@@ -45,7 +45,7 @@ Press `ctrl+s` to save the current search as a column in a new or existing view.
 
 ## Keybindings
 
-These are the default keys.
+These are the default keys. The [keybindings reference](../reference/keybindings.md) lists the same keys as the help overlay (`?`).
 
 | Key | Action |
 |-----|--------|

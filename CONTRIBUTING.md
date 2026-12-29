@@ -142,6 +142,7 @@ The user documentation is the [zensical](https://zensical.org/) site built from 
     5. `check_bare_fences.py`: every opening code fence under `docs/` has a language. Its allowlist (`scripts/docs-check/bare-fence-allowlist.txt`) is empty; give a new fence a language instead of adding an entry.
 - The checks are stdlib Python 3.11+ with no network access. Don't add link checkers that go online.
 - The generated block of `docs/reference/cli.md`, between its `BEGIN GENERATED` and `END GENERATED` markers, is the golden output of `cmd/docs_cli_test.go`. Don't edit it by hand: after adding or changing a command or flag, run `go test ./cmd/... -update`.
+- The generated block of `docs/reference/keybindings.md` is the golden output of `internal/keys/docs_reference_test.go`, rendered from the help overlay groups in `internal/keys/help.go`. Don't edit it by hand: after changing a binding or a help group, run `go test ./internal/keys/... -update`.
 - Some tests read the docs (every `bql` example in `docs/bql/index.md` and `docs/usage/search.md` must parse), so run `make test` after a docs change too.
 - Upgrade zensical (the pin in `requirements-docs.txt`) in its own PR, with no content changes, so a rendering change is easy to spot.
 

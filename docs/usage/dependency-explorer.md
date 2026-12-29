@@ -42,7 +42,7 @@ Toggle direction with `d` while in the tree view. The explorer always loads the 
 
 ## Keybindings
 
-These are the default keys.
+These are the default keys. The [keybindings reference](../reference/keybindings.md) lists the same keys as the help overlay (`?`).
 
 | Key | Action |
 |-----|--------|

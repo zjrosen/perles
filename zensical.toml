@@ -29,6 +29,7 @@ nav = [
   ] },
   { "Reference" = [
     "reference/cli.md",
+    "reference/keybindings.md",
     "bql/index.md",
   ] },
   { "Configuration" = [

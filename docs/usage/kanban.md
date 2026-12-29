@@ -49,7 +49,7 @@ The default view includes these columns (all configurable via BQL):
 
 ## Keybindings
 
-These are the default keys.
+These are the default keys. The [keybindings reference](../reference/keybindings.md) lists the same keys as the help overlay (`?`).
 
 ### Navigation
 

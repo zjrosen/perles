@@ -6,7 +6,7 @@ Press `ctrl+o` in Kanban to open it (configurable via `ui.keybindings.dashboard`
 
 ![Dashboard](../assets/control-plane.png)
 
-Press `?` in the Dashboard for a summary of its keys.
+Press `?` in the Dashboard for a summary of its keys; the [keybindings reference](../reference/keybindings.md) lists the same summary.
 
 ---
 

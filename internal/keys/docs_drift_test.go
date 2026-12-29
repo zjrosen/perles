@@ -23,37 +23,29 @@ import (
 
 // The key drift test checks that every key the Kanban, Search, Dashboard and
 // AI chat panel handlers handle, and every key the help overlay shows, is a
-// backticked key in the first cell of a table row on the page that owns it.
-// It is a stopgap until the keybinding refactor (perles-m6t) generates the key
-// docs, and it is self-contained in this file so that refactor can delete it.
-// It does not check the context a key works in (proposal Q4).
+// backticked key in the first cell of a table row on the usage page that owns
+// it. docs/reference/keybindings.md is generated from the help overlay groups
+// (docs_reference_test.go), so it lists every help key by construction; this
+// test keeps the hand-written usage tables in step with the handlers and the
+// groups. It does not check the context a key works in (proposal Q4).
 //
 // The handler extractor parses each handler file with go/parser (no go/types)
-// and reads three key forms:
+// and reads the keys of every key.Matches(K, B...) target: keys.Group.Field
+// (resolved to its WithKeys at run time through keyGroups), a
+// key.NewBinding(...) call, or an identifier the same file binds to a
+// key.NewBinding(...) call. Any other target fails the test. Handlers match
+// key.Bindings only, so a string key compare (K.String() == "x", or case "x":
+// in a switch whose tag is K.String()) or a tea.KeyX compare (K.Type ==
+// tea.KeyX, or case tea.KeyX: in a switch whose tag is K.Type) fails the test
+// too, where K is a key message identifier (keyMsgIdents). Other string
+// switches (opt.Value, slash commands), tea.KeyMsg type assertions, type
+// switches and composite literals are not key compares and are skipped.
 //
-//  1. String keys: `case "x":` in a switch whose tag is K.String(), and
-//     K.String() == "x" / != "x", where K is a key message identifier
-//     (keyMsgIdents). Other string switches (opt.Value, slash commands) are
-//     not keys and are skipped.
-//  2. key.Matches(K, B...) targets: keys.Group.Field (resolved to its
-//     WithKeys at run time through keyGroups), a key.NewBinding(...) call, or
-//     an identifier the same file binds to a key.NewBinding(...) call. Any
-//     other target fails the test.
-//  3. tea.KeyX compares (AM5): K.Type == tea.KeyX, K.Type != tea.KeyX and
-//     `case tea.KeyX:` in a switch whose tag is K.Type. Each identifier maps
-//     through teaKeyNames to its tea.KeyType.String() display form
-//     (tea.KeyCtrlCloseBracket → ctrl+]); an identifier missing from that
-//     table fails the test. tea.KeyMsg type assertions, type switches and
-//     composite literals are not compares and are skipped.
-//
-// The help extractor (N8) reads internal/ui/modals/help/help.go: in each
-// function, renderKeyDesc("x", ...) literals and the help keys (WithHelp) of
-// every binding in a keys.XHelp() group it calls (helpGroups, read at run
-// time), split on "/" and ",". A renderBinding(keys.G.F) call fails the test:
-// the overlay rows come from the groups. A function's strings belong to
-// the help section its titleStyle.Render("Title") names; a function without a
-// title gives its strings to every titled function that calls it, and one no
-// titled function calls fails the test.
+// The help keys come straight from the help groups (keys.KanbanHelp() and the
+// others): the help keys (WithHelp) of every binding, split on "/" and ",".
+// The overlay renders these groups (internal/ui/modals/help, whose golden
+// tests pin the output) and adds the 0-9 user actions row to the Kanban,
+// Search and Tree overlays (UserActions).
 //
 // Key names on both sides go through normalizeKeyName.
 
@@ -64,8 +56,6 @@ const (
 	keyDocsGlobalHeading = "## Common Keybindings"
 	// keyDocsRowFormat is the expected row format, as named in failure messages.
 	keyDocsRowFormat = "| `%s` | Action |"
-	// keyDocsHelpFile is the help overlay source.
-	keyDocsHelpFile = "internal/ui/modals/help/help.go"
 	// keyDocsRepoRoot is the repository root, relative to this package.
 	keyDocsRepoRoot = "../../"
 )
@@ -83,12 +73,15 @@ type keyDocSection struct {
 }
 
 // keyDocsEntry pairs a key source with the sections that document it (AM4):
-// handler files (Files) or one help overlay section (Help, the title).
+// handler files (Files) or one help overlay (Help).
 type keyDocsEntry struct {
-	Name     string
-	Files    []string
-	Help     string
-	Sections []keyDocSection
+	Name  string
+	Files []string
+	Help  func() HelpColumns
+	// UserActions adds the 0-9 user actions row the overlay shows after the
+	// groups of Help.
+	UserActions bool
+	Sections    []keyDocSection
 	// Global adds the global-keys table to Sections.
 	Global bool
 	// Missing lists source keys deliberately not documented, with the reason
@@ -163,10 +156,11 @@ var keyDocsEntries = []keyDocsEntry{
 	},
 	{
 		// The Kanban help lists the chat panel keys too (chatPanelHelp).
-		Name:     "help: Keybindings",
-		Help:     "Keybindings",
-		Sections: append(slices.Clone(kanbanSections), chatPanelSection),
-		Global:   true,
+		Name:        "help: KanbanHelp",
+		Help:        KanbanHelp,
+		UserActions: true,
+		Sections:    append(slices.Clone(kanbanSections), chatPanelSection),
+		Global:      true,
 		Missing: map[string]string{
 			// keys.App.ChatFocus: the Kanban help lists the chat panel keys; tab is
 			// described in the AI Chat Panel prose, and the chat panel table lists
@@ -174,33 +168,13 @@ var keyDocsEntries = []keyDocsEntry{
 			"tab": "chat panel focus (keys.App.ChatFocus), described in the ## AI Chat Panel prose",
 		},
 	},
-	{Name: "help: Search Mode Help", Help: "Search Mode Help", Sections: []keyDocSection{searchSection}, Global: true},
-	{Name: "help: Tree Mode Help", Help: "Tree Mode Help", Sections: []keyDocSection{treeSection}, Global: true},
-	{Name: "help: Dashboard Help", Help: "Dashboard Help", Sections: dashboardSections, Global: true},
+	{Name: "help: SearchHelp", Help: SearchHelp, UserActions: true, Sections: []keyDocSection{searchSection}, Global: true},
+	{Name: "help: TreeHelp", Help: TreeHelp, UserActions: true, Sections: []keyDocSection{treeSection}, Global: true},
+	{Name: "help: DashboardHelp", Help: DashboardHelp, Sections: dashboardSections, Global: true},
 }
 
 // keyMsgIdents are the identifiers that hold a tea.KeyMsg in the handlers.
 var keyMsgIdents = map[string]bool{"msg": true, "keyMsg": true}
-
-// teaKeyNames maps each tea.KeyX identifier a handler compares against to its
-// value; the key name is its String() form, normalized. A compare against an
-// identifier not listed here fails the test: add it.
-var teaKeyNames = map[string]tea.KeyType{
-	"KeyCtrlAt":           tea.KeyCtrlAt,
-	"KeyCtrlC":            tea.KeyCtrlC,
-	"KeyCtrlCloseBracket": tea.KeyCtrlCloseBracket,
-	"KeyCtrlJ":            tea.KeyCtrlJ,
-	"KeyCtrlK":            tea.KeyCtrlK,
-	"KeyCtrlN":            tea.KeyCtrlN,
-	"KeyCtrlP":            tea.KeyCtrlP,
-	"KeyCtrlT":            tea.KeyCtrlT,
-	"KeyDown":             tea.KeyDown,
-	"KeyEnter":            tea.KeyEnter,
-	"KeyEsc":              tea.KeyEsc,
-	"KeyShiftTab":         tea.KeyShiftTab,
-	"KeyTab":              tea.KeyTab,
-	"KeyUp":               tea.KeyUp,
-}
 
 // keyGroups are the keys package binding groups a keys.Group.Field target may
 // name.
@@ -214,16 +188,6 @@ func keyGroups() map[string]any {
 		"Kanban":     Kanban,
 		"LogOverlay": LogOverlay,
 		"Search":     Search,
-	}
-}
-
-// helpGroups are the help overlay groups help.go may call as keys.<name>().
-func helpGroups() map[string]func() HelpColumns {
-	return map[string]func() HelpColumns{
-		"DashboardHelp": DashboardHelp,
-		"KanbanHelp":    KanbanHelp,
-		"SearchHelp":    SearchHelp,
-		"TreeHelp":      TreeHelp,
 	}
 }
 
@@ -309,7 +273,12 @@ type keySite struct {
 	Line int
 }
 
-func (s keySite) String() string { return fmt.Sprintf("%s:%d", s.File, s.Line) }
+func (s keySite) String() string {
+	if s.Line == 0 {
+		return s.File
+	}
+	return fmt.Sprintf("%s:%d", s.File, s.Line)
+}
 
 // keySet maps a key name to the first place it was found.
 type keySet map[string]keySite
@@ -320,9 +289,9 @@ func (s keySet) add(name string, site keySite) {
 	}
 }
 
-// extractHandlerKeys returns the keys the handler source handles, in the three
-// forms the file comment lists, and one problem per unmapped tea.KeyX or
-// unresolvable key.Matches target.
+// extractHandlerKeys returns the keys of the key.Matches targets in the
+// handler source, and one problem per unresolvable target and per string or
+// tea.KeyX key compare.
 func extractHandlerKeys(file string, src []byte) (keySet, []string) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, file, src, 0)
@@ -353,19 +322,19 @@ func extractHandlerKeys(file string, src []byte) (keySet, []string) {
 		return true
 	})
 
+	compare := func(e ast.Expr, what string) {
+		problems = append(problems, fmt.Sprintf(
+			"%s: %s key compare: match a key.Binding (keys.Group.Field) with key.Matches instead", site(e), what))
+	}
 	teaKey := func(e ast.Expr) {
-		sel, ok := e.(*ast.SelectorExpr)
-		if !ok || !isIdent(sel.X, "tea") {
-			return
+		if sel, ok := e.(*ast.SelectorExpr); ok && isIdent(sel.X, "tea") {
+			compare(sel, "tea."+sel.Sel.Name)
 		}
-		kt, ok := teaKeyNames[sel.Sel.Name]
-		if !ok {
-			problems = append(problems, fmt.Sprintf(
-				"%s: unmapped tea.%s in a key compare: add it to teaKeyNames in internal/keys/docs_drift_test.go",
-				site(sel), sel.Sel.Name))
-			return
+	}
+	stringKey := func(e ast.Expr) {
+		if s, ok := stringLit(e); ok {
+			compare(e, strconv.Quote(s))
 		}
-		found.add(normalizeKeyName(kt.String()), site(sel))
 	}
 
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -373,11 +342,7 @@ func extractHandlerKeys(file string, src []byte) (keySet, []string) {
 		case *ast.SwitchStmt:
 			switch {
 			case isKeyMsgCall(n.Tag, "String"):
-				forEachCaseValue(n, func(e ast.Expr) {
-					if s, ok := stringLit(e); ok {
-						found.add(normalizeKeyName(s), site(e))
-					}
-				})
+				forEachCaseValue(n, stringKey)
 			case isKeyMsgField(n.Tag, "Type"):
 				forEachCaseValue(n, teaKey)
 			}
@@ -388,9 +353,7 @@ func extractHandlerKeys(file string, src []byte) (keySet, []string) {
 			for _, pair := range [][2]ast.Expr{{n.X, n.Y}, {n.Y, n.X}} {
 				switch {
 				case isKeyMsgCall(pair[0], "String"):
-					if s, ok := stringLit(pair[1]); ok {
-						found.add(normalizeKeyName(s), site(pair[1]))
-					}
+					stringKey(pair[1])
 				case isKeyMsgField(pair[0], "Type"):
 					teaKey(pair[1])
 				}
@@ -458,134 +421,6 @@ func newBindingKeys(call *ast.CallExpr) ([]string, error) {
 		return nil, fmt.Errorf("key.NewBinding has no key.WithKeys strings")
 	}
 	return out, nil
-}
-
-// extractHelpKeys returns the keys each help section (by title) shows, and one
-// problem per string no section owns or argument it cannot resolve.
-func extractHelpKeys(file string, src []byte) (map[string]keySet, []string) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, file, src, 0)
-	if err != nil {
-		return nil, []string{fmt.Sprintf("%s: parse: %v", file, err)}
-	}
-	type helpFunc struct {
-		name  string
-		title string
-		keys  []string
-		sites []keySite
-		calls []string // methods or functions of the file it calls
-	}
-	var funcs []*helpFunc
-	byName := map[string]*helpFunc{}
-	var problems []string
-	for _, decl := range f.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Body == nil {
-			continue
-		}
-		hf := &helpFunc{name: fd.Name.Name}
-		funcs = append(funcs, hf)
-		byName[hf.name] = hf
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			at := keySite{File: file, Line: fset.Position(call.Pos()).Line}
-			switch fn := call.Fun.(type) {
-			case *ast.Ident:
-				switch fn.Name {
-				case "renderKeyDesc":
-					// A non-literal key is a configured user action, not a built-in key.
-					if s, ok := stringLit(call.Args[0]); ok {
-						for _, k := range splitHelpKeys(s) {
-							hf.keys = append(hf.keys, k)
-							hf.sites = append(hf.sites, at)
-						}
-					}
-				case "renderBinding":
-					// Rows come from the keys help groups; a hand-listed binding
-					// would bypass them.
-					if _, err := helpBinding(call.Args[0]); err == nil {
-						problems = append(problems, fmt.Sprintf(
-							"%s: renderBinding(%s): list the binding in a keys help group (help.go) instead",
-							at, exprString(call.Args[0])))
-					}
-				default:
-					hf.calls = append(hf.calls, fn.Name)
-				}
-			case *ast.SelectorExpr:
-				if isIdent(fn.X, "titleStyle") && fn.Sel.Name == "Render" && len(call.Args) == 1 {
-					if s, ok := stringLit(call.Args[0]); ok {
-						hf.title = s
-					}
-				} else if isIdent(fn.X, "keys") && strings.HasSuffix(fn.Sel.Name, "Help") {
-					group, ok := helpGroups()[fn.Sel.Name]
-					if !ok {
-						problems = append(problems, fmt.Sprintf(
-							"%s: keys.%s is not a help group in helpGroups: add it", at, fn.Sel.Name))
-						break
-					}
-					for _, sections := range group() {
-						for _, sec := range sections {
-							for _, b := range sec.Bindings {
-								for _, k := range splitHelpKeys(b.Help().Key) {
-									hf.keys = append(hf.keys, k)
-									hf.sites = append(hf.sites, at)
-								}
-							}
-						}
-					}
-				} else if _, ok := fn.X.(*ast.Ident); ok {
-					hf.calls = append(hf.calls, fn.Sel.Name)
-				}
-			}
-			return true
-		})
-	}
-
-	sections := map[string]keySet{}
-	addTo := func(title string, hf *helpFunc) {
-		if sections[title] == nil {
-			sections[title] = keySet{}
-		}
-		for i, k := range hf.keys {
-			sections[title].add(k, hf.sites[i])
-		}
-	}
-	for _, hf := range funcs {
-		if hf.title != "" {
-			addTo(hf.title, hf)
-		}
-	}
-	for _, hf := range funcs {
-		if hf.title != "" || len(hf.keys) == 0 {
-			continue
-		}
-		var callers []string
-		for _, caller := range funcs {
-			if caller.title != "" && slices.Contains(caller.calls, hf.name) {
-				callers = append(callers, caller.title)
-				addTo(caller.title, hf)
-			}
-		}
-		if len(callers) == 0 {
-			problems = append(problems, fmt.Sprintf(
-				"%s: help string %q in %s belongs to no help section: no titleStyle.Render title in it or in a titled function that calls it",
-				hf.sites[0], hf.keys[0], hf.name))
-		}
-	}
-	return sections, problems
-}
-
-// helpBinding resolves a renderBinding argument written as keys.Group.Field.
-func helpBinding(arg ast.Expr) (key.Binding, error) {
-	if sel, ok := arg.(*ast.SelectorExpr); ok {
-		if group, ok := sel.X.(*ast.SelectorExpr); ok && isIdent(group.X, "keys") {
-			return lookupBinding(group.Sel.Name, sel.Sel.Name)
-		}
-	}
-	return key.Binding{}, fmt.Errorf("cannot resolve %s: use keys.Group.Field", exprString(arg))
 }
 
 func isIdent(e ast.Expr, name string) bool {
@@ -752,19 +587,6 @@ func checkKeyDocs(entries []keyDocsEntry, files, pages map[string]string) []stri
 	var problems []string
 
 	// Source keys per entry.
-	var helpSections map[string]keySet
-	if slices.ContainsFunc(entries, func(e keyDocsEntry) bool { return e.Help != "" }) {
-		var helpProblems []string
-		helpSections, helpProblems = extractHelpKeys(keyDocsHelpFile, []byte(files[keyDocsHelpFile]))
-		problems = append(problems, helpProblems...)
-		for _, title := range slices.Sorted(maps.Keys(helpSections)) {
-			if !slices.ContainsFunc(entries, func(e keyDocsEntry) bool { return e.Help == title }) {
-				problems = append(problems, fmt.Sprintf(
-					"%s: help section %q has no entry in keyDocsEntries: add one with the page that documents it",
-					keyDocsHelpFile, title))
-			}
-		}
-	}
 	sources := make([]keySet, len(entries))
 	for i, e := range entries {
 		sources[i] = keySet{}
@@ -775,15 +597,13 @@ func checkKeyDocs(entries []keyDocsEntry, files, pages map[string]string) []stri
 				sources[i].add(name, found[name])
 			}
 		}
-		if e.Help != "" {
-			set, ok := helpSections[e.Help]
-			if !ok {
-				problems = append(problems, fmt.Sprintf(
-					"%s: no help section titled %q (entry %q): fix the entry in keyDocsEntries", keyDocsHelpFile, e.Help, e.Name))
-			}
-			for name, site := range set {
+		if e.Help != nil {
+			for name, site := range helpKeys(e.Help()) {
 				sources[i].add(name, site)
 			}
+		}
+		if e.UserActions {
+			sources[i].add("0-9", keySite{File: "help overlay user actions"})
 		}
 	}
 
@@ -884,6 +704,22 @@ func checkKeyDocs(entries []keyDocsEntry, files, pages map[string]string) []stri
 	return problems
 }
 
+// helpKeys returns the keys a help overlay shows: the help keys of every
+// binding in its groups, each found in its section.
+func helpKeys(cols HelpColumns) keySet {
+	found := keySet{}
+	for _, column := range cols {
+		for _, sec := range column {
+			for _, b := range sec.Bindings {
+				for _, k := range splitHelpKeys(b.Help().Key) {
+					found.add(k, keySite{File: fmt.Sprintf("help section %q", sec.Title)})
+				}
+			}
+		}
+	}
+	return found
+}
+
 // readKeyDocsInputs reads every source file and page the entries name.
 func readKeyDocsInputs(t *testing.T, entries []keyDocsEntry) (files, pages map[string]string) {
 	t.Helper()
@@ -894,7 +730,6 @@ func readKeyDocsInputs(t *testing.T, entries []keyDocsEntry) (files, pages map[s
 		require.NoError(t, err)
 		return string(data)
 	}
-	files[keyDocsHelpFile] = read(keyDocsHelpFile)
 	for _, e := range entries {
 		for _, f := range e.Files {
 			files[f] = read(f)
@@ -953,16 +788,6 @@ func TestDocsDrift_Keys_NormalizeKeyName(t *testing.T) {
 	}
 }
 
-func TestDocsDrift_Keys_TeaKeyNames(t *testing.T) {
-	// Each table entry names its own constant: the key is tea.KeyType.String().
-	for ident, kt := range teaKeyNames {
-		require.NotEmpty(t, kt.String(), ident)
-		require.Equal(t, "Key", ident[:3], ident)
-	}
-	require.Equal(t, "ctrl+]", normalizeKeyName(teaKeyNames["KeyCtrlCloseBracket"].String()))
-	require.Equal(t, "ctrl+space", normalizeKeyName(teaKeyNames["KeyCtrlAt"].String()))
-}
-
 func TestDocsDrift_Keys_SplitHelpKeys(t *testing.T) {
 	for display, want := range map[string][]string{
 		"h/l":      {"h", "l"},
@@ -997,8 +822,8 @@ func TestDocsDrift_Keys_DocRowKeys(t *testing.T) {
 	}
 }
 
-// keyFixtureSrc exercises every handler key form and every form the extractor
-// must skip.
+// keyFixtureSrc exercises every key.Matches target form, the string and
+// tea.KeyX key compares that fail, and the forms the extractor must skip.
 const keyFixtureSrc = `package fixture
 
 var localBinding = key.NewBinding(key.WithKeys("l1", "ctrl+@"))
@@ -1038,24 +863,38 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 func TestDocsDrift_Keys_ExtractHandlerKeys(t *testing.T) {
 	resetKeyBindings(t)
 	found, problems := extractHandlerKeys("fixture.go", []byte(keyFixtureSrc))
-	require.Empty(t, problems)
-	require.Equal(t, []string{"?", "c1", "ctrl+]", "ctrl+space", "esc", "i1", "l1", "n1", "s1", "s2", "space"},
-		slices.Sorted(maps.Keys(found)))
-	require.Equal(t, keySite{File: "fixture.go", Line: 14}, found["c1"])
+	const hint = " key compare: match a key.Binding (keys.Group.Field) with key.Matches instead"
+	require.Equal(t, []string{
+		`fixture.go:7: "s1"` + hint,
+		`fixture.go:7: "s2"` + hint,
+		`fixture.go:14: "c1"` + hint,
+		`fixture.go:14: " "` + hint,
+		"fixture.go:17: tea.KeyEsc" + hint,
+		"fixture.go:19: tea.KeyCtrlCloseBracket" + hint,
+		"fixture.go:19: tea.KeyCtrlAt" + hint,
+	}, problems)
+	require.Equal(t, []string{"?", "ctrl+space", "i1", "l1", "n1"}, slices.Sorted(maps.Keys(found)))
+	require.Equal(t, keySite{File: "fixture.go", Line: 23}, found["?"])
 }
 
-// AM5: the extractor reports ctrl+] from the real chat panel handler.
-func TestDocsDrift_Keys_ChatPanelCtrlCloseBracket(t *testing.T) {
+// The real handlers match key.Bindings only: no string or tea.KeyX compare is
+// left, and the chat panel's ctrl+] comes from its binding.
+func TestDocsDrift_Keys_RealHandlersMatchBindings(t *testing.T) {
 	resetKeyBindings(t)
-	const file = "internal/ui/shared/chatpanel/model.go"
-	src, err := os.ReadFile(keyDocsRepoRoot + file)
-	require.NoError(t, err)
-	found, problems := extractHandlerKeys(file, src)
-	require.Empty(t, problems)
-	require.Contains(t, found, "ctrl+]")
+	for _, e := range keyDocsEntries {
+		for _, file := range e.Files {
+			src, err := os.ReadFile(keyDocsRepoRoot + file)
+			require.NoError(t, err)
+			found, problems := extractHandlerKeys(file, src)
+			require.Empty(t, problems, file)
+			if file == "internal/ui/shared/chatpanel/model.go" {
+				require.Contains(t, found, "ctrl+]")
+			}
+		}
+	}
 }
 
-// kanban.go only type-asserts tea.KeyMsg: no key and no unmapped-identifier failure.
+// kanban.go only type-asserts tea.KeyMsg: no key and no compare failure.
 func TestDocsDrift_Keys_KanbanTypeAssertionIgnored(t *testing.T) {
 	const file = "internal/mode/kanban/kanban.go"
 	src, err := os.ReadFile(keyDocsRepoRoot + file)
@@ -1064,16 +903,6 @@ func TestDocsDrift_Keys_KanbanTypeAssertionIgnored(t *testing.T) {
 	found, problems := extractHandlerKeys(file, src)
 	require.Empty(t, problems)
 	require.Empty(t, found)
-}
-
-// AM5 negative: an unmapped tea.KeyX in a compare fails.
-func TestDocsDrift_Keys_UnmappedTeaKey(t *testing.T) {
-	src := "package f\nfunc h(msg tea.KeyMsg) {\n\tif msg.Type == tea.KeyF7 {\n\t}\n\tswitch msg.Type {\n\tcase tea.KeyF8:\n\t}\n}\n"
-	_, problems := extractHandlerKeys("f.go", []byte(src))
-	require.Equal(t, []string{
-		"f.go:3: unmapped tea.KeyF7 in a key compare: add it to teaKeyNames in internal/keys/docs_drift_test.go",
-		"f.go:6: unmapped tea.KeyF8 in a key compare: add it to teaKeyNames in internal/keys/docs_drift_test.go",
-	}, problems)
 }
 
 func TestDocsDrift_Keys_UnresolvedMatchesTarget(t *testing.T) {
@@ -1099,62 +928,23 @@ func TestDocsDrift_Keys_ParseError(t *testing.T) {
 	_, problems := extractHandlerKeys("bad.go", []byte("package"))
 	require.Len(t, problems, 1)
 	require.True(t, strings.HasPrefix(problems[0], "bad.go: parse: "), problems[0])
-	_, problems = extractHelpKeys("bad.go", []byte("package"))
-	require.Len(t, problems, 1)
-	require.True(t, strings.HasPrefix(problems[0], "bad.go: parse: "), problems[0])
 }
 
-// helpFixtureSrc mirrors help.go: titled render functions, a shared untitled
-// helper, and an untitled function no titled function calls.
-const helpFixtureSrc = `package help
-
-func (m Model) renderAlpha() string {
-	b.WriteString(renderKeyDesc("h/l", "move"))
-	cols := renderHelpColumns(keys.TreeHelp())
-	b.WriteString(m.renderHint())
-	b.WriteString(renderKeyDesc(action.Key, action.Description))
-	return titleStyle.Render("Alpha Help")
-}
-
-func (m Model) renderBeta() string {
-	b.WriteString(renderKeyDesc("Esc", "close"))
-	b.WriteString(m.renderHint())
-	return titleStyle.Render("Beta Help")
-}
-
-func (m Model) renderHint() string {
-	return renderKeyDesc("0-9", "user actions")
-}
-`
-
-func TestDocsDrift_Keys_ExtractHelpKeys(t *testing.T) {
-	resetKeyBindings(t)
-	sections, problems := extractHelpKeys("help.go", []byte(helpFixtureSrc))
-	require.Empty(t, problems)
-	require.Equal(t, []string{"Alpha Help", "Beta Help"}, slices.Sorted(maps.Keys(sections)))
-	alpha := []string{"0-9", "h", "l"}
-	for _, sections := range TreeHelp() {
-		for _, sec := range sections {
-			for _, b := range sec.Bindings {
-				alpha = append(alpha, splitHelpKeys(b.Help().Key)...)
-			}
-		}
-	}
-	slices.Sort(alpha)
-	require.Equal(t, slices.Compact(alpha), slices.Sorted(maps.Keys(sections["Alpha Help"])))
-	require.Equal(t, []string{"0-9", "esc"}, slices.Sorted(maps.Keys(sections["Beta Help"])))
-}
-
-func TestDocsDrift_Keys_HelpStringWithoutSection(t *testing.T) {
-	src := helpFixtureSrc + "\nfunc renderOrphan() string {\n\treturn renderKeyDesc(\"zz\", \"fake\")\n}\n" +
-		"\nfunc (m Model) renderGamma() string {\n\tb.WriteString(renderBinding(keys.Common.Help))\n\tb.WriteString(renderBinding(binding))\n" +
-		"\tb.WriteString(renderHelpColumns(keys.NoSuchHelp()))\n\treturn titleStyle.Render(\"Gamma Help\")\n}\n"
-	_, problems := extractHelpKeys("help.go", []byte(src))
-	require.Equal(t, []string{
-		"help.go:26: renderBinding(keys.Common.Help): list the binding in a keys help group (help.go) instead",
-		"help.go:28: keys.NoSuchHelp is not a help group in helpGroups: add it",
-		"help.go:22: help string \"zz\" in renderOrphan belongs to no help section: no titleStyle.Render title in it or in a titled function that calls it",
-	}, problems)
+func TestDocsDrift_Keys_HelpKeys(t *testing.T) {
+	found := helpKeys(HelpColumns{
+		{{Title: "One", Bindings: []key.Binding{
+			key.NewBinding(key.WithKeys("h", "left", "l"), key.WithHelp("h/l", "move")),
+			key.NewBinding(key.WithKeys("ctrl+j", "ctrl+n"), key.WithHelp("ctrl+j/n", "next")),
+		}}},
+		{{Title: "Two", Bindings: []key.Binding{
+			key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "close")),
+			key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "again")),
+		}}},
+	})
+	// Help keys, not binding keys: left is not shown, so it is not a help key.
+	require.Equal(t, []string{"ctrl+j", "ctrl+n", "esc", "h", "l"}, slices.Sorted(maps.Keys(found)))
+	require.Equal(t, `help section "One"`, found["h"].String())
+	require.Equal(t, `help section "Two"`, found["esc"].String())
 }
 
 // keyFixtureIndexPage is a minimal usage/index.md with CRLF line endings: the
@@ -1168,9 +958,14 @@ const keyFixtureIndexPage = "# Usage\r\n\r\n" +
 const keyFixtureDashPage = "# Dashboard\n\n## Workflow Table\n\n### Workflow Table Keys\n\n" +
 	"| Key | Action |\n|---|---|\n| `s` | Start |\n\n## Coordinator Panel\n"
 
-const keyFixtureHelpSrc = "package help\n\nfunc (m Model) renderDashboardContent() string {\n" +
-	"\tb.WriteString(renderKeyDesc(\"s/?\", \"start, help\"))\n" +
-	"\treturn titleStyle.Render(\"Dashboard Help\")\n}\n"
+// keyFixtureDashHelp is a minimal dashboard help overlay showing helpKey.
+func keyFixtureDashHelp(helpKey string) func() HelpColumns {
+	return func() HelpColumns {
+		return HelpColumns{{{Title: "Workflow Actions", Bindings: []key.Binding{
+			key.NewBinding(key.WithKeys("s", "?"), key.WithHelp(helpKey, "start, help")),
+		}}}}
+	}
+}
 
 var (
 	keyFixtureDashSection  = keyDocSection{Page: "dash.md", Heading: "### Workflow Table Keys", Parent: "## Workflow Table"}
@@ -1184,13 +979,12 @@ func keyFixture() ([]keyDocsEntry, map[string]string, map[string]string) {
 		{Name: "dashboard", Files: []string{"dash.go"}, Sections: []keyDocSection{keyFixtureDashSection}, Global: true},
 		{Name: "search", Files: []string{"search.go"}, Sections: []keyDocSection{keyFixtureSearchSecton, keyFixtureTreeSection}, Global: true},
 		{Name: "chat panel", Files: []string{"chat.go"}, Sections: []keyDocSection{chatPanelSection}},
-		{Name: "help: Dashboard Help", Help: "Dashboard Help", Sections: []keyDocSection{keyFixtureDashSection}, Global: true},
+		{Name: "help: Dashboard Help", Help: keyFixtureDashHelp("s/?"), Sections: []keyDocSection{keyFixtureDashSection}, Global: true},
 	}
 	files := map[string]string{
-		"dash.go":       "package d\n\nfunc h(msg tea.KeyMsg) {\n\tswitch msg.String() {\n\tcase \"s\", \"?\", \"q\":\n\t}\n}\n",
-		"search.go":     "package s\n\nfunc h(msg tea.KeyMsg) {\n\tswitch msg.String() {\n\tcase \"/\", \"u\", \"?\":\n\t}\n}\n",
-		"chat.go":       "package c\n\nfunc h(msg tea.KeyMsg) {\n\tif msg.Type == tea.KeyCtrlCloseBracket {\n\t}\n}\n",
-		keyDocsHelpFile: keyFixtureHelpSrc,
+		"dash.go":   "package d\n\nvar b = key.NewBinding(key.WithKeys(\"s\", \"?\", \"q\"))\n\nfunc h(msg tea.KeyMsg) {\n\t_ = key.Matches(msg, b)\n}\n",
+		"search.go": "package s\n\nvar b = key.NewBinding(key.WithKeys(\"/\", \"u\", \"?\"))\n\nfunc h(msg tea.KeyMsg) {\n\t_ = key.Matches(msg, b)\n}\n",
+		"chat.go":   "package c\n\nfunc h(msg tea.KeyMsg) {\n\t_ = key.Matches(msg, key.NewBinding(key.WithKeys(\"ctrl+]\")))\n}\n",
 	}
 	pages := map[string]string{
 		keyDocsGlobalPage: keyFixtureIndexPage,
@@ -1210,18 +1004,18 @@ func TestDocsDrift_Keys_Pass(t *testing.T) {
 	require.Empty(t, checkKeyDocs(entries, files, pages))
 }
 
-// Negative proof: a fake case "zz": in a dashboard handler fails with the
+// Negative proof: a fake key zz in a dashboard handler binding fails with the
 // page, the sections and the row format.
 func TestDocsDrift_Keys_MissingDashboardKey(t *testing.T) {
 	entries, files, pages := keyFixture()
-	files["dash.go"] = strings.Replace(files["dash.go"], `case "s",`, `case "zz", "s",`, 1)
+	files["dash.go"] = strings.Replace(files["dash.go"], `WithKeys("s",`, `WithKeys("zz", "s",`, 1)
 	require.Equal(t, []string{
-		`dash.md:5: missing key "zz" (dashboard, dash.go:5): add a row | ` + "`zz`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
+		`dash.md:5: missing key "zz" (dashboard, dash.go:6): add a row | ` + "`zz`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
 	}, checkKeyDocs(entries, files, pages))
 }
 
-// Negative proof (form 2): a key.NewBinding(key.WithKeys("zz")) matched
-// through key.Matches in a dashboard handler fails.
+// Negative proof: a second key.NewBinding(key.WithKeys("zz")) matched through
+// key.Matches in a dashboard handler fails at its own match.
 func TestDocsDrift_Keys_MissingDashboardBinding(t *testing.T) {
 	entries, files, pages := keyFixture()
 	files["dash.go"] += "\nvar fake = key.NewBinding(key.WithKeys(\"zz\"))\n\nfunc g(msg tea.KeyMsg) bool {\n\treturn key.Matches(msg, fake)\n}\n"
@@ -1230,21 +1024,33 @@ func TestDocsDrift_Keys_MissingDashboardBinding(t *testing.T) {
 	}, checkKeyDocs(entries, files, pages))
 }
 
-// Negative proof (help.go): a fake display string in "Dashboard Help" fails
+// Negative proof (help groups): a fake help key in the dashboard overlay fails
 // against the dashboard page.
-func TestDocsDrift_Keys_MissingDashboardHelpString(t *testing.T) {
+func TestDocsDrift_Keys_MissingDashboardHelpKey(t *testing.T) {
 	entries, files, pages := keyFixture()
-	files[keyDocsHelpFile] = strings.Replace(keyFixtureHelpSrc, `"s/?"`, `"s/?/zz"`, 1)
+	entries[3].Help = keyFixtureDashHelp("s/?/zz")
 	require.Equal(t, []string{
-		`dash.md:5: missing key "zz" (help: Dashboard Help, internal/ui/modals/help/help.go:4): add a row | ` + "`zz`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
+		`dash.md:5: missing key "zz" (help: Dashboard Help, help section "Workflow Actions"): add a row | ` + "`zz`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
 	}, checkKeyDocs(entries, files, pages))
+}
+
+// The user actions row of an overlay with UserActions must be documented.
+func TestDocsDrift_Keys_UserActions(t *testing.T) {
+	entries, files, pages := keyFixture()
+	entries[3].UserActions = true
+	require.Equal(t, []string{
+		`dash.md:5: missing key "0-9" (help: Dashboard Help, help overlay user actions): add a row | ` + "`0-9`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
+	}, checkKeyDocs(entries, files, pages))
+
+	pages["dash.md"] = strings.Replace(keyFixtureDashPage, "| `s` | Start |", "| `s` | Start |\n| `0`-`9` | User action |", 1)
+	require.Empty(t, checkKeyDocs(entries, files, pages))
 }
 
 // Negative proof: a fake chat-panel key fails against the AI Chat Panel
 // section only (no global table, no mode page).
 func TestDocsDrift_Keys_MissingChatPanelKey(t *testing.T) {
 	entries, files, pages := keyFixture()
-	files["chat.go"] = strings.Replace(files["chat.go"], "tea.KeyCtrlCloseBracket {", "tea.KeyCtrlCloseBracket || msg.Type == tea.KeyCtrlT {", 1)
+	files["chat.go"] = strings.Replace(files["chat.go"], `WithKeys("ctrl+]")`, `WithKeys("ctrl+]", "ctrl+t")`, 1)
 	require.Equal(t, []string{
 		`docs/usage/index.md:10: missing key "ctrl+t" (chat panel, chat.go:4): add a row | ` + "`ctrl+t`" + ` | Action | to one of: docs/usage/index.md "## AI Chat Panel"`,
 	}, checkKeyDocs(entries, files, pages))
@@ -1267,9 +1073,9 @@ func TestDocsDrift_Keys_GlobalTable(t *testing.T) {
 
 	pages[keyDocsGlobalPage] = strings.Replace(keyFixtureIndexPage, "| `?` | Toggle help |\r\n", "", 1)
 	require.Equal(t, []string{
-		`dash.md:5: missing key "?" (dashboard, dash.go:5): add a row | ` + "`?`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
-		`search.md:3: missing key "?" (search, search.go:5): add a row | ` + "`?`" + ` | Action | to one of: search.md "## Keybindings", tree.md "## Keybindings", docs/usage/index.md "## Common Keybindings"`,
-		`dash.md:5: missing key "?" (help: Dashboard Help, internal/ui/modals/help/help.go:4): add a row | ` + "`?`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
+		`dash.md:5: missing key "?" (dashboard, dash.go:6): add a row | ` + "`?`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
+		`search.md:3: missing key "?" (search, search.go:6): add a row | ` + "`?`" + ` | Action | to one of: search.md "## Keybindings", tree.md "## Keybindings", docs/usage/index.md "## Common Keybindings"`,
+		`dash.md:5: missing key "?" (help: Dashboard Help, help section "Workflow Actions"): add a row | ` + "`?`" + ` | Action | to one of: dash.md "### Workflow Table Keys", docs/usage/index.md "## Common Keybindings"`,
 	}, checkKeyDocs(entries, files, pages))
 }
 
@@ -1282,7 +1088,7 @@ func TestDocsDrift_Keys_SearchUnion(t *testing.T) {
 
 	pages["tree.md"] = strings.Replace(pages["tree.md"], "| `u` | Previous root |", "| `/` | List mode |", 1)
 	require.Equal(t, []string{
-		`search.md:3: missing key "u" (search, search.go:5): add a row | ` + "`u`" + ` | Action | to one of: search.md "## Keybindings", tree.md "## Keybindings", docs/usage/index.md "## Common Keybindings"`,
+		`search.md:3: missing key "u" (search, search.go:6): add a row | ` + "`u`" + ` | Action | to one of: search.md "## Keybindings", tree.md "## Keybindings", docs/usage/index.md "## Common Keybindings"`,
 	}, checkKeyDocs(entries, files, pages))
 }
 
@@ -1315,7 +1121,7 @@ func TestDocsDrift_Keys_StaleExtraExclusion(t *testing.T) {
 
 func TestDocsDrift_Keys_MissingExclusion(t *testing.T) {
 	entries, files, pages := keyFixture()
-	files["dash.go"] = strings.Replace(files["dash.go"], `case "s",`, `case "zz", "s",`, 1)
+	files["dash.go"] = strings.Replace(files["dash.go"], `WithKeys("s",`, `WithKeys("zz", "s",`, 1)
 	entries[0].Missing = map[string]string{"zz": "internal"}
 	require.Empty(t, checkKeyDocs(entries, files, pages))
 }
@@ -1367,38 +1173,24 @@ func TestDocsDrift_Keys_SectionOutsideParent(t *testing.T) {
 	}, checkKeyDocs(entries, files, pages))
 }
 
-func TestDocsDrift_Keys_HelpSectionWithoutEntry(t *testing.T) {
-	entries, files, pages := keyFixture()
-	files[keyDocsHelpFile] = keyFixtureHelpSrc + "\nfunc (m Model) renderNew() string {\n\treturn titleStyle.Render(\"New Help\")\n}\n"
-	require.Equal(t, []string{
-		`internal/ui/modals/help/help.go: help section "New Help" has no entry in keyDocsEntries: add one with the page that documents it`,
-	}, checkKeyDocs(entries, files, pages))
-
-	entries, files, pages = keyFixture()
-	files[keyDocsHelpFile] = strings.Replace(keyFixtureHelpSrc, `"Dashboard Help"`, `"Dashboard"`, 1)
-	require.Equal(t, []string{
-		`internal/ui/modals/help/help.go: help section "Dashboard" has no entry in keyDocsEntries: add one with the page that documents it`,
-		`internal/ui/modals/help/help.go: no help section titled "Dashboard Help" (entry "help: Dashboard Help"): fix the entry in keyDocsEntries`,
-	}, checkKeyDocs(entries, files, pages))
-}
-
 func TestDocsDrift_Keys_ExtractorProblemsReported(t *testing.T) {
 	entries, files, pages := keyFixture()
-	files["chat.go"] = strings.Replace(files["chat.go"], "tea.KeyCtrlCloseBracket", "tea.KeyF9", 1)
+	files["chat.go"] = "package c\n\nfunc h(msg tea.KeyMsg) {\n\tif msg.Type == tea.KeyCtrlCloseBracket {\n\t}\n}\n"
 	require.Equal(t, []string{
-		"chat.go:4: unmapped tea.KeyF9 in a key compare: add it to teaKeyNames in internal/keys/docs_drift_test.go",
+		"chat.go:4: tea.KeyCtrlCloseBracket key compare: match a key.Binding (keys.Group.Field) with key.Matches instead",
 		`docs/usage/index.md:14: extra key "ctrl+]" in "## AI Chat Panel": no source of chat panel handles it; remove it from the row, or add an Extra exclusion with the component that handles it`,
 	}, checkKeyDocs(entries, files, pages))
 }
 
-// Every real entry's sections must exist on disk; checked by
-// TestDocsDrift_Keys, and the entries must cover each scanned package.
+// The entries must cover each scanned handler file and every help overlay,
+// and an overlay with user actions must say so.
 func TestDocsDrift_Keys_EntriesCoverSources(t *testing.T) {
-	var files, helps []string
+	var files []string
+	helps := map[string]bool{}
 	for _, e := range keyDocsEntries {
 		files = append(files, e.Files...)
-		if e.Help != "" {
-			helps = append(helps, e.Help)
+		if e.Help != nil {
+			helps[e.Name] = e.UserActions
 		}
 	}
 	for _, f := range []string{
@@ -1409,5 +1201,10 @@ func TestDocsDrift_Keys_EntriesCoverSources(t *testing.T) {
 	} {
 		require.Contains(t, files, f)
 	}
-	require.ElementsMatch(t, []string{"Keybindings", "Search Mode Help", "Tree Mode Help", "Dashboard Help"}, helps)
+	require.Equal(t, map[string]bool{
+		"help: KanbanHelp":    true,
+		"help: SearchHelp":    true,
+		"help: TreeHelp":      true,
+		"help: DashboardHelp": false,
+	}, helps)
 }

@@ -80,6 +80,7 @@ test-update:
 		./internal/ui/styles/... \
 		./internal/ui/tree/... \
 		./internal/ui/unsupported/... \
+		./internal/keys/... \
 		./internal/mode/kanban/... \
 		./internal/mode/dashboard/... \
 		./internal/mode/search/... \
