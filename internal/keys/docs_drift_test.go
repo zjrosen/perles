@@ -162,7 +162,7 @@ var keyDocsEntries = []keyDocsEntry{
 		Sections: []keyDocSection{chatPanelSection},
 	},
 	{
-		// The Kanban help lists the chat panel keys too (keys.ChatPanelHelp).
+		// The Kanban help lists the chat panel keys too (chatPanelHelp).
 		Name:     "help: Keybindings",
 		Help:     "Keybindings",
 		Sections: append(slices.Clone(kanbanSections), chatPanelSection),

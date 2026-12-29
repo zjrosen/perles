@@ -271,7 +271,7 @@ func (m Model) renderKanbanContent() string {
 	if len(m.userActions) > 0 {
 		cols[last] += "\n" + m.renderUserActions()
 	}
-	columns := joinColumns(helpColumnStyle, cols...)
+	columns := joinColumns(cols...)
 	return renderBox(titleStyle.Render("Keybindings"), columns)
 }
 
@@ -300,9 +300,10 @@ func (m Model) renderUserActions() string {
 	return b.String()
 }
 
-// joinColumns joins columns horizontally, aligned at top, with a right margin
-// on every column but the last. Empty columns are skipped.
-func joinColumns(columnStyle lipgloss.Style, cols ...string) string {
+// joinColumns joins columns horizontally, aligned at top, with
+// helpColumnStyle's right margin on every column but the last. Empty columns
+// are skipped.
+func joinColumns(cols ...string) string {
 	var nonEmpty []string
 	for _, c := range cols {
 		if c != "" {
@@ -312,7 +313,7 @@ func joinColumns(columnStyle lipgloss.Style, cols ...string) string {
 	rendered := make([]string, len(nonEmpty))
 	for i, c := range nonEmpty {
 		if i < len(nonEmpty)-1 {
-			c = columnStyle.Render(c)
+			c = helpColumnStyle.Render(c)
 		}
 		rendered[i] = c
 	}
@@ -365,10 +366,9 @@ func renderKeyDesc(key, desc string) string {
 
 // renderSearchContent renders the search mode help.
 func (m Model) renderSearchContent() string {
-	columnStyle := helpColumnStyle
 	cols := renderHelpColumns(keys.SearchHelp())
 	cols[len(cols)-1] += m.renderUserActionsHint()
-	keybindingColumns := joinColumns(columnStyle, append(cols, m.renderUserActions())...)
+	keybindingColumns := joinColumns(append(cols, m.renderUserActions())...)
 
 	// BQL Syntax section - two columns for fields/operators
 	bqlStyle := lipgloss.NewStyle().Foreground(styles.TextMutedColor)
@@ -430,7 +430,7 @@ func (m Model) renderSearchContent() string {
 	// Join BQL columns
 	bqlColumns := lipgloss.JoinHorizontal(
 		lipgloss.Top,
-		columnStyle.Render(fieldsCol.String()),
+		helpColumnStyle.Render(fieldsCol.String()),
 		opsCol.String(),
 	)
 
@@ -450,13 +450,13 @@ func (m Model) renderSearchContent() string {
 func (m Model) renderTreeContent() string {
 	cols := renderHelpColumns(keys.TreeHelp())
 	cols[len(cols)-1] += m.renderUserActionsHint()
-	columns := joinColumns(helpColumnStyle, append(cols, m.renderUserActions())...)
+	columns := joinColumns(append(cols, m.renderUserActions())...)
 	return renderBox(titleStyle.Render("Tree Mode Help"), columns)
 }
 
 // renderDashboardContent renders the dashboard mode help.
 func (m Model) renderDashboardContent() string {
-	columns := joinColumns(helpColumnStyle, renderHelpColumns(keys.DashboardHelp())...)
+	columns := joinColumns(renderHelpColumns(keys.DashboardHelp())...)
 	return renderBox(titleStyle.Render("Dashboard Help"), columns)
 }
 

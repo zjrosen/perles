@@ -27,6 +27,7 @@ import (
 	v2 "github.com/zjrosen/perles/internal/orchestration/v2"
 	appreg "github.com/zjrosen/perles/internal/registry/application"
 	"github.com/zjrosen/perles/internal/task"
+	"github.com/zjrosen/perles/internal/testutil"
 	"github.com/zjrosen/perles/internal/ui/shared/chatpanel"
 	"github.com/zjrosen/perles/internal/ui/shared/diffviewer"
 	"github.com/zjrosen/perles/internal/ui/shared/editor"
@@ -2475,4 +2476,69 @@ func TestApp_NewSessionFactory_ApplicationName(t *testing.T) {
 		m := newModel(t, "")
 		require.Equal(t, "remote-repo", m.newSessionFactory().ResolveApplicationName(m.services.WorkDir))
 	})
+}
+
+// TestApp_ChatPanel_TabTogglesFocus verifies that keys.App.ChatFocus (tab)
+// moves focus between the board and a visible chat panel.
+func TestApp_ChatPanel_TabTogglesFocus(t *testing.T) {
+	m := createTestModel(t)
+
+	infra := newTestChatInfrastructure(t)
+	require.NoError(t, infra.Start())
+	m.chatInfra = infra
+	m.chatPanel = m.chatPanel.SetInfrastructure(infra)
+
+	newModel, _ := m.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	m = newModel.(Model)
+
+	newModel, _ = m.Update(testutil.KeyPress("ctrl+w"))
+	m = newModel.(Model)
+	require.True(t, m.chatPanel.Visible(), "panel should be visible")
+	require.True(t, m.chatPanelFocused, "panel should be focused after ctrl+w")
+
+	newModel, cmd := m.Update(testutil.KeyPress("tab"))
+	m = newModel.(Model)
+	require.Nil(t, cmd)
+	require.True(t, m.chatPanel.Visible(), "tab should not close the panel")
+	require.False(t, m.chatPanelFocused, "tab should move focus to the board")
+	require.False(t, m.chatPanel.Focused(), "chat panel should be blurred")
+
+	newModel, cmd = m.Update(testutil.KeyPress("tab"))
+	m = newModel.(Model)
+	require.Nil(t, cmd)
+	require.True(t, m.chatPanelFocused, "tab should move focus back to the chat panel")
+	require.True(t, m.chatPanel.Focused(), "chat panel should be focused")
+}
+
+// TestApp_ChatPanel_TabIgnoredWhenPanelHidden verifies that tab does not focus
+// a hidden chat panel.
+func TestApp_ChatPanel_TabIgnoredWhenPanelHidden(t *testing.T) {
+	m := createTestModel(t)
+
+	newModel, _ := m.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	m = newModel.(Model)
+	require.False(t, m.chatPanel.Visible(), "panel should start hidden")
+
+	newModel, _ = m.Update(testutil.KeyPress("tab"))
+	m = newModel.(Model)
+	require.False(t, m.chatPanelFocused, "tab should not focus a hidden chat panel")
+	require.False(t, m.chatPanel.Focused(), "hidden chat panel should stay blurred")
+}
+
+// TestApp_ChatPanel_TabIgnoredInDashboard verifies that tab does not toggle
+// chat panel focus in dashboard mode, which has its own focus cycling.
+func TestApp_ChatPanel_TabIgnoredInDashboard(t *testing.T) {
+	m := createTestModel(t)
+
+	newModel, _ := m.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	m = newModel.(Model)
+
+	m.chatPanel = m.chatPanel.Toggle()
+	require.True(t, m.chatPanel.Visible(), "panel should be visible after toggle")
+	m.currentMode = mode.ModeDashboard
+
+	newModel, _ = m.Update(testutil.KeyPress("tab"))
+	m = newModel.(Model)
+	require.False(t, m.chatPanelFocused, "tab should not focus the chat panel in dashboard mode")
+	require.False(t, m.chatPanel.Focused(), "chat panel should stay blurred in dashboard mode")
 }

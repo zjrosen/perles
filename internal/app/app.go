@@ -503,7 +503,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Tab toggles focus between main view and chat panel when panel is visible
-		if msg.Type == tea.KeyTab && m.chatPanel.Visible() && m.currentMode != mode.ModeDashboard {
+		if key.Matches(msg, keys.App.ChatFocus) && m.chatPanel.Visible() && m.currentMode != mode.ModeDashboard {
 			if m.chatPanelFocused {
 				m.chatPanel = m.chatPanel.Blur()
 				m.chatPanelFocused = false

@@ -39,8 +39,8 @@ func commentDetailsHelp() key.Binding {
 	return helpAs(Component.CommentAction, "c", "add comment (details)")
 }
 
-// ChatPanelHelp returns the AI chat panel keys (kanban and search).
-func ChatPanelHelp() []key.Binding {
+// chatPanelHelp returns the AI chat panel keys (kanban and search).
+func chatPanelHelp() []key.Binding {
 	return []key.Binding{
 		App.ToggleChatPanel,
 		App.ChatFocus,
@@ -61,7 +61,7 @@ func KanbanHelp() HelpColumns {
 		helpJoin("j/k", "up/down", Common.Down, Common.Up),
 		Kanban.SwitchMode,
 	}
-	nav = append(nav, ChatPanelHelp()...)
+	nav = append(nav, chatPanelHelp()...)
 	nav = append(nav, Kanban.Dashboard)
 
 	return HelpColumns{
@@ -157,8 +157,8 @@ func TreeHelp() HelpColumns {
 	}
 }
 
-// CoordinatorHelp returns the dashboard coordinator panel keys.
-func CoordinatorHelp() HelpSection {
+// coordinatorHelp returns the dashboard coordinator panel keys.
+func coordinatorHelp() HelpSection {
 	return HelpSection{Title: "Coordinator", Bindings: []key.Binding{
 		Dashboard.FocusCoordinator,
 		helpAs(Dashboard.ToggleCoordinator, "ctrl+w", "toggle coordinator"),
@@ -169,8 +169,8 @@ func CoordinatorHelp() HelpSection {
 	}}
 }
 
-// EpicTreeHelp returns the dashboard epic tree and details keys.
-func EpicTreeHelp() HelpSection {
+// epicTreeHelp returns the dashboard epic tree and details keys.
+func epicTreeHelp() HelpSection {
 	return HelpSection{Title: "Epic Tree", Bindings: []key.Binding{
 		Component.EditAction,
 		commentDetailsHelp(),
@@ -206,8 +206,8 @@ func DashboardHelp() HelpColumns {
 				Dashboard.Help,
 				Dashboard.Quit,
 			}},
-			CoordinatorHelp(),
+			coordinatorHelp(),
 		},
-		{EpicTreeHelp()},
+		{epicTreeHelp()},
 	}
 }
