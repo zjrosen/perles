@@ -153,6 +153,9 @@ var (
 	footerStyle = lipgloss.NewStyle().
 			Foreground(styles.TextMutedColor).
 			MarginTop(1)
+
+	// helpColumnStyle spaces the help columns apart.
+	helpColumnStyle = lipgloss.NewStyle().MarginRight(4)
 )
 
 // HelpMode indicates which mode's help to display.
@@ -260,94 +263,16 @@ func (m Model) renderContent() string {
 
 // renderKanbanContent renders the kanban mode help.
 func (m Model) renderKanbanContent() string {
-	// Column style with right margin for spacing
-	columnStyle := lipgloss.NewStyle().MarginRight(4)
-
-	// Navigation column
-	var navCol strings.Builder
-	navCol.WriteString(sectionStyle.Render("Navigation"))
-	navCol.WriteString("\n")
-	navCol.WriteString(renderKeyDesc("h/l", "left/right"))
-	navCol.WriteString(renderKeyDesc("j/k", "up/down"))
-	navCol.WriteString(renderBinding(keys.Kanban.SwitchMode))
-	navCol.WriteString(renderBinding(keys.App.ToggleChatPanel))
-	navCol.WriteString(renderBinding(keys.App.ChatFocus))
-	navCol.WriteString(renderBinding(keys.App.ChatNextTab))
-	navCol.WriteString(renderBinding(keys.App.ChatPrevTab))
-	navCol.WriteString(renderBinding(keys.App.ChatNextSession))
-	navCol.WriteString(renderBinding(keys.App.ChatPrevSession))
-	navCol.WriteString(renderBinding(keys.Kanban.Dashboard))
-
-	// Actions column
-	var actionsCol strings.Builder
-	actionsCol.WriteString(sectionStyle.Render("Actions"))
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(renderBinding(keys.Kanban.Enter))
-	actionsCol.WriteString(renderBinding(keys.Kanban.Refresh))
-	actionsCol.WriteString(renderBinding(keys.Kanban.Yank))
-	actionsCol.WriteString(renderBinding(keys.Kanban.NewIssue))
-	actionsCol.WriteString(renderBinding(keys.Kanban.AddColumn))
-	actionsCol.WriteString(renderBinding(keys.Kanban.EditColumn))
-	actionsCol.WriteString(renderBinding(keys.Kanban.DeleteColumn))
-	actionsCol.WriteString(renderBinding(keys.Kanban.MoveColumnLeft))
-	actionsCol.WriteString(renderBinding(keys.Kanban.MoveColumnRight))
-	actionsCol.WriteString(renderKeyDesc("m", "toggle tree mode"))
-	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
-	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
-	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
-
-	// Views column
-	var viewsCol strings.Builder
-	viewsCol.WriteString(sectionStyle.Render("Views"))
-	viewsCol.WriteString("\n")
-	viewsCol.WriteString(renderBinding(keys.Kanban.NextView))
-	viewsCol.WriteString(renderBinding(keys.Kanban.PrevView))
-	viewsCol.WriteString(renderBinding(keys.Kanban.ViewMenu))
-	viewsCol.WriteString(renderBinding(keys.Kanban.SearchFromColumn))
-
-	// General column (with User Actions below if configured)
-	var generalCol strings.Builder
-	generalCol.WriteString(sectionStyle.Render("General"))
-	generalCol.WriteString("\n")
-	generalCol.WriteString(renderBinding(keys.Common.Help))
-	generalCol.WriteString(renderBinding(keys.Kanban.ToggleStatus))
-	generalCol.WriteString(renderBinding(keys.Common.Quit))
-	generalCol.WriteString(m.renderUserActionsHint())
-
-	// User Actions below General (only if user has configured actions)
+	cols := renderHelpColumns(keys.KanbanHelp())
+	// The user actions hint, and the User Actions section when actions are
+	// configured, go below the last (General) column.
+	last := len(cols) - 1
+	cols[last] += m.renderUserActionsHint()
 	if len(m.userActions) > 0 {
-		generalCol.WriteString("\n")
-		generalCol.WriteString(m.renderUserActions())
+		cols[last] += "\n" + m.renderUserActions()
 	}
-
-	// Join columns horizontally, aligned at top
-	columns := lipgloss.JoinHorizontal(
-		lipgloss.Top,
-		columnStyle.Render(actionsCol.String()),
-		columnStyle.Render(viewsCol.String()),
-		columnStyle.Render(navCol.String()),
-		generalCol.String(), // Last column doesn't need right margin
-	)
-
-	// Calculate box width based on columns content
-	columnsWidth := lipgloss.Width(columns)
-	boxWidth := columnsWidth + 4 // Add horizontal padding (2 each side)
-
-	// Build body content with padding
-	body := contentStyle.Render(columns + "\n" + footerStyle.Render("Press ? or Esc to close"))
-
-	// Divider spans full box width
-	divider := dividerStyle.Render(strings.Repeat("─", boxWidth))
-
-	// Build final content: title, divider, body
-	var content strings.Builder
-	content.WriteString(titleStyle.Render("Keybindings"))
-	content.WriteString("\n")
-	content.WriteString(divider)
-	content.WriteString("\n")
-	content.WriteString(body)
-
-	return boxStyle.Width(boxWidth).Render(content.String())
+	columns := joinColumns(helpColumnStyle, cols...)
+	return renderBox(titleStyle.Render("Keybindings"), columns)
 }
 
 // renderUserActionsHint renders a General row saying that 0-9 can be bound
@@ -394,9 +319,44 @@ func joinColumns(columnStyle lipgloss.Style, cols ...string) string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, rendered...)
 }
 
+// renderBinding renders one help row from a binding's help key and description.
 func renderBinding(b key.Binding) string {
 	help := b.Help()
 	return renderKeyDesc(help.Key, help.Desc)
+}
+
+// renderHelpSection renders a section title followed by one row per binding.
+func renderHelpSection(sec keys.HelpSection) string {
+	var b strings.Builder
+	b.WriteString(sectionStyle.Render(sec.Title))
+	b.WriteString("\n")
+	for _, binding := range sec.Bindings {
+		b.WriteString(renderBinding(binding))
+	}
+	return b.String()
+}
+
+// renderHelpColumns renders each column of a help group, stacking a column's
+// sections with a blank line between them.
+func renderHelpColumns(groups keys.HelpColumns) []string {
+	cols := make([]string, len(groups))
+	for i, sections := range groups {
+		rendered := make([]string, len(sections))
+		for j, sec := range sections {
+			rendered[j] = renderHelpSection(sec)
+		}
+		cols[i] = strings.Join(rendered, "\n")
+	}
+	return cols
+}
+
+// renderBox wraps the rendered title and body in the help box: title, a
+// divider spanning the box, the body and the close hint.
+func renderBox(title, body string) string {
+	boxWidth := lipgloss.Width(body) + 4 // Add horizontal padding (2 each side)
+	content := contentStyle.Render(body + "\n" + footerStyle.Render("Press ? or Esc to close"))
+	divider := dividerStyle.Render(strings.Repeat("─", boxWidth))
+	return boxStyle.Width(boxWidth).Render(title + "\n" + divider + "\n" + content)
 }
 
 func renderKeyDesc(key, desc string) string {
@@ -405,42 +365,10 @@ func renderKeyDesc(key, desc string) string {
 
 // renderSearchContent renders the search mode help.
 func (m Model) renderSearchContent() string {
-	// Column style with right margin for spacing
-	columnStyle := lipgloss.NewStyle().MarginRight(4)
-
-	// Navigation column
-	var navCol strings.Builder
-	navCol.WriteString(sectionStyle.Render("Navigation"))
-	navCol.WriteString("\n")
-	navCol.WriteString(renderBinding(keys.Search.Left))
-	navCol.WriteString(renderBinding(keys.Search.Right))
-	navCol.WriteString(renderBinding(keys.Search.Up))
-	navCol.WriteString(renderBinding(keys.Search.Down))
-	navCol.WriteString(renderBinding(keys.Search.FocusSearch))
-	navCol.WriteString(renderBinding(keys.Search.Blur))
-
-	// Actions column
-	var actionsCol strings.Builder
-	actionsCol.WriteString(sectionStyle.Render("Actions"))
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(renderBinding(keys.Search.OpenTree))
-	actionsCol.WriteString(renderBinding(keys.Search.Yank))
-	actionsCol.WriteString(renderBinding(keys.Search.SaveColumn))
-	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
-	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
-	actionsCol.WriteString(renderKeyDesc("c", "add comment (details)"))
-	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
-
-	// General column
-	var generalCol strings.Builder
-	generalCol.WriteString(sectionStyle.Render("General"))
-	generalCol.WriteString("\n")
-	generalCol.WriteString(renderBinding(keys.Search.SwitchMode))
-	generalCol.WriteString(renderBinding(keys.Search.Help))
-	generalCol.WriteString(renderBinding(keys.Common.Quit))
-	generalCol.WriteString(m.renderUserActionsHint())
-
-	keybindingColumns := joinColumns(columnStyle, navCol.String(), actionsCol.String(), generalCol.String(), m.renderUserActions())
+	columnStyle := helpColumnStyle
+	cols := renderHelpColumns(keys.SearchHelp())
+	cols[len(cols)-1] += m.renderUserActionsHint()
+	keybindingColumns := joinColumns(columnStyle, append(cols, m.renderUserActions())...)
 
 	// BQL Syntax section - two columns for fields/operators
 	bqlStyle := lipgloss.NewStyle().Foreground(styles.TextMutedColor)
@@ -514,174 +442,22 @@ func (m Model) renderSearchContent() string {
 		examplesCol.WriteString(bqlStyle.Render(ex) + "\n")
 	}
 
-	// Calculate box width based on widest section
-	keybindingsWidth := lipgloss.Width(keybindingColumns)
-	bqlWidth := lipgloss.Width(bqlColumns)
-	examplesWidth := lipgloss.Width(examplesCol.String())
-	columnsWidth := max(keybindingsWidth, bqlWidth, examplesWidth)
-	boxWidth := columnsWidth + 4 // Add horizontal padding (2 each side)
-
-	// Build body content with padding
-	allContent := keybindingColumns + "\n" + bqlColumns + "\n" + examplesCol.String() + "\n" + footerStyle.Render("Press ? or Esc to close")
-	body := contentStyle.Render(allContent)
-
-	// Divider spans full box width
-	divider := dividerStyle.Render(strings.Repeat("─", boxWidth))
-
-	// Build final content: title, divider, body
-	var content strings.Builder
-	content.WriteString(titleStyle.Render("Search Mode Help"))
-	content.WriteString("\n")
-	content.WriteString(divider)
-	content.WriteString("\n")
-	content.WriteString(body)
-
-	return boxStyle.Width(boxWidth).Render(content.String())
+	allContent := keybindingColumns + "\n" + bqlColumns + "\n" + examplesCol.String()
+	return renderBox(titleStyle.Render("Search Mode Help"), allContent)
 }
 
 // renderTreeContent renders the tree sub-mode help.
 func (m Model) renderTreeContent() string {
-	// Column style with right margin for spacing
-	columnStyle := lipgloss.NewStyle().MarginRight(4)
-
-	// Navigation column - tree-specific navigation
-	var navCol strings.Builder
-	navCol.WriteString(sectionStyle.Render("Navigation"))
-	navCol.WriteString("\n")
-	navCol.WriteString(renderKeyDesc("j/↓", "move cursor down"))
-	navCol.WriteString(renderKeyDesc("k/↑", "move cursor up"))
-	navCol.WriteString(renderKeyDesc("l/Tab", "focus details panel"))
-	navCol.WriteString(renderKeyDesc("h", "focus tree panel"))
-
-	// Tree Actions column
-	var actionsCol strings.Builder
-	actionsCol.WriteString(sectionStyle.Render("Tree Actions"))
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(renderKeyDesc("Enter", "refocus on node"))
-	actionsCol.WriteString(renderKeyDesc("u", "go back (prev root)"))
-	actionsCol.WriteString(renderKeyDesc("U", "go to original root"))
-	actionsCol.WriteString(renderKeyDesc("d", "toggle direction"))
-	actionsCol.WriteString(renderKeyDesc("m", "toggle mode (deps/children)"))
-	actionsCol.WriteString(renderKeyDesc("y", "copy issue ID"))
-	actionsCol.WriteString(renderBinding(keys.Search.SaveColumn))
-	actionsCol.WriteString(renderBinding(keys.Component.EditAction))
-	actionsCol.WriteString(renderBinding(keys.Component.DelAction))
-	actionsCol.WriteString(renderKeyDesc("c", "add comment (details)"))
-	actionsCol.WriteString(renderBinding(keys.DiffViewer.Open))
-
-	// General column
-	var generalCol strings.Builder
-	generalCol.WriteString(sectionStyle.Render("General"))
-	generalCol.WriteString("\n")
-	generalCol.WriteString(renderKeyDesc("/", "switch to list mode"))
-	generalCol.WriteString(renderBinding(keys.Kanban.SwitchMode))
-	generalCol.WriteString(renderKeyDesc("Esc", "return to kanban"))
-	generalCol.WriteString(renderKeyDesc("?", "toggle this help"))
-	generalCol.WriteString(renderBinding(keys.Common.Quit))
-	generalCol.WriteString(m.renderUserActionsHint())
-
-	columns := joinColumns(columnStyle, navCol.String(), actionsCol.String(), generalCol.String(), m.renderUserActions())
-
-	// Calculate box width based on columns content
-	columnsWidth := lipgloss.Width(columns)
-	boxWidth := columnsWidth + 4 // Add horizontal padding (2 each side)
-
-	// Build body content with padding
-	body := contentStyle.Render(columns + "\n" + footerStyle.Render("Press ? or Esc to close"))
-
-	// Divider spans full box width
-	divider := dividerStyle.Render(strings.Repeat("─", boxWidth))
-
-	// Build final content: title, divider, body
-	var content strings.Builder
-	content.WriteString(titleStyle.Render("Tree Mode Help"))
-	content.WriteString("\n")
-	content.WriteString(divider)
-	content.WriteString("\n")
-	content.WriteString(body)
-
-	return boxStyle.Width(boxWidth).Render(content.String())
+	cols := renderHelpColumns(keys.TreeHelp())
+	cols[len(cols)-1] += m.renderUserActionsHint()
+	columns := joinColumns(helpColumnStyle, append(cols, m.renderUserActions())...)
+	return renderBox(titleStyle.Render("Tree Mode Help"), columns)
 }
 
 // renderDashboardContent renders the dashboard mode help.
 func (m Model) renderDashboardContent() string {
-	// Column style with right margin for spacing
-	columnStyle := lipgloss.NewStyle().MarginRight(4)
-
-	// Navigation column
-	var navCol strings.Builder
-	navCol.WriteString(sectionStyle.Render("Navigation"))
-	navCol.WriteString("\n")
-	navCol.WriteString(renderBinding(keys.Dashboard.Up))
-	navCol.WriteString(renderBinding(keys.Dashboard.Down))
-	navCol.WriteString(renderBinding(keys.Dashboard.GotoTop))
-	navCol.WriteString(renderBinding(keys.Dashboard.GotoBottom))
-	navCol.WriteString(renderKeyDesc("tab", "next focus zone"))
-	navCol.WriteString(renderKeyDesc("shift+tab", "previous focus zone"))
-	navCol.WriteString(renderKeyDesc("/", "filter workflows"))
-	navCol.WriteString(renderKeyDesc("esc", "clear filter / kanban"))
-
-	// Workflow Actions column
-	var actionsCol strings.Builder
-	actionsCol.WriteString(sectionStyle.Render("Workflow Actions"))
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(renderBinding(keys.Dashboard.Start))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.Stop))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.New))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.Rename))
-	actionsCol.WriteString(renderKeyDesc("a", "archive (session-persistence)"))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.OpenInBrowser))
-	actionsCol.WriteString(renderBinding(keys.Dashboard.Help))
-	actionsCol.WriteString(renderKeyDesc("q", "back to kanban"))
-
-	// Coordinator section below Workflow Actions
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(sectionStyle.Render("Coordinator"))
-	actionsCol.WriteString("\n")
-	actionsCol.WriteString(renderKeyDesc("enter", "focus coordinator"))
-	actionsCol.WriteString(renderKeyDesc("ctrl+w", "toggle coordinator"))
-	actionsCol.WriteString(renderKeyDesc("ctrl+k", "previous tab"))
-	actionsCol.WriteString(renderKeyDesc("ctrl+j", "next tab"))
-
-	// Epic Tree column
-	var treeCol strings.Builder
-	treeCol.WriteString(sectionStyle.Render("Epic Tree"))
-	treeCol.WriteString("\n")
-	treeCol.WriteString(renderBinding(keys.Component.EditAction))
-	treeCol.WriteString(renderKeyDesc("c", "add comment (details)"))
-	treeCol.WriteString(renderKeyDesc("y", "copy ID/description"))
-	treeCol.WriteString(renderKeyDesc("h/l", "tree ↔ details"))
-	treeCol.WriteString(renderKeyDesc("enter", "refocus on node"))
-	treeCol.WriteString(renderKeyDesc("d", "toggle direction"))
-	treeCol.WriteString(renderKeyDesc("m", "toggle mode"))
-
-	// Join columns horizontally, aligned at top
-	columns := lipgloss.JoinHorizontal(
-		lipgloss.Top,
-		columnStyle.Render(navCol.String()),
-		columnStyle.Render(actionsCol.String()),
-		treeCol.String(),
-	)
-
-	// Calculate box width based on columns content
-	columnsWidth := lipgloss.Width(columns)
-	boxWidth := columnsWidth + 4 // Add horizontal padding (2 each side)
-
-	// Build body content with padding
-	body := contentStyle.Render(columns + "\n" + footerStyle.Render("Press ? or Esc to close"))
-
-	// Divider spans full box width
-	divider := dividerStyle.Render(strings.Repeat("─", boxWidth))
-
-	// Build final content: title, divider, body
-	var content strings.Builder
-	content.WriteString(titleStyle.Render("Dashboard Help"))
-	content.WriteString("\n")
-	content.WriteString(divider)
-	content.WriteString("\n")
-	content.WriteString(body)
-
-	return boxStyle.Width(boxWidth).Render(content.String())
+	columns := joinColumns(helpColumnStyle, renderHelpColumns(keys.DashboardHelp())...)
+	return renderBox(titleStyle.Render("Dashboard Help"), columns)
 }
 
 // NewDashboard creates a new help view for dashboard mode.

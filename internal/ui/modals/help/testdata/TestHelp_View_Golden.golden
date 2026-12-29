@@ -11,11 +11,11 @@
 │  a          add column                                       tab        switch chat/board focus                                  │
 │  e          edit column                                      ctrl+j     next chat tab                                            │
 │  d          delete column                                    ctrl+k     prev chat tab                                            │
-│  ctrl+h     move column left                                 ctrl+n     next chat session                                        │
-│  ctrl+l     move column right                                ctrl+p     prev chat session                                        │
-│  m          toggle tree mode                                 ctrl+o     dashboard                                                │
-│  ctrl+e     edit issue                                                                                                           │
-│  ctrl+d     delete issue                                                                                                         │
+│  ctrl+h     move column left                                 ctrl+]     cycle chat tabs                                          │
+│  ctrl+l     move column right                                ctrl+t     workflows tab                                            │
+│  m          toggle tree mode                                 ctrl+n     next chat session                                        │
+│  ctrl+e     edit issue                                       ctrl+p     prev chat session                                        │
+│  ctrl+d     delete issue                                     ctrl+o     dashboard                                                │
 │  ctrl+g     git diff                                                                                                             │
 │                                                                                                                                  │
 │                                                                                                                                  │

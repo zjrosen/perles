@@ -47,8 +47,10 @@ import (
 //     composite literals are not compares and are skipped.
 //
 // The help extractor (N8) reads internal/ui/modals/help/help.go: in each
-// function, renderKeyDesc("x", ...) literals and renderBinding(keys.G.F)
-// help keys (WithHelp), split on "/" and ",". A function's strings belong to
+// function, renderKeyDesc("x", ...) literals and the help keys (WithHelp) of
+// every binding in a keys.XHelp() group it calls (helpGroups, read at run
+// time), split on "/" and ",". A renderBinding(keys.G.F) call fails the test:
+// the overlay rows come from the groups. A function's strings belong to
 // the help section its titleStyle.Render("Title") names; a function without a
 // title gives its strings to every titled function that calls it, and one no
 // titled function calls fails the test.
@@ -160,9 +162,10 @@ var keyDocsEntries = []keyDocsEntry{
 		Sections: []keyDocSection{chatPanelSection},
 	},
 	{
+		// The Kanban help lists the chat panel keys too (keys.ChatPanelHelp).
 		Name:     "help: Keybindings",
 		Help:     "Keybindings",
-		Sections: kanbanSections,
+		Sections: append(slices.Clone(kanbanSections), chatPanelSection),
 		Global:   true,
 		Missing: map[string]string{
 			// keys.App.ChatFocus: the Kanban help lists the chat panel keys; tab is
@@ -199,8 +202,8 @@ var teaKeyNames = map[string]tea.KeyType{
 	"KeyUp":               tea.KeyUp,
 }
 
-// keyGroups are the keys package binding groups a keys.Group.Field target or
-// renderBinding argument may name.
+// keyGroups are the keys package binding groups a keys.Group.Field target may
+// name.
 func keyGroups() map[string]any {
 	return map[string]any{
 		"App":        App,
@@ -211,6 +214,16 @@ func keyGroups() map[string]any {
 		"Kanban":     Kanban,
 		"LogOverlay": LogOverlay,
 		"Search":     Search,
+	}
+}
+
+// helpGroups are the help overlay groups help.go may call as keys.<name>().
+func helpGroups() map[string]func() HelpColumns {
+	return map[string]func() HelpColumns{
+		"DashboardHelp": DashboardHelp,
+		"KanbanHelp":    KanbanHelp,
+		"SearchHelp":    SearchHelp,
+		"TreeHelp":      TreeHelp,
 	}
 }
 
@@ -491,14 +504,12 @@ func extractHelpKeys(file string, src []byte) (map[string]keySet, []string) {
 						}
 					}
 				case "renderBinding":
-					b, err := helpBinding(call.Args[0])
-					if err != nil {
-						problems = append(problems, fmt.Sprintf("%s: renderBinding argument: %v", at, err))
-						break
-					}
-					for _, k := range splitHelpKeys(b.Help().Key) {
-						hf.keys = append(hf.keys, k)
-						hf.sites = append(hf.sites, at)
+					// Rows come from the keys help groups; a hand-listed binding
+					// would bypass them.
+					if _, err := helpBinding(call.Args[0]); err == nil {
+						problems = append(problems, fmt.Sprintf(
+							"%s: renderBinding(%s): list the binding in a keys help group (help.go) instead",
+							at, exprString(call.Args[0])))
 					}
 				default:
 					hf.calls = append(hf.calls, fn.Name)
@@ -507,6 +518,23 @@ func extractHelpKeys(file string, src []byte) (map[string]keySet, []string) {
 				if isIdent(fn.X, "titleStyle") && fn.Sel.Name == "Render" && len(call.Args) == 1 {
 					if s, ok := stringLit(call.Args[0]); ok {
 						hf.title = s
+					}
+				} else if isIdent(fn.X, "keys") && strings.HasSuffix(fn.Sel.Name, "Help") {
+					group, ok := helpGroups()[fn.Sel.Name]
+					if !ok {
+						problems = append(problems, fmt.Sprintf(
+							"%s: keys.%s is not a help group in helpGroups: add it", at, fn.Sel.Name))
+						break
+					}
+					for _, sections := range group() {
+						for _, sec := range sections {
+							for _, b := range sec.Bindings {
+								for _, k := range splitHelpKeys(b.Help().Key) {
+									hf.keys = append(hf.keys, k)
+									hf.sites = append(hf.sites, at)
+								}
+							}
+						}
 					}
 				} else if _, ok := fn.X.(*ast.Ident); ok {
 					hf.calls = append(hf.calls, fn.Sel.Name)
@@ -550,7 +578,7 @@ func extractHelpKeys(file string, src []byte) (map[string]keySet, []string) {
 	return sections, problems
 }
 
-// helpBinding resolves a renderBinding argument, keys.Group.Field.
+// helpBinding resolves a renderBinding argument written as keys.Group.Field.
 func helpBinding(arg ast.Expr) (key.Binding, error) {
 	if sel, ok := arg.(*ast.SelectorExpr); ok {
 		if group, ok := sel.X.(*ast.SelectorExpr); ok && isIdent(group.X, "keys") {
@@ -1082,7 +1110,7 @@ const helpFixtureSrc = `package help
 
 func (m Model) renderAlpha() string {
 	b.WriteString(renderKeyDesc("h/l", "move"))
-	b.WriteString(renderBinding(keys.Common.Help))
+	cols := renderHelpColumns(keys.TreeHelp())
 	b.WriteString(m.renderHint())
 	b.WriteString(renderKeyDesc(action.Key, action.Description))
 	return titleStyle.Render("Alpha Help")
@@ -1104,16 +1132,27 @@ func TestDocsDrift_Keys_ExtractHelpKeys(t *testing.T) {
 	sections, problems := extractHelpKeys("help.go", []byte(helpFixtureSrc))
 	require.Empty(t, problems)
 	require.Equal(t, []string{"Alpha Help", "Beta Help"}, slices.Sorted(maps.Keys(sections)))
-	require.Equal(t, []string{"0-9", "?", "h", "l"}, slices.Sorted(maps.Keys(sections["Alpha Help"])))
+	alpha := []string{"0-9", "h", "l"}
+	for _, sections := range TreeHelp() {
+		for _, sec := range sections {
+			for _, b := range sec.Bindings {
+				alpha = append(alpha, splitHelpKeys(b.Help().Key)...)
+			}
+		}
+	}
+	slices.Sort(alpha)
+	require.Equal(t, slices.Compact(alpha), slices.Sorted(maps.Keys(sections["Alpha Help"])))
 	require.Equal(t, []string{"0-9", "esc"}, slices.Sorted(maps.Keys(sections["Beta Help"])))
 }
 
 func TestDocsDrift_Keys_HelpStringWithoutSection(t *testing.T) {
 	src := helpFixtureSrc + "\nfunc renderOrphan() string {\n\treturn renderKeyDesc(\"zz\", \"fake\")\n}\n" +
-		"\nfunc (m Model) renderGamma() string {\n\tb.WriteString(renderBinding(m.binding))\n\treturn titleStyle.Render(\"Gamma Help\")\n}\n"
+		"\nfunc (m Model) renderGamma() string {\n\tb.WriteString(renderBinding(keys.Common.Help))\n\tb.WriteString(renderBinding(binding))\n" +
+		"\tb.WriteString(renderHelpColumns(keys.NoSuchHelp()))\n\treturn titleStyle.Render(\"Gamma Help\")\n}\n"
 	_, problems := extractHelpKeys("help.go", []byte(src))
 	require.Equal(t, []string{
-		"help.go:26: renderBinding argument: cannot resolve m.binding: use keys.Group.Field",
+		"help.go:26: renderBinding(keys.Common.Help): list the binding in a keys help group (help.go) instead",
+		"help.go:28: keys.NoSuchHelp is not a help group in helpGroups: add it",
 		"help.go:22: help string \"zz\" in renderOrphan belongs to no help section: no titleStyle.Render title in it or in a titled function that calls it",
 	}, problems)
 }

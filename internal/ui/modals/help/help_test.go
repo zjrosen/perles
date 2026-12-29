@@ -1,12 +1,15 @@
 package help
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/zjrosen/perles/internal/beads/bql"
 	"github.com/zjrosen/perles/internal/keys"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/teatest"
 	"github.com/stretchr/testify/require"
 )
@@ -492,4 +495,56 @@ func TestHelp_ModeViews_ListDiffCommentAndUserActionKeys(t *testing.T) {
 	withActions := NewSearch().WithUserActions([]UserAction{{Key: "1", Description: "Open Claude"}}).SetSize(160, 60).View()
 	require.NotContains(t, withActions, "0-9", "configured actions replace the 0-9 hint")
 	require.Contains(t, withActions, "Open Claude")
+}
+
+// TestHelp_GroupsRendered checks that every section title and binding of each
+// mode's keys help group appears in that mode's overlay, as a row with the
+// binding's help key followed by its description.
+func TestHelp_GroupsRendered(t *testing.T) {
+	keys.ResetForTesting()
+	t.Cleanup(keys.ResetForTesting)
+
+	for _, tc := range []struct {
+		name   string
+		model  Model
+		groups keys.HelpColumns
+	}{
+		{"kanban", New(), keys.KanbanHelp()},
+		{"search", NewSearch(), keys.SearchHelp()},
+		{"tree", NewSearch().SetMode(ModeSearchTree), keys.TreeHelp()},
+		{"dashboard", NewDashboard(), keys.DashboardHelp()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := ansi.Strip(tc.model.SetSize(200, 60).View())
+			lines := strings.Split(view, "\n")
+			bindings := 0
+			for _, sections := range tc.groups {
+				for _, sec := range sections {
+					require.Contains(t, view, sec.Title, "section title %q", sec.Title)
+					for _, b := range sec.Bindings {
+						bindings++
+						h := b.Help()
+						require.NotEmpty(t, h.Key, "binding %v has no help key", b.Keys())
+						row := regexp.MustCompile(`(^|\s)` + regexp.QuoteMeta(h.Key) + `\s+` + regexp.QuoteMeta(h.Desc) + `(\s|$)`)
+						require.True(t, slices.ContainsFunc(lines, row.MatchString),
+							"no row %q %q in the %s help:\n%s", h.Key, h.Desc, tc.name, view)
+					}
+				}
+			}
+			require.NotZero(t, bindings)
+		})
+	}
+}
+
+// TestHelp_GroupsRendered_ConfiguredKey checks that a key rebound through
+// ApplyConfig shows in the help with its configured key.
+func TestHelp_GroupsRendered_ConfiguredKey(t *testing.T) {
+	keys.ApplyConfig("ctrl+f", "ctrl+b")
+	t.Cleanup(keys.ResetForTesting)
+
+	kanban := ansi.Strip(New().SetSize(200, 60).View())
+	require.Regexp(t, `ctrl\+f\s+search mode`, kanban)
+	require.Regexp(t, `ctrl\+b\s+dashboard`, kanban)
+	tree := ansi.Strip(NewSearch().SetMode(ModeSearchTree).SetSize(200, 60).View())
+	require.Regexp(t, `ctrl\+f\s+switch mode`, tree)
 }
