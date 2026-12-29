@@ -1603,9 +1603,12 @@ func TestExecutor_QueryByPinnedFalse(t *testing.T) {
 	issues, err := executor.Execute("pinned = false")
 	require.NoError(t, err)
 
-	// Only explicitly false, not nil
-	require.Len(t, issues, 1)
-	require.Equal(t, "not-pinned", issues[0].ID)
+	// Unset (NULL) means not pinned
+	ids := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		ids = append(ids, issue.ID)
+	}
+	require.ElementsMatch(t, []string{"not-pinned", "unset-pinned"}, ids)
 }
 
 // =============================================================================
@@ -1734,9 +1737,12 @@ func TestExecutor_QueryByIsTemplateFalse(t *testing.T) {
 	issues, err := executor.Execute("is_template = false")
 	require.NoError(t, err)
 
-	// Only explicitly false, not nil
-	require.Len(t, issues, 1)
-	require.Equal(t, "not-template", issues[0].ID)
+	// Unset (NULL) means not a template
+	ids := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		ids = append(ids, issue.ID)
+	}
+	require.ElementsMatch(t, []string{"not-template", "unset-template"}, ids)
 }
 
 // =============================================================================

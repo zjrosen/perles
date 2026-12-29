@@ -103,7 +103,7 @@ func TestResolveConnection_EmbeddedClassification(t *testing.T) {
 			wantDatabase: "meta_db",
 			wantVersion:  "",
 			checkErr: func(t *testing.T, err error) {
-				require.EqualError(t, err, "bd context: cannot resolve repo context")
+				require.EqualError(t, err, "bd context failed: cannot resolve repo context")
 				_, tooOld := errors.AsType[*bdContextTooOldError](err)
 				require.False(t, tooOld)
 			},

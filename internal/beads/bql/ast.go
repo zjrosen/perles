@@ -71,7 +71,7 @@ const (
 	ValueInt
 	ValueBool
 	ValuePriority // P0, P1, P2, P3, P4
-	ValueDate     // today, yesterday, -7d, ISO dates
+	ValueDate     // now, today, yesterday, -7d, -24h, -3m
 	ValueNull     // nil (for metadata existence checks)
 )
 

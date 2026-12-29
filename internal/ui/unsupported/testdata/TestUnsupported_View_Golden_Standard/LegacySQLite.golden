@@ -14,11 +14,11 @@
                                                                                 
           Keep .beads unchanged and follow the sealed SQLite bridge in          
                  the cross-era upgrade guide of the beads docs:                 
-              docs/getting-started/upgrading.md#cross-era-upgrades              
+    github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md    
+                         (section "Cross-era upgrades")                         
                                                                                 
             Perles can read the project once it is migrated to Dolt.            
                                                                                 
                                                                                 
                                  Press q to quit                                
-                                                                                
                                                                                 

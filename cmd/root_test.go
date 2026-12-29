@@ -18,6 +18,7 @@ import (
 	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/task"
+	"github.com/zjrosen/perles/internal/ui/nobeads"
 	"github.com/zjrosen/perles/internal/ui/unsupported"
 )
 
@@ -107,6 +108,66 @@ func TestUnsupportedWorkspaceScreen(t *testing.T) {
 	}
 }
 
+// TestBackendErrorScreen: only a missing workspace shows the "No .beads
+// directory found" screen; an error with its own cause has no screen and is
+// reported.
+func TestBackendErrorScreen(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), ".beads")
+	empty := t.TempDir()
+
+	tests := []struct {
+		name    string
+		cfg     config.Config
+		wantErr string // "" means the nobeads screen
+	}{
+		{name: "beads, no .beads", cfg: config.Config{ResolvedBeadsDir: missing}},
+		{name: "beads, empty .beads", cfg: config.Config{ResolvedBeadsDir: empty}},
+		{name: "beads_rust, no .beads", cfg: config.Config{Backend: "beads_rust", ResolvedBeadsDir: missing}},
+		{name: "beads_rust, no beads.db", cfg: config.Config{Backend: "beads_rust", ResolvedBeadsDir: empty},
+			wantErr: "beads_rust backend: database " + filepath.Join(empty, "beads.db") + " not found (is this a beads_rust project?)"},
+		{name: "unknown backend", cfg: config.Config{Backend: "nope", ResolvedBeadsDir: missing},
+			wantErr: `unknown backend: "nope" (available: beads, beads_rust)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := newBackend(&tt.cfg, t.TempDir())
+			require.Error(t, err)
+			screen, ok := backendErrorScreen(err)
+			if tt.wantErr == "" {
+				require.True(t, ok)
+				require.IsType(t, nobeads.Model{}, screen)
+				return
+			}
+			require.False(t, ok, "no screen hides the cause")
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+// TestRootCommand_Usage: a runtime error is reported without the usage text; a
+// flag mistake keeps it.
+func TestRootCommand_Usage(t *testing.T) {
+	isolateConfig(t)
+	reset := func() {
+		rootCmd.SilenceUsage = false
+		workflowsCmd.SilenceUsage = false
+	}
+	t.Cleanup(reset)
+
+	reset()
+	loadConfigFile(t, "backend: nope\n")
+	out, err := executeRoot(t, "--config", cfgFile)
+	require.EqualError(t, err, `opening the beads project: unknown backend: "nope" (available: beads, beads_rust)`)
+	require.NotContains(t, out, "Usage:")
+
+	for _, args := range [][]string{{"--no-such-flag"}, {"workflows", "--no-such-flag"}} {
+		reset()
+		out, err = executeRoot(t, args...)
+		require.ErrorContains(t, err, "unknown flag: --no-such-flag")
+		require.Contains(t, out, "Usage:")
+	}
+}
+
 // ============================================================================
 // Keybinding Startup Integration Tests
 // ============================================================================
@@ -115,8 +176,8 @@ func TestUnsupportedWorkspaceScreen(t *testing.T) {
 // is called for valid keybinding configuration.
 func TestStartup_ValidKeybindings(t *testing.T) {
 	kb := config.KeybindingsConfig{
-		Search:    "ctrl+k",
-		Dashboard: "ctrl+d",
+		Search:    "ctrl+f",
+		Dashboard: "ctrl+b",
 	}
 
 	// Validation should pass
@@ -132,8 +193,8 @@ func TestStartup_ValidKeybindings(t *testing.T) {
 	keys.ApplyConfig(searchKey, dashboardKey)
 
 	// Verify keys were applied
-	require.Equal(t, []string{"ctrl+k"}, keys.Kanban.SwitchMode.Keys())
-	require.Equal(t, []string{"ctrl+d"}, keys.Kanban.Dashboard.Keys())
+	require.Equal(t, []string{"ctrl+f"}, keys.Kanban.SwitchMode.Keys())
+	require.Equal(t, []string{"ctrl+b"}, keys.Kanban.Dashboard.Keys())
 }
 
 // TestStartup_InvalidKeybindings verifies that invalid keybindings cause
@@ -161,7 +222,7 @@ func TestStartup_InvalidKeybindings(t *testing.T) {
 		},
 		{
 			name:        "duplicate keys",
-			kb:          config.KeybindingsConfig{Search: "ctrl+k", Dashboard: "ctrl+k"},
+			kb:          config.KeybindingsConfig{Search: "ctrl+f", Dashboard: "ctrl+f"},
 			errContains: "same key",
 		},
 	}
@@ -215,7 +276,7 @@ func TestStartup_NoKeybindings(t *testing.T) {
 func TestStartup_PartialKeybindings(t *testing.T) {
 	t.Run("only search specified", func(t *testing.T) {
 		kb := config.KeybindingsConfig{
-			Search:    "ctrl+k",
+			Search:    "ctrl+f",
 			Dashboard: "", // Use default
 		}
 
@@ -238,8 +299,8 @@ func TestStartup_PartialKeybindings(t *testing.T) {
 		keys.ApplyConfig(searchKey, dashboardKey)
 
 		// Verify custom search and default dashboard
-		require.Equal(t, []string{"ctrl+k"}, keys.Kanban.SwitchMode.Keys(),
-			"search key should be ctrl+k")
+		require.Equal(t, []string{"ctrl+f"}, keys.Kanban.SwitchMode.Keys(),
+			"search key should be ctrl+f")
 		require.Equal(t, []string{"ctrl+o"}, keys.Kanban.Dashboard.Keys(),
 			"dashboard key should default to ctrl+o")
 	})
@@ -247,7 +308,7 @@ func TestStartup_PartialKeybindings(t *testing.T) {
 	t.Run("only dashboard specified", func(t *testing.T) {
 		kb := config.KeybindingsConfig{
 			Search:    "", // Use default
-			Dashboard: "ctrl+d",
+			Dashboard: "ctrl+b",
 		}
 
 		// Validation should pass
@@ -271,8 +332,8 @@ func TestStartup_PartialKeybindings(t *testing.T) {
 		// Verify default search and custom dashboard
 		require.Equal(t, []string{"ctrl+@"}, keys.Kanban.SwitchMode.Keys(),
 			"search key should default to ctrl+@ (ctrl+space)")
-		require.Equal(t, []string{"ctrl+d"}, keys.Kanban.Dashboard.Keys(),
-			"dashboard key should be ctrl+d")
+		require.Equal(t, []string{"ctrl+b"}, keys.Kanban.Dashboard.Keys(),
+			"dashboard key should be ctrl+b")
 	})
 }
 

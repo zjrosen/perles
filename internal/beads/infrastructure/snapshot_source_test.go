@@ -409,6 +409,46 @@ func TestCheckEmbeddedBDVersion(t *testing.T) {
 	}
 }
 
+// TestCheckEmbeddedBDVersion_BDRefusal: bd's own refusal, given as a JSON
+// error, is reported as a bd error with bd's text, not as a version problem.
+func TestCheckEmbeddedBDVersion_BDRefusal(t *testing.T) {
+	refusal := `{"error":"cannot resolve repo context: BEADS_DIR points to unsafe location: /private/tmp/p/.beads","schema_version":1}`
+	script := func(t *testing.T, body string) BDContextRunner {
+		if runtime.GOOS == "windows" {
+			t.Skip("fake bd is a POSIX shell script")
+		}
+		bd := filepath.Join(t.TempDir(), "bd")
+		require.NoError(t, os.WriteFile(bd, []byte("#!/bin/sh\n"+body), 0o755)) //nolint:gosec // test executable
+		return func(ctx context.Context, beadsDir, workDir string) ([]byte, error) {
+			return runBDContextCommand(ctx, bd, beadsDir, workDir)
+		}
+	}
+	check := func(t *testing.T, runner BDContextRunner) error {
+		isolateBeadsEnv(t)
+		beadsDir := newBeadsDir(t)
+		writeMetadata(t, beadsDir, embeddedMetadata)
+		ew := resolveEmbedded(t, beadsDir, runner)
+		return CheckEmbeddedBDVersion(ew.BeadsDir, ew.BDVersion, ew.BDContextErr)
+	}
+	const want = "bd context failed: cannot resolve repo context: BEADS_DIR points to unsafe location: /private/tmp/p/.beads"
+
+	t.Run("exit 1", func(t *testing.T) {
+		err := check(t, script(t, "echo 'Warning: permissions' >&2\necho '"+refusal+"'\nexit 1\n"))
+		require.True(t, IsBDError(err))
+		require.EqualError(t, err, want)
+	})
+	t.Run("exit 0", func(t *testing.T) {
+		err := check(t, bdContextJSON(refusal))
+		require.True(t, IsBDError(err))
+		require.EqualError(t, err, want)
+	})
+	t.Run("bd without the command is a version problem", func(t *testing.T) {
+		err := check(t, script(t, "echo 'Error: unknown command \"context\" for \"bd\"' >&2\nexit 1\n"))
+		require.False(t, IsBDError(err))
+		require.ErrorContains(t, err, "embedded workspaces need bd >= 1.0.5")
+	})
+}
+
 // fakeHangingBD is a bd that never answers.
 const fakeHangingBD = "#!/bin/sh\nexec sleep 10\n"
 
@@ -448,8 +488,6 @@ func TestCheckEmbeddedBDVersion_FromBDContext(t *testing.T) {
 			wantDetail: needs + "(could not read the bd version: bd context is not run in tests)"},
 		{name: "malformed JSON", runner: bdContextJSON(`{"backend":"dolt","bd_version":`),
 			wantDetail: needs + "(could not read the bd version: <err>)"},
-		{name: "error object", runner: bdContextJSON(`{"error":"cannot resolve repo context","schema_version":1}`),
-			wantDetail: needs + "(could not read the bd version: bd context: cannot resolve repo context)"},
 		{name: "timeout", runner: timeoutRunner, posixOnly: true,
 			wantDetail: needs + "(could not read the bd version: <err>)"},
 	}

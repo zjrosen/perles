@@ -179,7 +179,10 @@ func statusesOutside(issues []ExportIssue, builtins []string) []string {
 //   - no version, and contextErr wraps exec.ErrNotFound (bd is not on PATH):
 //     nil. The export then fails with "bd CLI not found on PATH", which names
 //     the cause better than a version could.
-//   - no version otherwise (bd context failed, printed an empty bd_version,
+//   - no version, and contextErr is bd's own refusal (IsBDError), such as a
+//     beads directory in an unsafe location: contextErr. The version is not
+//     what is wrong.
+//   - no version otherwise (bd context failed without saying why, printed an empty bd_version,
 //     or contextErr is nil): the same error kind with the Detail
 //     "embedded workspaces need bd >= 1.0.5 (could not read the bd version:
 //     <reason>)", where reason is contextErr's text, or "bd context reported
@@ -193,6 +196,9 @@ func CheckEmbeddedBDVersion(beadsDir, version string, contextErr error) error {
 	}
 	if errors.Is(contextErr, exec.ErrNotFound) {
 		return nil
+	}
+	if IsBDError(contextErr) {
+		return contextErr
 	}
 	return embeddedBDVersionError(beadsDir, "could not read the bd version: "+unreadBDVersionReason(contextErr))
 }

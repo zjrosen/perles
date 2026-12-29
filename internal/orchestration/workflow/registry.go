@@ -160,23 +160,6 @@ func (r *Registry) ListBySource(source Source) []Workflow {
 	return workflows
 }
 
-// ListByCategory returns workflows filtered by category, sorted by name.
-// An empty category matches workflows with no category set.
-func (r *Registry) ListByCategory(category string) []Workflow {
-	var workflows []Workflow
-	for _, wf := range r.workflows {
-		if wf.Category == category {
-			workflows = append(workflows, wf)
-		}
-	}
-
-	sort.Slice(workflows, func(i, j int) bool {
-		return workflows[i].Name < workflows[j].Name
-	})
-
-	return workflows
-}
-
 // ListByTargetMode returns workflows filtered by target mode, sorted by name.
 // Workflows with TargetBoth (empty string) are included in results for any mode.
 // Returns an empty slice (not nil) when no workflows match.
@@ -238,22 +221,4 @@ func (r *Registry) Remove(id string) bool {
 // Count returns the total number of workflows in the registry.
 func (r *Registry) Count() int {
 	return len(r.workflows)
-}
-
-// Categories returns a sorted list of unique categories in the registry.
-func (r *Registry) Categories() []string {
-	categorySet := make(map[string]struct{})
-	for _, wf := range r.workflows {
-		if wf.Category != "" {
-			categorySet[wf.Category] = struct{}{}
-		}
-	}
-
-	categories := make([]string, 0, len(categorySet))
-	for cat := range categorySet {
-		categories = append(categories, cat)
-	}
-
-	sort.Strings(categories)
-	return categories
 }

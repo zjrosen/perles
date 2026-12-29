@@ -53,6 +53,11 @@ var rootCmd = &cobra.Command{
 	Long:    `A terminal user interface for viewing and managing beads issues in a kanban-style board with BQL support.`,
 	Version: version,
 	RunE:    runApp,
+	// Flags and arguments are parsed by now, so an error from here on is not a
+	// usage mistake and is printed without the usage text.
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+		cmd.SilenceUsage = true
+	},
 }
 
 func init() {
@@ -312,19 +317,11 @@ func runApp(cmd *cobra.Command, args []string) error {
 
 	backend, err := newBackend(&cfg, workDir)
 	if err != nil {
-		if screen, ok := unsupportedWorkspaceScreen(err); ok {
-			return runStartupScreen(screen)
+		screen, ok := backendErrorScreen(err)
+		if !ok {
+			return fmt.Errorf("opening the beads project: %w", err)
 		}
-		if serverDown, ok := errors.AsType[*task.ServerDownError](err); ok {
-			log.Info(log.CatBeads, "Backend server unreachable", "error", serverDown)
-			reason := ""
-			if serverDown.Err != nil {
-				reason = serverDown.Err.Error()
-			}
-			return runStartupScreen(serverdown.NewUnreachable(serverDown.Address(), reason, serverDown.ManagedByBD))
-		}
-		log.Info(log.CatBeads, "Backend unavailable", "error", err)
-		return runStartupScreen(nobeads.New())
+		return runStartupScreen(screen)
 	}
 	defer func() { _ = backend.Close() }()
 
@@ -438,6 +435,30 @@ func unsupportedWorkspaceScreen(err error) (screen unsupported.Model, ok bool) {
 	}
 	log.Info(log.CatBeads, "Unsupported beads workspace", "kind", string(unsupportedErr.Kind), "detail", unsupportedErr.Detail)
 	return unsupported.New(unsupportedErr.Kind, unsupportedErr.Detail, beadsdomain.MinEmbeddedBeadsVersion), true
+}
+
+// backendErrorScreen returns the startup screen for an error opening the
+// backend: an unsupported workspace, an unreachable server or a missing beads
+// workspace. Any other error (an unknown backend, a missing beads_rust
+// database, unreadable metadata) has no screen, and ok is false: the caller
+// reports it, because it names its cause.
+func backendErrorScreen(err error) (screen tea.Model, ok bool) {
+	if screen, ok := unsupportedWorkspaceScreen(err); ok {
+		return screen, true
+	}
+	if serverDown, ok := errors.AsType[*task.ServerDownError](err); ok {
+		log.Info(log.CatBeads, "Backend server unreachable", "error", serverDown)
+		reason := ""
+		if serverDown.Err != nil {
+			reason = serverDown.Err.Error()
+		}
+		return serverdown.NewUnreachable(serverDown.Address(), reason, serverDown.ManagedByBD), true
+	}
+	log.Info(log.CatBeads, "Backend unavailable", "error", err)
+	if _, ok := errors.AsType[*task.WorkspaceNotFoundError](err); ok {
+		return nobeads.New(), true
+	}
+	return nil, false
 }
 
 // runStartupScreen runs a full-screen view shown instead of the board when

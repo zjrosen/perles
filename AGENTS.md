@@ -945,6 +945,8 @@ key tables here; they drift. Context the generated page doesn't carry:
 
 - **Mode switch:** `ctrl+space` (search) and `ctrl+o` (dashboard) are the only rebindable keys
   (`ui.keybindings`); `0`-`9` are user actions in Kanban and Search (`ui.actions`), never in the dashboard.
+  `ValidateKeybindings` refuses a key Kanban or Search already uses (`internal/keys/conflicts.go`, built from
+  the help groups), so a new key can make a user's `ui.keybindings` value invalid.
 - **Chat panel** (Kanban and Search): `ctrl+w` toggles it; in the dashboard `ctrl+w` is the coordinator
   panel instead. `tab` switches chat/board focus only while the panel is open.
 - **Dashboard:** `q` goes back to Kanban (it does not quit); `esc` clears the filter, then goes back to

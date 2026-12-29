@@ -76,10 +76,10 @@ func TestWorkflowsCommand_CommunityWorkflowsEnabled(t *testing.T) {
 
 func TestWorkflowsCommand_UsesConfiguredDashboardKey(t *testing.T) {
 	isolateConfig(t)
-	loadConfigFile(t, "ui:\n  keybindings:\n    dashboard: ctrl+d\n")
+	loadConfigFile(t, "ui:\n  keybindings:\n    dashboard: ctrl+b\n")
 
 	out, err := executeRoot(t, "workflows", "--config", cfgFile)
 	require.NoError(t, err)
 
-	require.Contains(t, out, "press ctrl+d to open the dashboard, then n (New Workflow)")
+	require.Contains(t, out, "press ctrl+b to open the dashboard, then n (New Workflow)")
 }

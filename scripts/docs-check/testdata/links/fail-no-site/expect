@@ -1,0 +1,2 @@
+fail
+link-check: ./site is missing (run the build first)

@@ -1122,7 +1122,7 @@ func TestSupervisor_Config_AcceptsFlags(t *testing.T) {
 	mockProvider := mocks.NewMockAgentProvider(t)
 
 	flagsRegistry := flags.New(map[string]bool{
-		flags.FlagSessionResume: true,
+		flags.FlagSessionPersistence: true,
 	})
 
 	cfg := SupervisorConfig{
@@ -1140,7 +1140,7 @@ func TestSupervisor_Config_AcceptsFlags(t *testing.T) {
 
 	ds := supervisor.(*defaultSupervisor)
 	require.NotNil(t, ds.flags)
-	require.True(t, ds.flags.Enabled(flags.FlagSessionResume))
+	require.True(t, ds.flags.Enabled(flags.FlagSessionPersistence))
 }
 
 // === Unit Tests: Start() with Worktree ===

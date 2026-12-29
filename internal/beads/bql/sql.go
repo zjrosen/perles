@@ -259,12 +259,12 @@ func (b *SQLBuilder) buildCompare(e *CompareExpr) string {
 	case "pinned", "is_template":
 		// Nullable boolean columns (INTEGER in SQLite)
 		// field = true -> column = 1
-		// field = false -> column = 0 (won't match NULL)
+		// field = false -> COALESCE(column, 0) = 0, since unset (NULL) means false
 		column := b.fieldToColumn(e.Field)
 		if e.Value.Bool {
 			return fmt.Sprintf("%s = 1", column)
 		}
-		return fmt.Sprintf("%s = 0", column)
+		return fmt.Sprintf("COALESCE(%s, 0) = 0", column)
 
 	case "label":
 		// Label check via labels table

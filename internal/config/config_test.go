@@ -2397,16 +2397,15 @@ func TestKeybindingsConfig_EmptyValuesNoPanic(t *testing.T) {
 func TestValidateKeybindings_ValidKeys(t *testing.T) {
 	// Valid formats like ctrl+k, alt+s, f5 should be accepted
 	testCases := []KeybindingsConfig{
-		{Search: "ctrl+k", Dashboard: "ctrl+d"},
+		{Search: "ctrl+f", Dashboard: "ctrl+b"},
 		{Search: "alt+s", Dashboard: "alt+d"},
 		{Search: "f5", Dashboard: "f12"},
 		{Search: "ctrl+space", Dashboard: "ctrl+o"},
-		{Search: "tab", Dashboard: "space"},
-		{Search: "up", Dashboard: "down"},
+		{Search: "home", Dashboard: "space"},
 		{Search: "ctrl+up", Dashboard: "ctrl+down"},
-		{Search: "shift+tab", Dashboard: "backspace"},
-		{Search: "a", Dashboard: "b"},
-		{Search: "/", Dashboard: "["},
+		{Search: "pgup", Dashboard: "backspace"},
+		{Search: "ctrl+a", Dashboard: "b"},
+		{Search: "ctrl+_", Dashboard: "["},
 	}
 
 	for _, tc := range testCases {
@@ -2484,13 +2483,29 @@ func TestValidateKeybindings_ReservedKeys(t *testing.T) {
 	}
 }
 
+func TestValidateKeybindings_KeysInUse(t *testing.T) {
+	tests := []struct {
+		kb   KeybindingsConfig
+		want string
+	}{
+		{KeybindingsConfig{Dashboard: "r"}, `ui.keybindings.dashboard: "r" is already used for refresh issues in Kanban; choose another key`},
+		{KeybindingsConfig{Dashboard: "Ctrl+D"}, `ui.keybindings.dashboard: "Ctrl+D" is already used for delete issue in Kanban; choose another key`},
+		{KeybindingsConfig{Search: "n"}, `ui.keybindings.search: "n" is already used for new issue in Kanban; choose another key`},
+		{KeybindingsConfig{Search: "ctrl+s"}, `ui.keybindings.search: "ctrl+s" is already used for save to view in Search; choose another key`},
+		{KeybindingsConfig{Search: "b"}, `ui.keybindings.search: "b" is already used for typing text; choose another key`},
+	}
+	for _, tt := range tests {
+		require.EqualError(t, ValidateKeybindings(tt.kb), tt.want)
+	}
+}
+
 func TestValidateKeybindings_DuplicateKeys(t *testing.T) {
 	// Same key for both search and dashboard should be rejected
 	testCases := []KeybindingsConfig{
-		{Search: "ctrl+k", Dashboard: "ctrl+k"},
+		{Search: "ctrl+f", Dashboard: "ctrl+f"},
 		{Search: "f5", Dashboard: "f5"},
-		{Search: "Ctrl+K", Dashboard: "ctrl+k"},   // Case insensitive
-		{Search: " ctrl+k ", Dashboard: "ctrl+k"}, // Whitespace normalized
+		{Search: "Ctrl+F", Dashboard: "ctrl+f"},   // Case insensitive
+		{Search: " ctrl+f ", Dashboard: "ctrl+f"}, // Whitespace normalized
 	}
 
 	for _, tc := range testCases {
@@ -2515,8 +2530,8 @@ func TestValidateKeybindings_EmptyValues(t *testing.T) {
 	// Empty strings should pass validation (use defaults)
 	testCases := []KeybindingsConfig{
 		{Search: "", Dashboard: ""},
-		{Search: "ctrl+k", Dashboard: ""},
-		{Search: "", Dashboard: "ctrl+d"},
+		{Search: "ctrl+f", Dashboard: ""},
+		{Search: "", Dashboard: "ctrl+b"},
 	}
 
 	for i, tc := range testCases {

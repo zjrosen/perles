@@ -15,7 +15,7 @@
      Perles reads beads projects that use Dolt, in server or embedded mode.     
                                                                                 
     Check "backend" in .beads/metadata.json, or see the beads upgrade guide:    
-                        docs/getting-started/upgrading.md                       
+    github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md    
                                                                                 
                                                                                 
                                  Press q to quit                                

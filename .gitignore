@@ -65,3 +65,4 @@ debug.log
 # Build files
 dist/
 !frontend/dist/
+scripts/docs-check/__pycache__/

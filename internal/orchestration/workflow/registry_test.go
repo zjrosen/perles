@@ -122,28 +122,6 @@ func TestRegistryListBySource(t *testing.T) {
 	assert.Equal(t, "User 1", users[0].Name)
 }
 
-func TestRegistryListByCategory(t *testing.T) {
-	r := NewRegistry()
-
-	r.Add(Workflow{ID: "a1", Name: "Analysis 1", Category: "Analysis"})
-	r.Add(Workflow{ID: "a2", Name: "Analysis 2", Category: "Analysis"})
-	r.Add(Workflow{ID: "p1", Name: "Planning 1", Category: "Planning"})
-	r.Add(Workflow{ID: "n1", Name: "No Category"}) // Empty category
-
-	analysis := r.ListByCategory("Analysis")
-	assert.Len(t, analysis, 2)
-	assert.Equal(t, "Analysis 1", analysis[0].Name)
-	assert.Equal(t, "Analysis 2", analysis[1].Name)
-
-	planning := r.ListByCategory("Planning")
-	assert.Len(t, planning, 1)
-	assert.Equal(t, "Planning 1", planning[0].Name)
-
-	noCategory := r.ListByCategory("")
-	assert.Len(t, noCategory, 1)
-	assert.Equal(t, "No Category", noCategory[0].Name)
-}
-
 func TestRegistrySearch(t *testing.T) {
 	r := NewRegistry()
 
@@ -209,24 +187,6 @@ func TestRegistryRemove(t *testing.T) {
 	// Remove non-existing
 	removed = r.Remove("test")
 	assert.False(t, removed)
-}
-
-func TestRegistryCategories(t *testing.T) {
-	r := NewRegistry()
-
-	// Empty registry
-	assert.Empty(t, r.Categories())
-
-	// Add workflows with categories
-	r.Add(Workflow{ID: "a1", Name: "A1", Category: "Analysis"})
-	r.Add(Workflow{ID: "a2", Name: "A2", Category: "Analysis"}) // Duplicate category
-	r.Add(Workflow{ID: "p1", Name: "P1", Category: "Planning"})
-	r.Add(Workflow{ID: "n1", Name: "N1"}) // No category (should not appear)
-
-	categories := r.Categories()
-	require.Len(t, categories, 2)
-	assert.Equal(t, "Analysis", categories[0])
-	assert.Equal(t, "Planning", categories[1])
 }
 
 func TestRegistry_ListByTargetMode_FiltersCorrectly(t *testing.T) {

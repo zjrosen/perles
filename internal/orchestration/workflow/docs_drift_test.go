@@ -17,24 +17,21 @@ import (
 
 // The chat workflows drift test checks the "## Chat Panel Workflows" section
 // of docs/orchestration/custom-workflows.md against the loader:
-//   - the first table of "### Frontmatter Fields" has one row per yaml tag of
-//     frontmatter, and the second one row per yaml tag of agentRoleConfigYAML
-//     (the agent_roles entry keys), found by reflection;
+//   - the table of "### Frontmatter Fields" has one row per yaml tag of
+//     frontmatter, found by reflection;
 //   - the backticked chat_* IDs in that subsection are exactly the built-in
 //     workflows the chat panel lists (ListByTargetMode(TargetChat));
 //   - the markdown example in "### Example" loads through the production
 //     parser as a chat-panel workflow.
 //
-// The test checks names only. Some decoded fields (category, workers,
-// agent_roles) are not used by the chat panel yet (perles-3ij item 8); the page
-// documents what each field is for, so they need no exclusion.
+// The test checks names only.
 
 const (
 	// docsChatPage is the custom workflows page, as named in failure messages.
 	docsChatPage = "docs/orchestration/custom-workflows.md"
 	// docsChatHeading is the chat panel workflows section.
 	docsChatHeading = "## Chat Panel Workflows"
-	// docsChatFieldsHeading is the subsection with the two field tables.
+	// docsChatFieldsHeading is the subsection with the field table.
 	docsChatFieldsHeading = "### Frontmatter Fields"
 	// docsChatExampleHeading is the subsection with the example workflow file.
 	docsChatExampleHeading = "### Example"
@@ -42,7 +39,7 @@ const (
 
 // docsChatFieldTable describes one field table of the Frontmatter Fields subsection.
 type docsChatFieldTable struct {
-	what       string            // "frontmatter field" or "agent_roles key"
+	what       string            // e.g. "frontmatter field"
 	source     string            // Go type the fields come from, as named in failure messages
 	rowFormat  string            // expected row, with %s for the field name
 	exclusions map[string]string // fields deliberately not in the table, with the reason
@@ -50,13 +47,8 @@ type docsChatFieldTable struct {
 }
 
 // docsChatFieldExclusions lists frontmatter yaml tags that are deliberately not
-// rows of the first table, with the reason. A stale entry fails the test.
+// rows of the table, with the reason. A stale entry fails the test.
 var docsChatFieldExclusions = map[string]string{}
-
-// docsChatRoleKeyExclusions lists agentRoleConfigYAML yaml tags that are
-// deliberately not rows of the second table, with the reason. A stale entry
-// fails the test.
-var docsChatRoleKeyExclusions = map[string]string{}
 
 var docsChatFieldTables = []docsChatFieldTable{
 	{
@@ -65,13 +57,6 @@ var docsChatFieldTables = []docsChatFieldTable{
 		rowFormat:  "| `%s` | Type | Required | Description |",
 		exclusions: docsChatFieldExclusions,
 		exclName:   "docsChatFieldExclusions",
-	},
-	{
-		what:       "agent_roles key",
-		source:     "agentRoleConfigYAML (internal/orchestration/workflow/loader.go)",
-		rowFormat:  "| `%s` | Type | Description |",
-		exclusions: docsChatRoleKeyExclusions,
-		exclName:   "docsChatRoleKeyExclusions",
 	},
 }
 
@@ -166,7 +151,7 @@ func checkChatFields(content string, tables []docsChatFieldTable, fields [][]str
 	pageTables := splitTables(section, rows)
 	if len(pageTables) != len(tables) {
 		return append(problems, fmt.Sprintf(
-			"%s:%d: %q has %d tables, want %d: the frontmatter fields, then the agent_roles keys",
+			"%s:%d: %q has %d tables, want %d: the frontmatter fields",
 			docsChatPage, section.Line, docsChatFieldsHeading, len(pageTables), len(tables)))
 	}
 
@@ -288,10 +273,8 @@ func TestDocsDrift_ChatWorkflows(t *testing.T) {
 
 	fields := [][]string{
 		yamlFields(reflect.TypeFor[frontmatter]()),
-		yamlFields(reflect.TypeFor[agentRoleConfigYAML]()),
 	}
 	require.Contains(t, fields[0], "target_mode", "yamlFields must find the frontmatter fields")
-	require.Contains(t, fields[1], "constraints", "yamlFields must find the agent_roles keys")
 	for _, problem := range checkChatFields(string(page), docsChatFieldTables, fields) {
 		t.Error(problem)
 	}
@@ -314,16 +297,13 @@ func TestDocsDrift_ChatWorkflows(t *testing.T) {
 
 const docsDriftChatPage = "# Custom Workflows\r\n\r\n## Chat Panel Workflows\r\n\r\n### Frontmatter Fields\r\n\r\n" +
 	"| Field | Type | Required | Description |\r\n|---|---|---|---|\r\n" +
-	"| `name` | string | Yes | Name |\r\n| `agent_roles` | map | No | Roles |\r\n\r\n" +
-	"Each `agent_roles` entry takes these keys:\r\n\r\n" +
-	"| Key | Type | Description |\r\n|---|---|---|\r\n" +
-	"| `constraints` | list of strings | Rules |\r\n\r\n" +
+	"| `name` | string | Yes | Name |\r\n| `target_mode` | string | No | Mode |\r\n\r\n" +
 	"A user file with the same ID as a built-in chat workflow (`chat_cook`) replaces it.\r\n\r\n" +
 	"### Example\r\n\r\n```markdown\r\n---\r\nname: \"Bug Triage\"\r\ntarget_mode: \"chat\"\r\n---\r\n\r\n# Bug Triage\r\n```\r\n\r\n" +
 	"---\r\n\r\n## Troubleshooting\r\n"
 
 // docsDriftChatFields are the fields docsDriftChatPage documents.
-var docsDriftChatFields = [][]string{{"name", "agent_roles"}, {"constraints"}}
+var docsDriftChatFields = [][]string{{"name", "target_mode"}}
 
 func TestDocsDrift_ChatWorkflows_YAMLFields(t *testing.T) {
 	type sample struct {
@@ -342,20 +322,7 @@ func TestDocsDrift_ChatWorkflows_FieldsPass(t *testing.T) {
 func TestDocsDrift_ChatWorkflows_MissingField(t *testing.T) {
 	require.Equal(t, []string{
 		"docs/orchestration/custom-workflows.md:5: missing frontmatter field \"fake_field\" (frontmatter (internal/orchestration/workflow/loader.go)): add a row | `fake_field` | Type | Required | Description | to table 1 of \"### Frontmatter Fields\"",
-	}, checkChatFields(docsDriftChatPage, docsChatFieldTables, [][]string{{"name", "agent_roles", "fake_field"}, {"constraints"}}))
-}
-
-func TestDocsDrift_ChatWorkflows_MissingRoleKey(t *testing.T) {
-	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:5: missing agent_roles key \"fake_key\" (agentRoleConfigYAML (internal/orchestration/workflow/loader.go)): add a row | `fake_key` | Type | Description | to table 2 of \"### Frontmatter Fields\"",
-	}, checkChatFields(docsDriftChatPage, docsChatFieldTables, [][]string{{"name", "agent_roles"}, {"constraints", "fake_key"}}))
-}
-
-func TestDocsDrift_ChatWorkflows_FieldInWrongTable(t *testing.T) {
-	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:16: extra agent_roles key \"constraints\" in \"### Frontmatter Fields\": not a yaml tag of agentRoleConfigYAML (internal/orchestration/workflow/loader.go); remove the row or add the field",
-		"docs/orchestration/custom-workflows.md:5: missing agent_roles key \"other\" (agentRoleConfigYAML (internal/orchestration/workflow/loader.go)): add a row | `other` | Type | Description | to table 2 of \"### Frontmatter Fields\"",
-	}, checkChatFields(docsDriftChatPage, docsChatFieldTables, [][]string{{"name", "agent_roles"}, {"other"}}))
+	}, checkChatFields(docsDriftChatPage, docsChatFieldTables, [][]string{{"name", "target_mode", "fake_field"}}))
 }
 
 func TestDocsDrift_ChatWorkflows_RowNotAField(t *testing.T) {
@@ -366,24 +333,30 @@ func TestDocsDrift_ChatWorkflows_RowNotAField(t *testing.T) {
 	}, checkChatFields(page, docsChatFieldTables, docsDriftChatFields))
 }
 
-func TestDocsDrift_ChatWorkflows_TableCount(t *testing.T) {
-	page := strings.Replace(docsDriftChatPage, "| Key | Type | Description |\r\n|---|---|---|\r\n| `constraints` | list of strings | Rules |\r\n", "", 1)
+func TestDocsDrift_ChatWorkflows_ExtraField(t *testing.T) {
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:5: \"### Frontmatter Fields\" has 1 tables, want 2: the frontmatter fields, then the agent_roles keys",
+		"docs/orchestration/custom-workflows.md:10: extra frontmatter field \"target_mode\" in \"### Frontmatter Fields\": not a yaml tag of frontmatter (internal/orchestration/workflow/loader.go); remove the row or add the field",
+	}, checkChatFields(docsDriftChatPage, docsChatFieldTables, [][]string{{"name"}}))
+}
+
+func TestDocsDrift_ChatWorkflows_TableCount(t *testing.T) {
+	page := strings.Replace(docsDriftChatPage, "| `target_mode` |", "\r\nMore:\r\n\r\n| `target_mode` |", 1)
+	require.Equal(t, []string{
+		"docs/orchestration/custom-workflows.md:5: \"### Frontmatter Fields\" has 2 tables, want 1: the frontmatter fields",
 	}, checkChatFields(page, docsChatFieldTables, docsDriftChatFields))
 }
 
 func TestDocsDrift_ChatWorkflows_ExclusionSkipsMissingField(t *testing.T) {
 	tables := slices.Clone(docsChatFieldTables)
 	tables[0].exclusions = map[string]string{"hidden": "internal"}
-	require.Empty(t, checkChatFields(docsDriftChatPage, tables, [][]string{{"name", "agent_roles", "hidden"}, {"constraints"}}))
+	require.Empty(t, checkChatFields(docsDriftChatPage, tables, [][]string{{"name", "target_mode", "hidden"}}))
 }
 
 func TestDocsDrift_ChatWorkflows_StaleExclusion(t *testing.T) {
 	tables := slices.Clone(docsChatFieldTables)
-	tables[1].exclusions = map[string]string{"gone": "was removed"}
+	tables[0].exclusions = map[string]string{"gone": "was removed"}
 	require.Equal(t, []string{
-		`stale exclusion "gone" in docsChatRoleKeyExclusions: not a yaml tag of agentRoleConfigYAML (internal/orchestration/workflow/loader.go); delete this exclusion`,
+		`stale exclusion "gone" in docsChatFieldExclusions: not a yaml tag of frontmatter (internal/orchestration/workflow/loader.go); delete this exclusion`,
 	}, checkChatFields(docsDriftChatPage, tables, docsDriftChatFields))
 }
 
@@ -404,8 +377,7 @@ func TestDocsDrift_ChatWorkflows_SectionMissing(t *testing.T) {
 }
 
 func TestDocsDrift_ChatWorkflows_SectionEmpty(t *testing.T) {
-	page := strings.Replace(docsDriftChatPage, "| `name` | string | Yes | Name |\r\n| `agent_roles` | map | No | Roles |\r\n", "", 1)
-	page = strings.Replace(page, "| `constraints` | list of strings | Rules |\r\n", "", 1)
+	page := strings.Replace(docsDriftChatPage, "| `name` | string | Yes | Name |\r\n| `target_mode` | string | No | Mode |\r\n", "", 1)
 	require.Equal(t, []string{`docs/orchestration/custom-workflows.md:5: section empty: "### Frontmatter Fields" has no table rows`},
 		checkChatFields(page, docsChatFieldTables, docsDriftChatFields))
 }
@@ -415,13 +387,13 @@ func TestDocsDrift_ChatWorkflows_SectionMisplaced(t *testing.T) {
 	page := strings.Replace(docsDriftChatPage, "## Chat Panel Workflows\r\n\r\n", "", 1)
 	page = strings.Replace(page, "## Troubleshooting", "## Chat Panel Workflows", 1)
 	require.Equal(t, []string{
-		`docs/orchestration/custom-workflows.md:3: section misplaced: "### Frontmatter Fields" must be inside "## Chat Panel Workflows" (line 31)`,
+		`docs/orchestration/custom-workflows.md:3: section misplaced: "### Frontmatter Fields" must be inside "## Chat Panel Workflows" (line 25)`,
 	}, checkChatFields(page, docsChatFieldTables, docsDriftChatFields))
 
 	// Example under a later "##" heading of the same page.
 	page = strings.Replace(docsDriftChatPage, "### Example", "## Other\r\n\r\n### Example", 1)
 	require.Equal(t, []string{
-		`docs/orchestration/custom-workflows.md:22: section misplaced: "### Example" must be inside "## Chat Panel Workflows" (line 3)`,
+		`docs/orchestration/custom-workflows.md:16: section misplaced: "### Example" must be inside "## Chat Panel Workflows" (line 3)`,
 	}, checkChatExample(page))
 }
 
@@ -431,7 +403,7 @@ func TestDocsDrift_ChatWorkflows_IDs(t *testing.T) {
 		"docs/orchestration/custom-workflows.md:5: missing built-in chat workflow \"chat_fake\": add `chat_fake` to the list of built-in chat workflow IDs in \"### Frontmatter Fields\"",
 	}, checkChatIDs(docsDriftChatPage, []string{"chat_cook", "chat_fake"}))
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:18: extra built-in chat workflow \"chat_cook\" in \"### Frontmatter Fields\": not a chat-panel workflow in internal/orchestration/workflow/templates/; remove it",
+		"docs/orchestration/custom-workflows.md:12: extra built-in chat workflow \"chat_cook\" in \"### Frontmatter Fields\": not a chat-panel workflow in internal/orchestration/workflow/templates/; remove it",
 	}, checkChatIDs(docsDriftChatPage, nil))
 }
 
@@ -444,7 +416,7 @@ func TestDocsDrift_ChatWorkflows_ExamplePass(t *testing.T) {
 func TestDocsDrift_ChatWorkflows_ExampleBroken(t *testing.T) {
 	noName := strings.Replace(docsDriftChatPage, "name: \"Bug Triage\"\r\n", "", 1)
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:22: the example in \"### Example\" does not load: parsing frontmatter: frontmatter missing required field: name",
+		"docs/orchestration/custom-workflows.md:16: the example in \"### Example\" does not load: parsing frontmatter: frontmatter missing required field: name",
 	}, checkChatExample(noName))
 
 	badYAML := strings.Replace(docsDriftChatPage, "name: \"Bug Triage\"", "name: [unclosed", 1)
@@ -454,18 +426,18 @@ func TestDocsDrift_ChatWorkflows_ExampleBroken(t *testing.T) {
 
 	orchestration := strings.Replace(docsDriftChatPage, "target_mode: \"chat\"", "target_mode: \"orchestration\"", 1)
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:22: the example in \"### Example\" has target_mode \"orchestration\"; the chat panel shows only chat or omitted",
+		"docs/orchestration/custom-workflows.md:16: the example in \"### Example\" has target_mode \"orchestration\"; the chat panel shows only chat or omitted",
 	}, checkChatExample(orchestration))
 }
 
 func TestDocsDrift_ChatWorkflows_ExampleFenceCount(t *testing.T) {
 	none := strings.Replace(docsDriftChatPage, "```markdown", "```yaml", 1)
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:20: \"### Example\" has 0 ```markdown fences, want 1: the example workflow file",
+		"docs/orchestration/custom-workflows.md:14: \"### Example\" has 0 ```markdown fences, want 1: the example workflow file",
 	}, checkChatExample(none))
 
 	two := strings.Replace(docsDriftChatPage, "\r\n---\r\n\r\n## Troubleshooting", "\r\n```markdown\r\n---\r\nname: x\r\n---\r\n```\r\n\r\n## Troubleshooting", 1)
 	require.Equal(t, []string{
-		"docs/orchestration/custom-workflows.md:20: \"### Example\" has 2 ```markdown fences, want 1: the example workflow file",
+		"docs/orchestration/custom-workflows.md:14: \"### Example\" has 2 ```markdown fences, want 1: the example workflow file",
 	}, checkChatExample(two))
 }

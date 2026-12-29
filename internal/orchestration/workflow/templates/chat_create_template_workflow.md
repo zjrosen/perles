@@ -1,7 +1,6 @@
 ---
 name: "Create Workflow Template"
 description: "Create a new workflow template with YAML registry, epic template, instructions, and node templates"
-category: "Meta"
 target_mode: "chat"
 ---
 

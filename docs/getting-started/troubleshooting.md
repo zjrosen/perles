@@ -39,15 +39,11 @@ When perles can't open the board, it shows a full-screen explanation instead, he
 
 ### No .beads directory found
 
-The screen says "No .beads directory found in the current directory." Perles shows it when:
-
-- The beads directory doesn't exist, or it holds none of the files `bd` recognizes as a workspace: `metadata.json`, `config.yaml`, or a Dolt data directory (`embeddeddolt/` or `dolt/`).
-- Any other error stops perles from opening the backend, such as an unknown `backend:` value in your perles config, or `backend: beads_rust` with no `.beads/beads.db`. The debug log names the error (`Backend unavailable`).
+The screen says "No .beads directory found in the current directory." Perles shows it when the beads directory doesn't exist, or it holds none of the files `bd` recognizes as a workspace: `metadata.json`, `config.yaml`, or a Dolt data directory (`embeddeddolt/` or `dolt/`).
 
 To fix it:
 
 - Run perles from the project directory (the one that contains `.beads/`), or point perles at it with `-b`/`--beads-dir`, the `BEADS_DIR` environment variable or `beads_dir` in your config. They are checked in that order, so a `BEADS_DIR` left set in your shell wins over `beads_dir`.
-- Check `backend:` in your perles config. It must be `beads` (the default) or `beads_rust`, and `beads_rust` needs `.beads/beads.db`.
 
 ### Outdated beads database
 
@@ -163,6 +159,9 @@ Some problems stop perles before any screen, with an `Error:` line on the termin
 | `invalid keybindings configuration: …` | Fix `ui.keybindings` (see [Configuration](../configuration/index.md)) |
 | `invalid actions configuration: …` | Fix the named action under `ui.actions` (see [User-Defined Actions](../configuration/index.md#user-defined-actions)) |
 | `invalid sound configuration: …` | Fix the `override_sounds` path: a `.wav` file of 1MB or less under `~/.perles/sounds/` (see [Sound Configuration](../configuration/index.md#sound-configuration)) |
+| `opening the beads project: unknown backend: …` | Set `backend:` in your config to `beads` (the default) or `beads_rust` |
+| `opening the beads project: beads_rust backend: database … not found` | `backend: beads_rust` needs `.beads/beads.db`. Run `br init`, or remove `backend:` if this is a beads (`bd`) project |
+| `opening the beads project: …` | Fix the problem the message names, such as an unreadable `.beads/metadata.json` |
 | `compatibility check: br CLI not found in PATH: …` | With `backend: beads_rust`, install `br` and put it on your `PATH` |
 
 An invalid `theme` section doesn't stop perles: it starts with the default theme and shows a "Theme config ignored: …" toast.
@@ -199,7 +198,7 @@ When you save notes that `bd` won't overwrite, perles retries with `--force` if 
 
 ## Upgrading beads
 
-Several screens print `docs/getting-started/upgrading.md`. That path is in the beads repository, not on this site: open the [beads upgrade guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md). Its [cross-era upgrades](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md#cross-era-upgrades) section covers historical SQLite and server-mode workspaces.
+Some screens point to the upgrade guide in the beads repository: the [beads upgrade guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md). Its [cross-era upgrades](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md#cross-era-upgrades) section covers historical SQLite and server-mode workspaces.
 
 ---
 

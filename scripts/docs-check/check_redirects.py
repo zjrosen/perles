@@ -55,6 +55,10 @@ def main():
 
     docs = os.path.join(args.root, "docs")
     site = os.path.join(args.root, "site")
+    for path in (docs, site):
+        if not os.path.isdir(path):
+            print(f"{NAME}: {path} is missing" + (" (run the build first)" if path == site else ""))
+            return 1
     errors = []
     for old, new in redirects.items():
         if not isinstance(new, str):

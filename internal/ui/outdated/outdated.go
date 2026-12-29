@@ -11,6 +11,10 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// upgradeGuideURL is the upgrade guide in the beads repository, without the
+// scheme so that it fits an 80-column terminal.
+const upgradeGuideURL = "github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md"
+
 // Model holds the outdated view state.
 type Model struct {
 	width           int
@@ -100,8 +104,8 @@ func (m Model) View() string {
 		cmdStyle.Render("bd migrate"),
 		"",
 		noteStyle.Render("bd 1.4's migration is one-way: back up .beads first (bd backup sync)."),
-		noteStyle.Render("If bd says explicit migration is required, follow the cross-era"),
-		noteStyle.Render("upgrade guide: docs/getting-started/upgrading.md in the beads docs."),
+		noteStyle.Render("If bd says explicit migration is required, follow \"Cross-era upgrades\" in"),
+		noteStyle.Render(upgradeGuideURL),
 		"\n",
 		hintStyle.Render("Press q to quit"),
 	)

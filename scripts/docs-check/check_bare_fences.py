@@ -12,6 +12,7 @@ syntax highlighting or a language label, so strict has nothing to report.
 Known bare fences that later docs steps remove are listed in an allowlist file (one docs/-relative
 path:line per line, # comments allowed). An allowlist entry whose line is no longer a bare opening fence
 (it now has a language, or the line is gone) is reported as stale and fails, so the list only shrinks.
+A missing docs/ or allowlist file fails too.
 
 Usage: check_bare_fences.py [--root DIR] [--allowlist FILE]   (DIR defaults to the repository root;
 FILE defaults to bare-fence-allowlist.txt beside this script). Python 3, stdlib only.
@@ -69,6 +70,12 @@ def main():
     args = parser.parse_args()
 
     docs = os.path.join(args.root, "docs")
+    if not os.path.isdir(docs):
+        print(f"{NAME}: {docs} is missing")
+        return 1
+    if not os.path.isfile(args.allowlist):
+        print(f"{NAME}: allowlist {args.allowlist} is missing")
+        return 1
     found = set()
     for dirpath, dirnames, filenames in os.walk(docs):
         rel_dir = os.path.relpath(dirpath, docs)
@@ -84,7 +91,7 @@ def main():
                 for lineno in bare_openers(f.readlines()):
                     found.add((rel, lineno))
 
-    allowed = set(read_allowlist(args.allowlist)) if os.path.isfile(args.allowlist) else set()
+    allowed = set(read_allowlist(args.allowlist))
     errors = [f"docs/{rel}:{n}: opening code fence has no language" for rel, n in sorted(found - allowed)]
     errors += [
         f"stale allowlist entry {rel}:{n}: line is no longer a bare opening fence; remove it from the allowlist"

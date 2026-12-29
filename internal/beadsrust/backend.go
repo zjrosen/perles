@@ -2,8 +2,12 @@ package beadsrust
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/zjrosen/perles/internal/beads/bql"
@@ -25,10 +29,27 @@ type BeadsRustBackend struct {
 	depGraphCache cachemanager.Flushable
 }
 
+// checkWorkspace reports a missing dataDir as *task.WorkspaceNotFoundError, and a
+// dataDir without the beads_rust database by naming the file.
+func checkWorkspace(dataDir string) error {
+	if _, err := os.Stat(dataDir); errors.Is(err, fs.ErrNotExist) {
+		return &task.WorkspaceNotFoundError{Err: fmt.Errorf("beads_rust backend: %s does not exist", dataDir)}
+	}
+	dbPath := filepath.Join(dataDir, "beads.db")
+	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("beads_rust backend: database %s not found (is this a beads_rust project?)", dbPath)
+	}
+	return nil
+}
+
 // NewBeadsRustBackend creates a new beads_rust backend.
 // dataDir is the path to the .beads directory containing beads.db.
 // workDir is the working directory for br CLI execution.
 func NewBeadsRustBackend(dataDir, workDir string) (*BeadsRustBackend, error) {
+	if err := checkWorkspace(dataDir); err != nil {
+		return nil, err
+	}
+
 	// Open SQLite database for reads.
 	reader, err := NewSQLiteReader(dataDir)
 	if err != nil {

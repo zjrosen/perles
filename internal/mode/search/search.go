@@ -1183,10 +1183,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 			return m, tea.Quit
 		case key.Matches(msg, keys.Search.Blur):
 			return m, func() tea.Msg { return ExitToKanbanMsg{} }
-		case key.Matches(msg, keys.Search.Help):
-			m.help = m.help.SetMode(help.ModeSearchTree)
-			m.view = ViewHelp
-			return m, nil
 		case key.Matches(msg, keys.Search.FocusSearch):
 			// Switch from tree to list sub-mode
 			m.subMode = mode.SubModeList
@@ -1279,7 +1275,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		return m, func() tea.Msg { return ExitToKanbanMsg{} }
 
 	case key.Matches(msg, keys.Search.Help):
-		m.help = m.help.SetMode(help.ModeSearch)
+		helpMode := help.ModeSearch
+		if m.subMode == mode.SubModeTree {
+			helpMode = help.ModeSearchTree
+		}
+		m.help = m.help.SetMode(helpMode)
 		m.view = ViewHelp
 		return m, nil
 

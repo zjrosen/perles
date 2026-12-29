@@ -1,7 +1,6 @@
 ---
 name: "Quick Plan"
 description: "Streamlined research and planning cycle with self-review gates - research, review, task breakdown, and approval"
-category: "Planning"
 target_mode: "chat"
 ---
 

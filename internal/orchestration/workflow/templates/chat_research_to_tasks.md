@@ -1,7 +1,6 @@
 ---
 name: "Research to Tasks"
 description: "Translate research documents into well-planned beads epics and tasks"
-category: "Planning"
 target_mode: "chat"
 ---
 

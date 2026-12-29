@@ -33,10 +33,7 @@ const (
 // docsFlagExclusions lists flag names that are deliberately not rows of the
 // Feature Flags table, with the reason as the value. An entry that is not a
 // flag name fails the test.
-var docsFlagExclusions = map[string]string{
-	// Defined but never read; the cleanup chore (perles-3ij item 4) deletes it.
-	FlagSessionResume: "unused flag, to be deleted",
-}
+var docsFlagExclusions = map[string]string{}
 
 // flagNames parses the Go source src and returns its Flag* string constants,
 // keyed by flag name with the constant name as the value.

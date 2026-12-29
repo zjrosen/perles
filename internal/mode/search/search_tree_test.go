@@ -14,6 +14,7 @@ import (
 	"github.com/zjrosen/perles/internal/mode"
 	"github.com/zjrosen/perles/internal/mode/shared"
 	"github.com/zjrosen/perles/internal/task"
+	"github.com/zjrosen/perles/internal/testutil"
 	"github.com/zjrosen/perles/internal/ui/details"
 	"github.com/zjrosen/perles/internal/ui/tree"
 )
@@ -839,5 +840,36 @@ func TestTreeSubMode_DeleteKey_TogglesDirection_NotDelete(t *testing.T) {
 		msg := cmd()
 		_, isDeleteMsg := msg.(details.DeleteIssueMsg)
 		require.False(t, isDeleteMsg, "should NOT emit DeleteIssueMsg in tree sub-mode (d toggles direction)")
+	}
+}
+
+// TestSearch_HelpFollowsSubMode: ? opens the help of the current sub-mode,
+// whichever pane has the focus.
+func TestSearch_HelpFollowsSubMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		subMode mode.SubMode
+		focus   FocusPane
+		tree    bool
+	}{
+		{"tree panel", mode.SubModeTree, FocusResults, true},
+		{"tree details", mode.SubModeTree, FocusDetails, true},
+		{"list results", mode.SubModeList, FocusResults, false},
+		{"list details", mode.SubModeList, FocusDetails, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := createTestModelInTreeMode(t).SetSize(120, 40)
+			m.subMode = tt.subMode
+			m.focus = tt.focus
+
+			m, _ = m.handleKey(testutil.KeyPress("?"))
+			require.Equal(t, ViewHelp, m.view)
+			if tt.tree {
+				require.Contains(t, m.View(), "go to original root")
+			} else {
+				require.NotContains(t, m.View(), "go to original root")
+			}
+		})
 	}
 }

@@ -4,8 +4,6 @@
 package roles
 
 // WorkflowConfig contains workflow-specific prompt customizations.
-// This mirrors workflow.AgentRoleConfig to avoid import cycles, since the workflow
-// package imports roles for AgentType validation.
 type WorkflowConfig struct {
 	// SystemPromptAppend is appended to the default system prompt.
 	SystemPromptAppend string

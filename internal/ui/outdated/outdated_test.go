@@ -139,7 +139,7 @@ func TestOutdated_View_ContainsUpgradeInstructions(t *testing.T) {
 
 	require.Contains(t, view, "bd migrate schema", "expected view to contain the schema migration")
 	require.Contains(t, view, "Upgrade bd", "expected view to ask for a bd upgrade")
-	require.Contains(t, view, "docs/getting-started/upgrading.md", "expected view to point at the cross-era guide")
+	require.Contains(t, view, "github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md", "expected view to point at the cross-era guide")
 }
 
 func TestOutdated_View_ContainsHint(t *testing.T) {

@@ -247,6 +247,9 @@ func translateClientError(err error) error {
 			Err:         su.Err,
 		}
 	}
+	if errors.Is(err, infrabeads.ErrWorkspaceNotFound) {
+		return &task.WorkspaceNotFoundError{Err: fmt.Errorf("beads backend: %w", err)}
+	}
 	return fmt.Errorf("beads backend: %w", err)
 }
 

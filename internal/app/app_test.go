@@ -18,6 +18,7 @@ import (
 	"github.com/zjrosen/perles/internal/config"
 	"github.com/zjrosen/perles/internal/flags"
 	appgit "github.com/zjrosen/perles/internal/git/application"
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/mocks"
 	"github.com/zjrosen/perles/internal/mode"
 	"github.com/zjrosen/perles/internal/mode/dashboard"
@@ -2541,4 +2542,21 @@ func TestApp_ChatPanel_TabIgnoredInDashboard(t *testing.T) {
 	m = newModel.(Model)
 	require.False(t, m.chatPanelFocused, "tab should not focus the chat panel in dashboard mode")
 	require.False(t, m.chatPanel.Focused(), "chat panel should stay blurred in dashboard mode")
+}
+
+// TestApp_RemappedSearchKeyIsTakenFromModes records why ui.keybindings.search
+// may not name a key Kanban or Search uses, or one that types text: the app
+// matches the search key before the mode sees it.
+func TestApp_RemappedSearchKeyIsTakenFromModes(t *testing.T) {
+	t.Cleanup(keys.ResetForTesting)
+	keys.ApplyConfig("b", "")
+
+	m := createTestModel(t)
+	newModel, _ := m.Update(testutil.KeyPress("b"))
+	m = newModel.(Model)
+	require.Equal(t, mode.ModeSearch, m.currentMode)
+
+	// The query input has the focus now, but b leaves Search instead of typing.
+	newModel, _ = m.Update(testutil.KeyPress("b"))
+	require.Equal(t, mode.ModeKanban, newModel.(Model).currentMode)
 }

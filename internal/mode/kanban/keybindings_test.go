@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/mode"
 	"github.com/zjrosen/perles/internal/task"
 	"github.com/zjrosen/perles/internal/testutil"
@@ -78,4 +79,21 @@ func TestKeys_CtrlC_ClosesOverlays(t *testing.T) {
 			require.Nil(t, m.selectedIssue)
 		}
 	}
+}
+
+// TestKeys_RemappedDashboardKeyIsShadowed records why ui.keybindings.dashboard
+// may not name a key Kanban already uses: the board matches its own keys
+// first, so the dashboard could not be opened.
+func TestKeys_RemappedDashboardKeyIsShadowed(t *testing.T) {
+	t.Cleanup(keys.ResetForTesting)
+
+	keys.ApplyConfig("", "r")
+	_, cmd := createTestModel(t).Update(testutil.KeyPress("r"))
+	require.NotNil(t, cmd)
+	require.IsType(t, RequestRefreshMsg{}, cmd(), "r still refreshes")
+
+	keys.ApplyConfig("", "f2")
+	_, cmd = createTestModel(t).Update(testutil.KeyPress("f2"))
+	require.NotNil(t, cmd)
+	require.IsType(t, SwitchToDashboardMsg{}, cmd())
 }

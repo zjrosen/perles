@@ -20,6 +20,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// upgradeGuideURL is the upgrade guide in the beads repository, without the
+// scheme so that it fits an 80-column terminal.
+const upgradeGuideURL = "github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md"
+
 // Model holds the unsupported-workspace view state.
 type Model struct {
 	width  int
@@ -162,7 +166,8 @@ func (m Model) body(st screenStyles) []string {
 			"",
 			msg("Keep .beads unchanged and follow the sealed SQLite bridge in"),
 			msg("the cross-era upgrade guide of the beads docs:"),
-			cmd("docs/getting-started/upgrading.md#cross-era-upgrades"),
+			cmd(upgradeGuideURL),
+			msg("(section \"Cross-era upgrades\")"),
 			"",
 			note("Perles can read the project once it is migrated to Dolt."),
 		}
@@ -180,7 +185,7 @@ func (m Model) body(st screenStyles) []string {
 			msg("Perles reads beads projects that use Dolt, in server or embedded mode."),
 			"",
 			msg("Check \"backend\" in .beads/metadata.json, or see the beads upgrade guide:"),
-			cmd("docs/getting-started/upgrading.md"),
+			cmd(upgradeGuideURL),
 		}
 	}
 }

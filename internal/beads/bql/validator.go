@@ -263,7 +263,7 @@ func validateValue(field string, fieldType FieldType, value Value) error {
 
 	case FieldDate:
 		if value.Type != ValueDate {
-			return fmt.Errorf("field %q requires a date value (today, yesterday, -Nd, or ISO date), got %q", field, value.Raw)
+			return fmt.Errorf("field %q requires a date value (now, today, yesterday, -Nd, -Nh or -Nm), got %q", field, value.Raw)
 		}
 
 	case FieldEnum:

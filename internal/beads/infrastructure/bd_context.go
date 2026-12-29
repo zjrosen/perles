@@ -73,6 +73,16 @@ func runBDContextCommand(ctx context.Context, bin, beadsDir, workDir string) ([]
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		// With --json, bd reports why it refused as a JSON object. Only that
+		// counts as bd's explanation: a bd too old to know the command answers
+		// in prose.
+		if ctx.Err() == nil && len(parseBDFailure(stdout.String(), "").errors) > 0 {
+			return stdout.Bytes(), newBDError([]string{"context"}, bdOutput{
+				Stdout:   stdout.String(),
+				ExitCode: cmd.ProcessState.ExitCode(),
+				Err:      err,
+			}, 0)
+		}
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return stdout.Bytes(), fmt.Errorf("bd context: %w: %s", err, msg)
 		}
@@ -154,7 +164,7 @@ func parseBDContext(out []byte) (*BDContext, error) {
 		if json.Unmarshal(msg, &s) != nil {
 			s = string(msg)
 		}
-		return nil, fmt.Errorf("bd context: %s", s)
+		return nil, &bdError{Command: "context", Message: truncateRunes(collapseWhitespace(s), maxBDMessageRunes)}
 	}
 
 	var bdCtx BDContext

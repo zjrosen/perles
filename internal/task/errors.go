@@ -72,6 +72,17 @@ const (
 	WorkspaceUntrustedEndpoint UnsupportedWorkspaceKind = "endpoint"
 )
 
+// WorkspaceNotFoundError indicates that the beads directory does not exist or
+// holds no workspace.
+type WorkspaceNotFoundError struct {
+	// Err says what was missing.
+	Err error
+}
+
+func (e *WorkspaceNotFoundError) Error() string { return e.Err.Error() }
+
+func (e *WorkspaceNotFoundError) Unwrap() error { return e.Err }
+
 // UnsupportedWorkspaceError indicates the backend found a workspace in a mode
 // or format perles cannot read.
 type UnsupportedWorkspaceError struct {

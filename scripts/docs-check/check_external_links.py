@@ -3,7 +3,7 @@
 
 Scans the repository files outside docs_dir that link into the site (README.md, AGENTS.md,
 CONTRIBUTING.md, ORCHESTRATION.md, internal/orchestration/controlplane/README.md; missing files are
-skipped) for three link forms:
+skipped, but at least one must exist) for three link forms:
   - published URLs, https://zjrosen.github.io/perles/<path>[#fragment];
   - Markdown link targets ending in .md, [text](<path>.md[#fragment]), resolved the way GitHub renders
     them: relative to the scanned file's directory (so ../../../docs/x.md from a nested README), or to
@@ -166,6 +166,9 @@ def main():
 
     errors = []
     checked = 0
+    if not any(os.path.isfile(os.path.join(args.root, rel)) for rel in SCANNED):
+        print(f"{NAME}: none of the files to scan exist in {args.root} ({', '.join(SCANNED)})")
+        return 1
     for rel in SCANNED:
         source = os.path.join(args.root, rel)
         if not os.path.isfile(source):

@@ -1,7 +1,6 @@
 ---
 name: "Cook"
 description: "Sequential task execution with self-review gates - implement, review, commit, repeat"
-category: "Work"
 target_mode: "chat"
 ---
 

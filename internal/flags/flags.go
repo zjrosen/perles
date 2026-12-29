@@ -10,9 +10,6 @@ import (
 
 // Flag name constants for type-safe flag access.
 const (
-	// FlagSessionResume controls whether session resumption (ctrl+r) is enabled.
-	FlagSessionResume = "session-resume"
-
 	// FlagSessionPersistence controls whether workflow sessions are persisted to SQLite.
 	// When disabled, falls back to in-memory registry (no persistence across restarts).
 	FlagSessionPersistence = "session-persistence"

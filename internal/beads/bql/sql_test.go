@@ -1,6 +1,7 @@
 package bql
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestSQLBuilder_SpecialFields(t *testing.T) {
 		builder := NewSQLBuilder(query, appbeads.DialectSQLite)
 		where, _, params := builder.Build()
 
-		require.Equal(t, "i.pinned = 0", where)
+		require.Equal(t, "COALESCE(i.pinned, 0) = 0", where)
 		require.Empty(t, params)
 	})
 
@@ -181,7 +182,7 @@ func TestSQLBuilder_SpecialFields(t *testing.T) {
 		builder := NewSQLBuilder(query, appbeads.DialectSQLite)
 		where, _, params := builder.Build()
 
-		require.Equal(t, "i.is_template = 0", where)
+		require.Equal(t, "COALESCE(i.is_template, 0) = 0", where)
 		require.Empty(t, params)
 	})
 
@@ -1131,5 +1132,25 @@ func TestSQLBuilder_MetadataField(t *testing.T) {
 			require.Equal(t, tt.mysqlWhere, where)
 			require.Equal(t, tt.mysqlArgs, params)
 		})
+	}
+}
+
+func TestSQLBuilder_FalseBooleansMatchNull(t *testing.T) {
+	tests := map[string]string{
+		"pinned = false":      "COALESCE(i.pinned, 0) = 0",
+		"pinned = true":       "i.pinned = 1",
+		"is_template = false": "COALESCE(i.is_template, 0) = 0",
+		"is_template = true":  "i.is_template = 1",
+	}
+	for _, dialect := range []appbeads.SQLDialect{appbeads.DialectSQLite, appbeads.DialectMySQL} {
+		for bql, want := range tests {
+			t.Run(fmt.Sprintf("%v/%s", dialect, bql), func(t *testing.T) {
+				query, err := NewParser(bql).Parse()
+				require.NoError(t, err)
+				where, _, params := NewSQLBuilder(query, dialect).Build()
+				require.Equal(t, want, where)
+				require.Empty(t, params)
+			})
+		}
 	}
 }

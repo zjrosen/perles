@@ -37,8 +37,8 @@ Some flags override config options: `-b/--beads-dir` overrides `beads_dir`, `-p/
 | `ui.show_status_bar` | bool | `true` | Show status bar at bottom |
 | `ui.vim_mode` | bool | `false` | Vim support for all textarea inputs |
 | `ui.markdown_style` | string | `"dark"` | Markdown rendering style for issue descriptions (`dark`, `light`). Perles doesn't check the value: it is handed to the glamour renderer as a style name or the path of a glamour JSON style file. A value glamour can't load leaves descriptions as plain text |
-| `ui.keybindings.search` | string | `"ctrl+space"` | Keybinding to switch between kanban and search mode |
-| `ui.keybindings.dashboard` | string | `"ctrl+o"` | Keybinding to open the dashboard from kanban mode (leave it with `q` or `esc`) |
+| `ui.keybindings.search` | string | `"ctrl+space"` | Keybinding to switch between kanban and search mode. Must not be in use already (see below) |
+| `ui.keybindings.dashboard` | string | `"ctrl+o"` | Keybinding to open the dashboard from kanban mode (leave it with `q` or `esc`). Must not be in use already (see below) |
 | `ui.actions.issue_action` | map | `{}` | User-defined actions for the selected issue, keyed by action name. See [User-Defined Actions](#user-defined-actions) |
 
 The keybinding values are trimmed and lowercased, then each must have one of these forms, or perles refuses to start with `invalid keybindings configuration: ...`:
@@ -49,7 +49,12 @@ The keybinding values are trimmed and lowercased, then each must have one of the
 - `enter`, `esc`, `tab`, `space`, `backspace`, `shift+tab`, or `f1` through `f12`.
 - `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, or `ctrl+` followed by one of the first six.
 
-They also can't use the reserved keys `q`, `ctrl+c`, `esc`, `?`, or `enter`, and the two can't share a key.
+They also can't use the reserved keys `q`, `ctrl+c`, `esc`, `?`, or `enter`, and the two can't share a key. Nor can they take a key that is already in use, since one of the two actions would stop working:
+
+- `dashboard` can't be a key Kanban uses, such as `r` (refresh issues).
+- `search` works in both modes and while you type, so it can't be a key Kanban or Search uses, a single character, `space` or `backspace`.
+
+The [keybindings reference](../reference/keybindings.md) lists the keys in use.
 
 ### Views
 

@@ -264,22 +264,13 @@ The file must start with a `---` line, and the frontmatter ends at the next `---
 |-------|------|----------|-------------|
 | `name` | string | Yes | Name shown in the Workflows tab |
 | `description` | string | No | Text shown under the name |
-| `category` | string | No | Grouping label, such as `Work` or `Planning` |
-| `workers` | int | No | Number of workers the workflow needs. `0` or omitted spawns workers on demand. The chat panel runs a single assistant, so it doesn't use this |
 | `target_mode` | string | No | `chat` or omitted shows the workflow in the chat panel; `orchestration` hides it there. Any other value is an error |
-| `agent_roles` | map | No | Per-agent-type prompt customizations, keyed by `implementer`, `reviewer`, `researcher`, or `""` (generic). Any other key is an error. The chat panel doesn't use them |
 
-Each `agent_roles` entry takes these keys:
-
-| Key | Type | Description |
-|-----|------|-------------|
-| `system_prompt_append` | string | Text added to the end of that agent type's system prompt |
-| `system_prompt_override` | string | Text that replaces that agent type's system prompt |
-| `constraints` | list of strings | Extra rules for that agent type |
+Any other key is ignored.
 
 The file name without `.md` is the workflow's ID. A user file with the same ID as a built-in chat workflow (`chat_cook`, `chat_quick_plan`, `chat_research_to_tasks`, `chat_create_template_workflow`) replaces it. To hide a workflow or change its description without editing the file, use `orchestration.workflows` in your [config](../configuration/index.md).
 
-A file with no frontmatter, a missing `name`, an invalid `target_mode` or `agent_roles` key, or YAML that doesn't parse is skipped. The debug log (`perles -d`) records the file path and the error under `parsing user workflow file`.
+A file with no frontmatter, a missing `name`, an invalid `target_mode`, or YAML that doesn't parse is skipped. The debug log (`perles -d`) records the file path and the error under `parsing user workflow file`.
 
 ### Example
 
@@ -289,7 +280,6 @@ A file with no frontmatter, a missing `name`, an invalid `target_mode` or `agent
 ---
 name: "Bug Triage"
 description: "Review open bugs, set priorities, and flag duplicates"
-category: "Planning"
 target_mode: "chat"
 ---
 

@@ -159,8 +159,8 @@ func TestUnsupported_View_Content(t *testing.T) {
 			"proxied-server", "bd dolt stop", "bd migrate from-proxied-server-to-server",
 		}, nil},
 		{task.WorkspaceHTTPBackend, "", []string{"bd connect", "http backend", "bd connect --clear"}, nil},
-		{task.WorkspaceLegacySQLite, "", []string{"SQLite", "docs/getting-started/upgrading.md#cross-era-upgrades"}, nil},
-		{task.WorkspaceUnknownBackend, "postgres", []string{`"postgres" storage backend`}, nil},
+		{task.WorkspaceLegacySQLite, "", []string{"SQLite", "github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md", "Cross-era upgrades"}, nil},
+		{task.WorkspaceUnknownBackend, "postgres", []string{`"postgres" storage backend`, "github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md"}, nil},
 		{task.WorkspaceUnknownBackend, "", []string{`"unknown" storage backend`}, nil},
 		{task.WorkspaceUntrustedEndpoint, detailEndpoint, []string{
 			"did not connect to this project's Dolt server:", `"localhost#@tcp(evil.example"`,

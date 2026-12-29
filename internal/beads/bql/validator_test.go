@@ -357,3 +357,18 @@ func TestValidate_MetadataKeysFollowBd(t *testing.T) {
 		require.ErrorContains(t, Validate(q), "invalid metadata key", key)
 	}
 }
+
+// TestValidate_DateValueMessage: the message lists the accepted date forms, and
+// each of them validates. ISO dates are not one.
+func TestValidate_DateValueMessage(t *testing.T) {
+	query, err := NewParser(`created > "2024-01-15"`).Parse()
+	require.NoError(t, err)
+	require.EqualError(t, Validate(query),
+		`field "created" requires a date value (now, today, yesterday, -Nd, -Nh or -Nm), got "2024-01-15"`)
+
+	for _, value := range []string{"now", "today", "yesterday", "-7d", "-24h", "-3m"} {
+		query, err := NewParser("created > " + value).Parse()
+		require.NoError(t, err, value)
+		require.NoError(t, Validate(query), value)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
@@ -68,7 +69,7 @@ type KeybindingsConfig struct {
 // ActionConfig defines a single user-defined action that can be triggered by a keybinding.
 // Actions are executed in fire-and-forget mode - the command is started and perles continues.
 type ActionConfig struct {
-	Key         string `mapstructure:"key"`         // Keybinding (e.g., "1", "f1", "ctrl+1")
+	Key         string `mapstructure:"key"`         // Keybinding: a digit, "0" to "9" (see allowedIssueActionKeys)
 	Command     string `mapstructure:"command"`     // Shell command to execute with template vars
 	Description string `mapstructure:"description"` // Human-readable description for help text
 }
@@ -192,7 +193,7 @@ type OrchestrationConfig struct {
 	Client             string               `mapstructure:"client"`             // Legacy: fallback for coordinator_client and worker_client when they are unset
 	CoordinatorClient  string               `mapstructure:"coordinator_client"` // Client for coordinator (overrides Client); read via CoordinatorClientType()
 	WorkerClient       string               `mapstructure:"worker_client"`      // Client for workers (overrides Client); read via WorkerClientType()
-	ObserverClient     string               `mapstructure:"observer_client"`    // Client for observer (default: "claude" with haiku model)
+	ObserverClient     string               `mapstructure:"observer_client"`    // Client for observer (default: "claude"); read via ObserverClientType()
 	ObserverEnabled    bool                 `mapstructure:"observer_enabled"`   // Enable observer agent (default: false)
 	APIPort            int                  `mapstructure:"api_port"`           // HTTP API port (0 = auto-assign, default: 0)
 	Claude             ClaudeClientConfig   `mapstructure:"claude"`
@@ -287,7 +288,6 @@ func (o OrchestrationConfig) WorkerClientType() client.ClientType {
 
 // ObserverClientType returns the client type for the observer.
 // Resolution priority: observer_client > "claude"
-// Note: Observer defaults to claude with haiku model for cost efficiency.
 func (o OrchestrationConfig) ObserverClientType() client.ClientType {
 	if o.ObserverClient != "" {
 		return client.ClientType(o.ObserverClient)
@@ -918,7 +918,8 @@ func isValidKeyFormat(key string) bool {
 }
 
 // ValidateKeybindings validates the keybinding configuration.
-// Returns an error if any keybinding is invalid.
+// Returns an error if any keybinding is invalid, or is a key that Kanban or
+// Search already uses: the two would shadow each other.
 func ValidateKeybindings(kb KeybindingsConfig) error {
 	// Reserved keys that cannot be remapped
 	reserved := map[string]bool{
@@ -934,6 +935,9 @@ func ValidateKeybindings(kb KeybindingsConfig) error {
 		if reserved[normalized] {
 			return fmt.Errorf("ui.keybindings.search: %q is a reserved key and cannot be remapped", kb.Search)
 		}
+		if action := keys.SearchKeyConflict(normalized); action != "" {
+			return fmt.Errorf("ui.keybindings.search: %q is already used for %s; choose another key", kb.Search, action)
+		}
 	}
 
 	// Validate dashboard key if specified
@@ -944,6 +948,9 @@ func ValidateKeybindings(kb KeybindingsConfig) error {
 		}
 		if reserved[normalized] {
 			return fmt.Errorf("ui.keybindings.dashboard: %q is a reserved key and cannot be remapped", kb.Dashboard)
+		}
+		if action := keys.DashboardKeyConflict(normalized); action != "" {
+			return fmt.Errorf("ui.keybindings.dashboard: %q is already used for %s; choose another key", kb.Dashboard, action)
 		}
 	}
 

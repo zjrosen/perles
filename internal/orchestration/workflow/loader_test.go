@@ -22,7 +22,7 @@ func TestParseFrontmatter(t *testing.T) {
 			content: `---
 name: "Test Workflow"
 description: "A test description"
-category: "Testing"
+target_mode: "chat"
 ---
 
 # Content here
@@ -30,55 +30,21 @@ category: "Testing"
 			wantFM: frontmatter{
 				Name:        "Test Workflow",
 				Description: "A test description",
-				Category:    "Testing",
+				TargetMode:  "chat",
 			},
 		},
 		{
-			name: "valid frontmatter with workers field",
-			content: `---
-name: "Test Workflow"
-description: "A test description"
-category: "Testing"
-workers: 4
----
-
-# Content here
-`,
-			wantFM: frontmatter{
-				Name:        "Test Workflow",
-				Description: "A test description",
-				Category:    "Testing",
-				Workers:     4,
-			},
-		},
-		{
-			name: "workers defaults to zero when omitted",
-			content: `---
-name: "Test Workflow"
-description: "No workers field"
----
-
-# Content here
-`,
-			wantFM: frontmatter{
-				Name:        "Test Workflow",
-				Description: "No workers field",
-				Workers:     0,
-			},
-		},
-		{
-			name: "valid frontmatter without category",
+			name: "valid frontmatter without target mode",
 			content: `---
 name: "Simple Workflow"
-description: "No category"
+description: "No target mode"
 ---
 
 # Content
 `,
 			wantFM: frontmatter{
 				Name:        "Simple Workflow",
-				Description: "No category",
-				Category:    "",
+				Description: "No target mode",
 			},
 		},
 		{
@@ -152,7 +118,6 @@ func TestParseWorkflow(t *testing.T) {
 	content := `---
 name: "Technical Debate"
 description: "Multi-perspective debate format"
-category: "Analysis"
 ---
 
 # Technical Debate Format
@@ -165,33 +130,6 @@ This is the content of the debate format.
 	assert.Equal(t, "debate", wf.ID)
 	assert.Equal(t, "Technical Debate", wf.Name)
 	assert.Equal(t, "Multi-perspective debate format", wf.Description)
-	assert.Equal(t, "Analysis", wf.Category)
-	assert.Equal(t, 0, wf.Workers) // Default when not specified
-	assert.Equal(t, content, wf.Content)
-	assert.Equal(t, SourceBuiltIn, wf.Source)
-	assert.Empty(t, wf.FilePath)
-}
-
-func TestParseWorkflowWithWorkers(t *testing.T) {
-	content := `---
-name: "Technical Debate"
-description: "Multi-perspective debate format"
-category: "Analysis"
-workers: 4
----
-
-# Technical Debate Format
-
-This is the content of the debate format.
-`
-	wf, err := parseWorkflow(content, "debate.md", SourceBuiltIn)
-	require.NoError(t, err)
-
-	assert.Equal(t, "debate", wf.ID)
-	assert.Equal(t, "Technical Debate", wf.Name)
-	assert.Equal(t, "Multi-perspective debate format", wf.Description)
-	assert.Equal(t, "Analysis", wf.Category)
-	assert.Equal(t, 4, wf.Workers) // Explicit worker count
 	assert.Equal(t, content, wf.Content)
 	assert.Equal(t, SourceBuiltIn, wf.Source)
 	assert.Empty(t, wf.FilePath)
@@ -245,27 +183,6 @@ func TestLoadBuiltinWorkflows(t *testing.T) {
 	assert.True(t, foundResearch, "expected to find research_proposal workflow")
 }
 
-func TestLoadBuiltinWorkflowsHaveCorrectWorkerCounts(t *testing.T) {
-	workflows, err := LoadBuiltinWorkflows()
-	require.NoError(t, err)
-
-	// Map workflow IDs to expected worker counts
-	expectedWorkers := map[string]int{
-		"debate":            4,
-		"cook":              2,
-		"quick_plan":        4,
-		"research_proposal": 4,
-		"research_to_tasks": 0, // Default when not specified
-	}
-
-	for _, wf := range workflows {
-		expected, hasExpectation := expectedWorkers[wf.ID]
-		if hasExpectation {
-			assert.Equal(t, expected, wf.Workers, "workflow %s should have %d workers", wf.ID, expected)
-		}
-	}
-}
-
 func TestLoadUserWorkflowsFromDir(t *testing.T) {
 	t.Run("non-existent directory returns empty slice", func(t *testing.T) {
 		workflows, err := LoadUserWorkflowsFromDir("/non/existent/path")
@@ -287,7 +204,6 @@ func TestLoadUserWorkflowsFromDir(t *testing.T) {
 		content := `---
 name: "Test Workflow"
 description: "A test workflow"
-category: "Testing"
 ---
 
 # Test Content
@@ -303,7 +219,6 @@ category: "Testing"
 		assert.Equal(t, "test", wf.ID)
 		assert.Equal(t, "Test Workflow", wf.Name)
 		assert.Equal(t, "A test workflow", wf.Description)
-		assert.Equal(t, "Testing", wf.Category)
 		assert.Equal(t, content, wf.Content)
 		assert.Equal(t, SourceUser, wf.Source)
 		assert.Equal(t, filepath.Join(dir, "test.md"), wf.FilePath)
@@ -436,331 +351,22 @@ func TestUserWorkflowDir(t *testing.T) {
 	assert.True(t, filepath.IsAbs(dir))
 }
 
-// --- Tests for AgentRoleConfig and agent_roles parsing ---
-
-func TestAgentRoleConfig_Fields(t *testing.T) {
-	// Verify that AgentRoleConfig has all expected fields
-	config := AgentRoleConfig{
-		SystemPromptAppend:   "append text",
-		SystemPromptOverride: "override text",
-		Constraints:          []string{"constraint1", "constraint2"},
-	}
-
-	assert.Equal(t, "append text", config.SystemPromptAppend)
-	assert.Equal(t, "override text", config.SystemPromptOverride)
-	assert.Equal(t, []string{"constraint1", "constraint2"}, config.Constraints)
-}
-
-func TestWorkflow_AgentRoles_DefaultsToNil(t *testing.T) {
-	content := `---
-name: "Test Workflow"
-description: "No agent_roles"
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "test.md", SourceBuiltIn)
-	require.NoError(t, err)
-	assert.Nil(t, wf.AgentRoles, "workflows without agent_roles should have nil AgentRoles")
-}
-
-func TestLoader_ParsesAgentRoles(t *testing.T) {
-	content := `---
-name: "Test Workflow"
-description: "Has agent_roles"
-agent_roles:
-  implementer:
-    system_prompt_append: "You are an implementer."
-    constraints:
-      - "Focus on implementation"
-      - "Write tests"
-  reviewer:
-    system_prompt_append: "You are a reviewer."
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "test.md", SourceBuiltIn)
-	require.NoError(t, err)
-	require.NotNil(t, wf.AgentRoles)
-	assert.Len(t, wf.AgentRoles, 2)
-
-	// Check implementer config
-	implConfig, ok := wf.AgentRoles["implementer"]
-	require.True(t, ok, "expected implementer key in AgentRoles")
-	assert.Equal(t, "You are an implementer.", implConfig.SystemPromptAppend)
-	assert.Equal(t, []string{"Focus on implementation", "Write tests"}, implConfig.Constraints)
-
-	// Check reviewer config
-	revConfig, ok := wf.AgentRoles["reviewer"]
-	require.True(t, ok, "expected reviewer key in AgentRoles")
-	assert.Equal(t, "You are a reviewer.", revConfig.SystemPromptAppend)
-}
-
-func TestLoader_ValidatesAgentRoleKeys(t *testing.T) {
-	tests := []struct {
-		name        string
-		content     string
-		wantErr     bool
-		errContains string
-	}{
-		{
-			name: "valid keys - implementer",
-			content: `---
-name: "Test"
-agent_roles:
-  implementer:
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr: false,
-		},
-		{
-			name: "valid keys - reviewer",
-			content: `---
-name: "Test"
-agent_roles:
-  reviewer:
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr: false,
-		},
-		{
-			name: "valid keys - researcher",
-			content: `---
-name: "Test"
-agent_roles:
-  researcher:
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr: false,
-		},
-		{
-			name: "invalid key - unknown type",
-			content: `---
-name: "Test"
-agent_roles:
-  hacker:
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr:     true,
-			errContains: "invalid agent_role key",
-		},
-		{
-			name: "invalid key - shell injection attempt",
-			content: `---
-name: "Test"
-agent_roles:
-  "implementer; rm -rf /":
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr:     true,
-			errContains: "invalid agent_role key",
-		},
-		{
-			name: "invalid key - path traversal attempt",
-			content: `---
-name: "Test"
-agent_roles:
-  "../../../etc/passwd":
-    system_prompt_append: "test"
----
-
-# Content
-`,
-			wantErr:     true,
-			errContains: "invalid agent_role key",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseWorkflow(tt.content, "test.md", SourceBuiltIn)
-			if tt.wantErr {
-				require.Error(t, err)
-				if tt.errContains != "" {
-					assert.Contains(t, err.Error(), tt.errContains)
-				}
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestLoader_AllowsOverrideForBuiltIn(t *testing.T) {
-	content := `---
-name: "Test Workflow"
-description: "Built-in workflow with override"
-agent_roles:
-  implementer:
-    system_prompt_override: "Override system prompt"
-    system_prompt_append: "Additional text"
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "test.md", SourceBuiltIn)
-	require.NoError(t, err)
-	require.NotNil(t, wf.AgentRoles)
-
-	implConfig := wf.AgentRoles["implementer"]
-	assert.Equal(t, "Override system prompt", implConfig.SystemPromptOverride, "system_prompt_override should be allowed for built-in workflows")
-	assert.Equal(t, "Additional text", implConfig.SystemPromptAppend)
-}
-
-func TestProcessAgentRoles_AllowsOverrideForAllSources(t *testing.T) {
-	content := `---
-name: "Override Test"
-description: "Workflow with system_prompt_override"
-agent_roles:
-  reviewer:
-    system_prompt_override: "Custom prompt"
-    system_prompt_append: "Append text"
-    constraints:
-      - "Review constraint"
----
-
-# Content
-`
-	for _, source := range []Source{SourceBuiltIn, SourceCommunity, SourceUser} {
-		t.Run(source.String(), func(t *testing.T) {
-			wf, err := parseWorkflow(content, "test.md", source)
-			require.NoError(t, err)
-			require.NotNil(t, wf.AgentRoles)
-
-			revConfig := wf.AgentRoles["reviewer"]
-			assert.Equal(t, "Custom prompt", revConfig.SystemPromptOverride,
-				"system_prompt_override should be allowed for %s", source)
-			assert.Equal(t, "Append text", revConfig.SystemPromptAppend)
-			assert.Equal(t, []string{"Review constraint"}, revConfig.Constraints)
-		})
-	}
-}
-
-func TestLoader_ParsesConstraints(t *testing.T) {
-	content := `---
-name: "Test Workflow"
-description: "Workflow with constraints"
-agent_roles:
-  reviewer:
-    constraints:
-      - "Always check for security issues"
-      - "Verify test coverage"
-      - "Check for dead code"
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "test.md", SourceBuiltIn)
-	require.NoError(t, err)
-	require.NotNil(t, wf.AgentRoles)
-
-	revConfig := wf.AgentRoles["reviewer"]
-	require.Len(t, revConfig.Constraints, 3)
-	assert.Equal(t, "Always check for security issues", revConfig.Constraints[0])
-	assert.Equal(t, "Verify test coverage", revConfig.Constraints[1])
-	assert.Equal(t, "Check for dead code", revConfig.Constraints[2])
-}
-
-func TestLoader_ExistingWorkflowsUnchanged(t *testing.T) {
-	// Test that existing workflows (without agent_roles) work as before
+// TestLoader_IgnoresUnknownFields: files written for older versions carry
+// category, workers and agent_roles, which perles no longer reads.
+func TestLoader_IgnoresUnknownFields(t *testing.T) {
 	content := `---
 name: "Legacy Workflow"
-description: "Old workflow without agent_roles"
 category: "Testing"
-workers: 3
+agent_roles:
+  hacker:
+    constraints: ["none"]
 ---
 
 # Legacy content
-This workflow has no agent_roles field and should work exactly as before.
 `
-	wf, err := parseWorkflow(content, "legacy.md", SourceBuiltIn)
+	wf, err := parseWorkflow(content, "legacy.md", SourceUser)
 	require.NoError(t, err)
-
-	assert.Equal(t, "legacy", wf.ID)
-	assert.Equal(t, "Legacy Workflow", wf.Name)
-	assert.Equal(t, "Old workflow without agent_roles", wf.Description)
-	assert.Equal(t, "Testing", wf.Category)
-	assert.Equal(t, 3, wf.Workers)
-	assert.Nil(t, wf.AgentRoles)
-	assert.Equal(t, content, wf.Content)
-	assert.Equal(t, SourceBuiltIn, wf.Source)
-}
-
-func TestLoader_EmptyAgentRolesHandled(t *testing.T) {
-	// Test that empty agent_roles is handled correctly
-	content := `---
-name: "Test Workflow"
-description: "Empty agent_roles"
-agent_roles: {}
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "test.md", SourceBuiltIn)
-	require.NoError(t, err)
-	// Empty map should result in nil AgentRoles (since len == 0)
-	assert.Nil(t, wf.AgentRoles)
-}
-
-func TestLoader_MultipleAgentTypesWithAllFields(t *testing.T) {
-	content := `---
-name: "Full Workflow"
-description: "All agent types with all fields"
-agent_roles:
-  implementer:
-    system_prompt_append: "Implementer append"
-    system_prompt_override: "Implementer override"
-    constraints:
-      - "Impl constraint 1"
-  reviewer:
-    system_prompt_append: "Reviewer append"
-    constraints:
-      - "Rev constraint 1"
-      - "Rev constraint 2"
-  researcher:
-    system_prompt_append: "Researcher append"
----
-
-# Content
-`
-	wf, err := parseWorkflow(content, "full.md", SourceBuiltIn)
-	require.NoError(t, err)
-	require.NotNil(t, wf.AgentRoles)
-	assert.Len(t, wf.AgentRoles, 3)
-
-	// Verify implementer
-	impl := wf.AgentRoles["implementer"]
-	assert.Equal(t, "Implementer append", impl.SystemPromptAppend)
-	assert.Equal(t, "Implementer override", impl.SystemPromptOverride)
-	assert.Equal(t, []string{"Impl constraint 1"}, impl.Constraints)
-
-	// Verify reviewer
-	rev := wf.AgentRoles["reviewer"]
-	assert.Equal(t, "Reviewer append", rev.SystemPromptAppend)
-	assert.Empty(t, rev.SystemPromptOverride)
-	assert.Equal(t, []string{"Rev constraint 1", "Rev constraint 2"}, rev.Constraints)
-
-	// Verify researcher
-	res := wf.AgentRoles["researcher"]
-	assert.Equal(t, "Researcher append", res.SystemPromptAppend)
-	assert.Empty(t, res.SystemPromptOverride)
-	assert.Nil(t, res.Constraints)
+	assert.Equal(t, Workflow{ID: "legacy", Name: "Legacy Workflow", Content: content, Source: SourceUser}, wf)
 }
 
 // --- Tests for TargetMode type and constants ---
@@ -938,5 +544,4 @@ func TestLoadBuiltinWorkflows_IncludesChatResearchToTasks(t *testing.T) {
 	assert.Equal(t, SourceBuiltIn, chatWorkflow.Source)
 	assert.NotEmpty(t, chatWorkflow.Description)
 	assert.NotEmpty(t, chatWorkflow.Content)
-	assert.Equal(t, "Planning", chatWorkflow.Category)
 }

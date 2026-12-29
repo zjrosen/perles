@@ -1,8 +1,6 @@
 ---
 name: "Epic-Driven Workflow"
 description: "Generic multi-agent workflow where coordinator follows instructions embedded in the epic"
-category: "General"
-workers: 4
 target_mode: "orchestration"
 ---
 
