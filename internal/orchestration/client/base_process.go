@@ -19,15 +19,11 @@ import (
 // ErrTimeout is returned when a process exceeds its configured timeout.
 var ErrTimeout = fmt.Errorf("process timed out")
 
-// MaxOutputLineBytes is the longest stdout line a CLI may write, not counting
-// its "\n" or "\r\n" terminator. A line of exactly MaxOutputLineBytes is
-// accepted; one byte more fails the turn with ErrOutputLineTooLarge.
+// MaxOutputLineBytes is the longest stdout line that is parsed, not counting
+// its "\n" or "\r\n" terminator. A longer line (e.g. a tool result holding a
+// large image) is dropped with a logged warning and the turn continues: cut
+// short it would not be valid JSON.
 const MaxOutputLineBytes = 1024 * 1024
-
-// ErrOutputLineTooLarge fails a turn whose CLI wrote a stdout line longer than
-// MaxOutputLineBytes. The CLI's process tree is stopped: the rest of the turn's
-// output cannot be read, so the turn fails instead of being silently truncated.
-var ErrOutputLineTooLarge = errors.New("output line too large")
 
 // outputDrainTimeout bounds how long waitForCompletion waits for stdout and
 // stderr to reach EOF once the CLI has exited and its tree was released. A
@@ -135,10 +131,6 @@ type BaseProcess struct {
 	// releaseTree ends whatever the CLI left running in its process tree once
 	// the CLI has exited. Set by SpawnBuilder; nil for a bare NewBaseProcess.
 	releaseTree func() error
-
-	// outputErr is set (under mu) when parseOutput must fail the turn, e.g.
-	// on ErrOutputLineTooLarge. It takes precedence over the exit status.
-	outputErr error
 
 	// lastEventAt is when the last stdout line was read (zero if none yet),
 	// guarded by mu. A time.Time keeps its monotonic reading; see LastEventTime.
@@ -389,29 +381,30 @@ func (bp *BaseProcess) StartGoroutines() {
 // parseOutput reads stdout and parses stream-json events.
 // It calls parseEventFn for each line and extractSessionFn for EVERY event
 // to support OpenCode's pattern of capturing session ID from any event.
-// A line longer than MaxOutputLineBytes fails the turn (failOutput).
+// A line longer than MaxOutputLineBytes is dropped with a warning.
 func (bp *BaseProcess) parseOutput() {
 	defer bp.wg.Done()
 	defer close(bp.stdoutDone)
 	defer close(bp.events)
 
-	scanner := bufio.NewScanner(bp.stdout)
-	// 64KB initial buffer. The maximum leaves room for a "\r\n" terminator
-	// after a MaxOutputLineBytes line; anything longer is caught below, either
-	// by the length check or as bufio.ErrTooLong.
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, MaxOutputLineBytes+2)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) > MaxOutputLineBytes {
-			bp.failOutput(fmt.Errorf("%s: %w: a stdout line of %d bytes exceeds the %d-byte limit",
-				bp.providerName, ErrOutputLineTooLarge, len(line), MaxOutputLineBytes))
-			return
+	reader := bufio.NewReaderSize(bp.stdout, 64*1024)
+	var buf []byte // reused for every line
+	var readErr error
+	for readErr == nil {
+		var size int
+		buf, size, readErr = readLine(reader, buf[:0])
+		line := buf
+		if size == 0 && readErr != nil {
+			break // no final unterminated line
 		}
 		bp.mu.Lock()
 		bp.lastEventAt = time.Now()
 		bp.mu.Unlock()
+		if size > MaxOutputLineBytes {
+			log.Warn(log.CatOrch, "dropping oversized stdout line",
+				"subsystem", bp.providerName, "bytes", size, "limit", MaxOutputLineBytes)
+			continue
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -464,14 +457,9 @@ func (bp *BaseProcess) parseOutput() {
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
+	if err := readErr; !errors.Is(err, io.EOF) {
 		log.Debug(log.CatOrch, "scanner error",
 			"subsystem", bp.providerName, "error", err)
-		if errors.Is(err, bufio.ErrTooLong) {
-			bp.failOutput(fmt.Errorf("%s: %w: a stdout line exceeds the %d-byte limit",
-				bp.providerName, ErrOutputLineTooLarge, MaxOutputLineBytes))
-			return
-		}
 		// Don't send scanner errors for expected conditions:
 		// - Context done (timeout/cancellation killed the process)
 		// - Pipe closed errors (process exited normally)
@@ -483,21 +471,38 @@ func (bp *BaseProcess) parseOutput() {
 	}
 }
 
-// failOutput fails the turn with err: stdout can no longer be read, so the
-// CLI's process tree is stopped (it would otherwise block on a full pipe) and
-// waitForCompletion reports err instead of the exit status. A Cancel takes
-// precedence whenever it comes, before failOutput or after it while the tree
-// is still stopping: the process ends StatusCancelled and err is not sent,
-// as for any cancelled turn.
-func (bp *BaseProcess) failOutput(err error) {
-	log.Debug(log.CatOrch, "failing turn on output error",
-		"subsystem", bp.providerName, "error", err)
-	bp.mu.Lock()
-	if bp.outputErr == nil {
-		bp.outputErr = err
+// readLine reads one line from r, appending it to buf without its "\n" or
+// "\r\n" terminator, and returns the line and its size. A line longer than
+// MaxOutputLineBytes is read to its end but not kept: the returned line is then
+// incomplete and only size is meaningful. At the end of the input it returns
+// the error along with any final unterminated line.
+func readLine(r *bufio.Reader, buf []byte) (line []byte, size int, err error) {
+	var last, prev byte // the final two bytes read
+	for {
+		var frag []byte
+		frag, err = r.ReadSlice('\n')
+		size += len(frag)
+		if size <= MaxOutputLineBytes+len("\r\n") {
+			buf = append(buf, frag...)
+		}
+		switch n := len(frag); {
+		case n >= 2:
+			prev, last = frag[n-2], frag[n-1]
+		case n == 1:
+			prev, last = last, frag[0]
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			break
+		}
 	}
-	bp.mu.Unlock()
-	bp.cancelFunc()
+	if last == '\n' {
+		size--
+		last = prev
+	}
+	if size > 0 && last == '\r' {
+		size--
+	}
+	return buf[:min(size, len(buf))], size, err
 }
 
 // isPipeClosedError checks if the error is due to the pipe being closed,
@@ -570,16 +575,6 @@ func (bp *BaseProcess) waitForCompletion() {
 	}
 
 	var errToSend error
-
-	// An output failure (ErrOutputLineTooLarge) cancelled the context and
-	// killed the CLI; report it, not the timeout or kill status it caused.
-	if bp.outputErr != nil {
-		bp.status = StatusFailed
-		errToSend = bp.outputErr
-		bp.mu.Unlock()
-		bp.SendError(errToSend)
-		return
-	}
 
 	// Check for timeout using errors.Is()
 	if errors.Is(bp.ctx.Err(), context.DeadlineExceeded) {

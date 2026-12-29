@@ -3,7 +3,6 @@ package process
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -2238,18 +2237,6 @@ func TestEventLoop_ResetsPerTurnStateAtTurnStart(t *testing.T) {
 	require.True(t, turn4.Succeeded, "turn 3's error must not carry into turn 4")
 	require.NoError(t, turn4.Error)
 	require.Equal(t, "session-2", p.SessionID())
-}
-
-// D15: an oversize-line error from the client reaches the turn-complete
-// result, so the turn fails with ErrOutputLineTooLarge rather than as a crash.
-func TestEventLoop_OutputLineTooLargeReachesTurnComplete(t *testing.T) {
-	submitter := &mockCommandSubmitter{}
-	p := New("worker-1", repository.RoleWorker, nil, submitter, nil)
-
-	lineErr := fmt.Errorf("claude: %w", client.ErrOutputLineTooLarge)
-	turn := runTurn(t, p, submitter, true, client.StatusFailed, []error{lineErr})
-	require.False(t, turn.Succeeded)
-	require.ErrorIs(t, turn.Error, client.ErrOutputLineTooLarge)
 }
 
 // D4: Start resets the per-turn state too, not only Resume, so the first turn

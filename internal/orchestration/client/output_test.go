@@ -1,11 +1,11 @@
 package client
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,9 +39,8 @@ func newReaderProcess(r io.Reader) *BaseProcess {
 		WithParseEventFunc(rawParser), WithProviderName("test"))
 }
 
-// runParseOutput runs parseOutput to completion on r and returns the events
-// and the output error it recorded.
-func runParseOutput(t *testing.T, r io.Reader) (*BaseProcess, []OutputEvent, error) {
+// runParseOutput runs parseOutput to completion on r and returns the events.
+func runParseOutput(t *testing.T, r io.Reader) (*BaseProcess, []OutputEvent) {
 	t.Helper()
 	bp := newReaderProcess(r)
 	bp.wg.Add(1)
@@ -50,41 +49,57 @@ func runParseOutput(t *testing.T, r io.Reader) (*BaseProcess, []OutputEvent, err
 	for ev := range bp.Events() {
 		evs = append(evs, ev)
 	}
-	bp.mu.RLock()
-	defer bp.mu.RUnlock()
-	return bp, evs, bp.outputErr
+	return bp, evs
 }
 
-// D15: a line longer than MaxOutputLineBytes fails the turn with
-// ErrOutputLineTooLarge and stops the CLI (the process context is cancelled);
-// nothing after it is delivered as if the turn went on.
-func TestParseOutput_OversizeLine_FailsTurn(t *testing.T) {
+// A line longer than MaxOutputLineBytes is dropped: the lines around it are
+// delivered intact, no error is reported and the CLI is not stopped.
+func TestParseOutput_OversizeLine_IsDropped(t *testing.T) {
 	for name, tc := range map[string]struct {
 		size int
 		term string // "" for the last line, with no terminator
 	}{
-		// Max+1 bytes and "\n" fit the Max+2 scan buffer: the length check.
-		"one byte over": {size: MaxOutputLineBytes + 1, term: "\n"},
-		// Max+1 bytes, "\r" and "\n" do not fit: bufio.ErrTooLong.
+		"one byte over":         {size: MaxOutputLineBytes + 1, term: "\n"},
 		"one byte over at CRLF": {size: MaxOutputLineBytes + 1, term: "\r\n"},
-		// Far over the scan buffer: bufio.ErrTooLong.
-		"over the scan buffer": {size: 2 * MaxOutputLineBytes, term: "\n"},
-		// The last line at EOF, no terminator: the length check.
-		"one byte over final": {size: MaxOutputLineBytes + 1},
+		"far over":              {size: 3 * MaxOutputLineBytes, term: "\n"},
+		"one byte over final":   {size: MaxOutputLineBytes + 1},
+		"far over final":        {size: 3 * MaxOutputLineBytes},
 	} {
 		t.Run(name, func(t *testing.T) {
-			input := `{"type":"before"}` + "\n" + jsonLine(tc.size) + tc.term
+			want := []string{`{"type":"before"}`}
+			input := want[0] + "\n" + jsonLine(tc.size) + tc.term
 			if tc.term != "" {
-				input += `{"type":"after"}` + "\n"
+				want = append(want, `{"type":"after"}`)
+				input += want[1] + "\n"
 			}
-			bp, evs, err := runParseOutput(t, strings.NewReader(input))
+			bp, evs := runParseOutput(t, strings.NewReader(input))
 
-			require.ErrorIs(t, err, ErrOutputLineTooLarge)
-			require.Contains(t, err.Error(), "test: ")
-			require.Len(t, evs, 1, "only the line before the oversize one is delivered")
-			require.Equal(t, `{"type":"before"}`, string(evs[0].Raw))
-			require.ErrorIs(t, bp.Context().Err(), context.Canceled, "the CLI is stopped")
+			var got []string
+			for _, ev := range evs {
+				got = append(got, string(ev.Raw))
+			}
+			require.Equal(t, want, got)
+			require.Empty(t, bp.Errors())
+			require.NoError(t, bp.Context().Err(), "the CLI is not stopped")
 		})
+	}
+}
+
+// A terminator split across two reads of the buffer is still stripped.
+func TestReadLine_TerminatorAcrossBuffers(t *testing.T) {
+	for _, n := range []int{14, 15, 16, 17, 31, 32} { // around a 16-byte buffer
+		want := strings.Repeat("x", n)
+		r := bufio.NewReaderSize(strings.NewReader(want+"\r\n\r\nend"), 16)
+		for _, line := range []string{want, ""} {
+			got, size, err := readLine(r, nil)
+			require.NoError(t, err)
+			require.Equal(t, line, string(got))
+			require.Equal(t, len(line), size)
+		}
+		got, size, err := readLine(r, nil)
+		require.ErrorIs(t, err, io.EOF)
+		require.Equal(t, "end", string(got))
+		require.Equal(t, 3, size)
 	}
 }
 
@@ -109,8 +124,7 @@ func TestParseOutput_LineAtLimit_IsParsed(t *testing.T) {
 			} else {
 				input += `{"type":"after"}` + "\n"
 			}
-			bp, evs, err := runParseOutput(t, strings.NewReader(input))
-			require.NoError(t, err)
+			bp, evs := runParseOutput(t, strings.NewReader(input))
 			require.Len(t, evs, want)
 			require.Len(t, evs[0].Raw, tc.size)
 			require.NoError(t, bp.Context().Err())
@@ -230,21 +244,51 @@ func runFakeCLI(t *testing.T, timeout time.Duration, args ...string) (*BaseProce
 	return bp, evs, errs
 }
 
-// D15, fake CLI: a CLI that writes a line over 1MB and then keeps running is
-// stopped, and the turn fails with ErrOutputLineTooLarge (not as a kill or a
-// crash). Runs on Linux, macOS and Windows.
-func TestSpawn_OversizeLine_FailsTurnWithErrOutputLineTooLarge(t *testing.T) {
-	bp, evs, errs := runFakeCLI(t, KillGracePeriod+10*time.Second,
-		"-line-bytes", strconv.Itoa(MaxOutputLineBytes+1))
+// A CLI that writes a line over 1MB keeps running and its later output is
+// delivered. Runs on Linux, macOS and Windows.
+func TestSpawn_OversizeLine_KeepsRunning(t *testing.T) {
+	bp, err := NewSpawnBuilder(context.Background()).
+		WithExecutable(fakeclitest.Build(t), []string{
+			"-line-bytes", strconv.Itoa(MaxOutputLineBytes + 1), "-tick", "10ms"}).
+		WithParser(newMockParser()).
+		WithProviderName("fakecli").
+		Build()
+	require.NoError(t, err)
+	fakeclitest.KillOnCleanup(t, bp.PID())
 
-	require.Equal(t, StatusFailed, bp.Status())
-	require.Len(t, errs, 1, "one error: the oversize line, not also the kill: %v", errs)
-	require.ErrorIs(t, errs[0], ErrOutputLineTooLarge)
-	require.NotEmpty(t, evs)
-	var ready fakeclitest.ReadyLine
-	require.NoError(t, json.Unmarshal(evs[0].Raw, &ready))
-	require.Equal(t, "ready", ready.Type, "output before the oversize line is delivered")
-	fakeclitest.RequireGone(t, 5*time.Second, ready.PID)
+	var types []string
+	deadline := time.After(10 * time.Second)
+	for len(types) < 3 {
+		select {
+		case ev, ok := <-bp.Events():
+			require.True(t, ok, "the turn ended after %v", types)
+			var line struct {
+				Type string `json:"type"`
+			}
+			require.NoError(t, json.Unmarshal(ev.Raw, &line))
+			types = append(types, line.Type)
+		case <-deadline:
+			t.Fatalf("no output after the oversize line; got %v", types)
+		}
+	}
+	require.Equal(t, []string{"ready", "tick", "tick"}, types)
+	require.Equal(t, StatusRunning, bp.Status())
+
+	go func() {
+		for range bp.Events() { //nolint:revive // drain so the parser never blocks
+		}
+	}()
+	require.NoError(t, bp.Cancel())
+	waitProcess(t, bp, KillGracePeriod+10*time.Second)
+}
+
+// A turn whose CLI wrote an oversize line and then exited cleanly completes.
+func TestSpawn_OversizeLine_TurnCompletes(t *testing.T) {
+	bp, evs, errs := runFakeCLI(t, 10*time.Second, "-line-bytes", strconv.Itoa(2*MaxOutputLineBytes), "-exit")
+
+	require.Empty(t, errs)
+	require.Equal(t, StatusCompleted, bp.Status())
+	require.Len(t, evs, 1, "only the ready line")
 }
 
 // A CLI writing a line of exactly 1MB completes normally, with the line delivered.
@@ -275,38 +319,4 @@ func TestSpawn_FinalLinesBeforeExit_AreDelivered(t *testing.T) {
 			require.Equal(t, lines, last.N, "the final line is delivered")
 		})
 	}
-}
-
-// failOutput's precedence: a Cancel that arrives after an oversize line, while
-// the tree is still stopping, wins. The turn ends StatusCancelled, the way every
-// cancelled turn does, and the oversize error is not sent.
-func TestSpawn_OversizeLine_CancelDuringStopWins(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the Windows job is terminated at once: there is no grace period to cancel in")
-	}
-	bp, err := NewSpawnBuilder(context.Background()).
-		WithExecutable(fakeclitest.Build(t), []string{"-ignore-term", "-line-bytes", strconv.Itoa(MaxOutputLineBytes + 1)}).
-		WithParser(newMockParser()).
-		WithProviderName("fakecli").
-		Build()
-	require.NoError(t, err)
-	go func() {
-		for range bp.Events() { //nolint:revive // drain so the parser never blocks
-		}
-	}()
-	fakeclitest.KillOnCleanup(t, bp.PID())
-
-	// failOutput cancels the context; the CLI ignores SIGTERM, so it is still
-	// running for the grace period.
-	require.Eventually(t, func() bool { return bp.Context().Err() != nil }, 10*time.Second, time.Millisecond)
-	require.Equal(t, StatusRunning, bp.Status(), "still stopping")
-	require.NoError(t, bp.Cancel())
-
-	waitProcess(t, bp, KillGracePeriod+10*time.Second)
-	require.Equal(t, StatusCancelled, bp.Status())
-	var errs []error
-	for err := range bp.Errors() {
-		errs = append(errs, err)
-	}
-	require.Empty(t, errs)
 }
