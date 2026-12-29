@@ -139,8 +139,12 @@ func TestHealthMonitor_CheckLoop_MarksUnhealthyAfterHeartbeatTimeout(t *testing.
 	// Advance clock past heartbeat timeout
 	clock.Advance(150 * time.Millisecond)
 
-	// Wait for check loop to run
-	time.Sleep(50 * time.Millisecond)
+	// Wait for the check loop to run and its events to arrive
+	require.Eventually(t, func() bool {
+		eventMu.Lock()
+		defer eventMu.Unlock()
+		return len(receivedEvents) >= 1
+	}, 10*time.Second, 5*time.Millisecond, "health events never arrived")
 
 	status, ok := monitor.GetStatus(workflowID)
 	require.True(t, ok)
@@ -190,8 +194,12 @@ func TestHealthMonitor_CheckLoop_MarksStuckAfterProgressTimeout(t *testing.T) {
 	// Advance clock past progress timeout (also past heartbeat timeout)
 	clock.Advance(150 * time.Millisecond)
 
-	// Wait for check loop to run
-	time.Sleep(50 * time.Millisecond)
+	// Wait for the check loop to run and its events to arrive
+	require.Eventually(t, func() bool {
+		eventMu.Lock()
+		defer eventMu.Unlock()
+		return len(receivedEvents) >= 2
+	}, 10*time.Second, 5*time.Millisecond, "health events never arrived")
 
 	status, ok := monitor.GetStatus(workflowID)
 	require.True(t, ok)
@@ -230,7 +238,8 @@ func TestHealthMonitor_EventBus_TriggersHeartbeatOnAnyEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	// Wait for subscription to be established
-	time.Sleep(10 * time.Millisecond)
+	require.Eventually(t, func() bool { return eventBus.SubscriberCount() == 1 },
+		10*time.Second, 5*time.Millisecond, "the monitor never subscribed")
 
 	// Publish a process event wrapped in ControlPlaneEvent
 	processEvent := events.NewProcessEvent(events.ProcessOutput, "workflow-1", events.RoleCoordinator).
@@ -242,7 +251,10 @@ func TestHealthMonitor_EventBus_TriggersHeartbeatOnAnyEvent(t *testing.T) {
 	eventBus.Publish(pubsub.UpdatedEvent, cpEvent)
 
 	// Wait for event to be processed
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		_, ok := monitor.GetStatus(WorkflowID("workflow-1"))
+		return ok
+	}, 10*time.Second, 5*time.Millisecond, "the event was never processed")
 
 	// Should have auto-tracked and recorded heartbeat
 	status, ok := monitor.GetStatus(WorkflowID("workflow-1"))
@@ -496,7 +508,8 @@ func TestHealthMonitor_EventBus_WorkflowCompleteUntracksWorkflow(t *testing.T) {
 
 	err := monitor.Start(ctx)
 	require.NoError(t, err)
-	time.Sleep(10 * time.Millisecond)
+	require.Eventually(t, func() bool { return eventBus.SubscriberCount() == 1 },
+		10*time.Second, 5*time.Millisecond, "the monitor never subscribed")
 
 	// Workflow complete should untrack the workflow (not just record progress)
 	processEvent := events.NewProcessEvent(events.ProcessWorkflowComplete, string(workflowID), events.RoleCoordinator)
@@ -505,7 +518,10 @@ func TestHealthMonitor_EventBus_WorkflowCompleteUntracksWorkflow(t *testing.T) {
 		Payload:    processEvent,
 	}
 	eventBus.Publish(pubsub.UpdatedEvent, cpEvent)
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		_, found := monitor.GetStatus(workflowID)
+		return !found
+	}, 10*time.Second, 5*time.Millisecond, "the event was never processed")
 
 	// Workflow should be untracked after completion
 	_, found = monitor.GetStatus(workflowID)
@@ -609,7 +625,8 @@ func TestHealthMonitor_EventBus_WorkerOutputResetsRecovery(t *testing.T) {
 
 	err := monitor.Start(ctx)
 	require.NoError(t, err)
-	time.Sleep(10 * time.Millisecond)
+	require.Eventually(t, func() bool { return eventBus.SubscriberCount() == 1 },
+		10*time.Second, 5*time.Millisecond, "the monitor never subscribed")
 
 	// Publish worker output event - should reset recovery via RecordProgress
 	processEvent := events.NewProcessEvent(events.ProcessOutput, string(workflowID), events.RoleWorker).
@@ -619,7 +636,10 @@ func TestHealthMonitor_EventBus_WorkerOutputResetsRecovery(t *testing.T) {
 		Payload:    processEvent,
 	}
 	eventBus.Publish(pubsub.UpdatedEvent, cpEvent)
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		status, _ := monitor.GetStatus(workflowID)
+		return status.RecoveryCount == 0
+	}, 10*time.Second, 5*time.Millisecond, "the event was never processed")
 
 	// Recovery count should be reset to 0
 	status, _ = monitor.GetStatus(workflowID)
@@ -657,7 +677,8 @@ func TestHealthMonitor_EventBus_CoordinatorOutputDoesNotResetRecovery(t *testing
 
 	err := monitor.Start(ctx)
 	require.NoError(t, err)
-	time.Sleep(10 * time.Millisecond)
+	require.Eventually(t, func() bool { return eventBus.SubscriberCount() == 1 },
+		10*time.Second, 5*time.Millisecond, "the monitor never subscribed")
 
 	// Publish coordinator output event - should NOT reset recovery (only heartbeat)
 	processEvent := events.NewProcessEvent(events.ProcessOutput, string(workflowID), events.RoleCoordinator).
@@ -666,8 +687,12 @@ func TestHealthMonitor_EventBus_CoordinatorOutputDoesNotResetRecovery(t *testing
 		WorkflowID: workflowID,
 		Payload:    processEvent,
 	}
+	clock.Advance(time.Second) // so the heartbeat shows the event was processed
 	eventBus.Publish(pubsub.UpdatedEvent, cpEvent)
-	time.Sleep(20 * time.Millisecond)
+	require.Eventually(t, func() bool {
+		status, _ := monitor.GetStatus(workflowID)
+		return status.LastHeartbeatAt.Equal(clock.Now())
+	}, 10*time.Second, 5*time.Millisecond, "the event was never processed")
 
 	// Recovery count should remain unchanged (coordinator output only triggers heartbeat)
 	status, _ = monitor.GetStatus(workflowID)

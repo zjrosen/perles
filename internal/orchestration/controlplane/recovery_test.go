@@ -611,19 +611,11 @@ func TestHealthMonitor_RecoveryCountIncrementsAfterEachAttempt(t *testing.T) {
 
 	// Advance past progress timeout to trigger stuck
 	clock.Advance(150 * time.Millisecond)
-	time.Sleep(100 * time.Millisecond) // Wait for check loop (longer for Windows CI)
-
-	// First check - recovery count should be 1
-	status, _ := monitor.GetStatus(recoveryTestID)
-	require.Equal(t, 1, status.RecoveryCount)
+	waitForRecoveryCount(t, monitor, 1)
 
 	// Advance past backoff and trigger another check
 	clock.Advance(50 * time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
-
-	// Second check - recovery count should be 2
-	status, _ = monitor.GetStatus(recoveryTestID)
-	require.Equal(t, 2, status.RecoveryCount)
+	waitForRecoveryCount(t, monitor, 2)
 
 	monitor.Stop()
 }
@@ -677,7 +669,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 	require.Eventually(t, func() bool {
 		status, _ := monitor.GetStatus(recoveryTestID)
 		return status.RecoveryCount == 1
-	}, 500*time.Millisecond, 10*time.Millisecond, "expected recovery count to be 1")
+	}, 10*time.Second, 10*time.Millisecond, "expected recovery count to be 1")
 
 	// Advance only 100ms (less than backoff)
 	clock.Advance(100 * time.Millisecond)
@@ -694,7 +686,7 @@ func TestHealthMonitor_RecoveryBackoffRespectedBetweenAttempts(t *testing.T) {
 	require.Eventually(t, func() bool {
 		status, _ := monitor.GetStatus(recoveryTestID)
 		return status.RecoveryCount == 2
-	}, 500*time.Millisecond, 10*time.Millisecond, "expected recovery count to be 2 after backoff")
+	}, 10*time.Second, 10*time.Millisecond, "expected recovery count to be 2 after backoff")
 
 	monitor.Stop()
 }
@@ -746,9 +738,9 @@ func TestHealthMonitor_MaxRecoveriesLeadsToFailAction(t *testing.T) {
 	require.NoError(t, err)
 
 	// Run through all recovery attempts: nudge(0), replace(1), pause(2), fail(3)
-	for i := 0; i < 5; i++ {
+	for count := 1; count <= 4; count++ {
 		clock.Advance(150 * time.Millisecond)
-		time.Sleep(30 * time.Millisecond)
+		waitForRecoveryCount(t, monitor, count)
 	}
 
 	// Stop waits for in-flight recoveries, so inst.State is safe to read afterwards
@@ -811,7 +803,7 @@ func TestHealthMonitor_HealthEventsEmittedForEachRecoveryAction(t *testing.T) {
 
 	// Trigger stuck and first recovery
 	clock.Advance(150 * time.Millisecond)
-	time.Sleep(80 * time.Millisecond) // Increase wait time for async recovery
+	waitForRecoveryCount(t, monitor, 1)
 
 	eventMu.Lock()
 	// Should have: Started + Success for the first recovery
@@ -892,10 +884,10 @@ func TestHealthMonitor_FullRecoverySequence_Integration(t *testing.T) {
 	err := monitor.Start(ctx)
 	require.NoError(t, err)
 
-	// Run through all recoveries (need more iterations for 5 actions)
-	for i := 0; i < 7; i++ {
+	// Run through all 5 recoveries
+	for count := 1; count <= 5; count++ {
 		clock.Advance(150 * time.Millisecond)
-		time.Sleep(40 * time.Millisecond)
+		waitForRecoveryCount(t, monitor, count)
 	}
 
 	monitor.Stop()
@@ -912,6 +904,21 @@ func TestHealthMonitor_FullRecoverySequence_Integration(t *testing.T) {
 
 	// Workflow should be Failed
 	require.Equal(t, WorkflowFailed, inst.State)
+}
+
+// waitForRecoveryCount waits until the monitor has started exactly count
+// recoveries of recoveryTestID and the last one has finished. It polls, as a
+// loaded CI runner can delay the check loop and the recovery goroutine by far
+// more than any reasonable fixed sleep.
+func waitForRecoveryCount(t *testing.T, monitor HealthMonitor, count int) {
+	t.Helper()
+	m := monitor.(*defaultHealthMonitor)
+	require.Eventually(t, func() bool {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		_, inFlight := m.recovering[recoveryTestID]
+		return !inFlight && m.statuses[recoveryTestID].RecoveryCount == count
+	}, 10*time.Second, 5*time.Millisecond, "recovery %d never finished", count)
 }
 
 func filterRecoveryEvents(events []HealthEvent) []HealthEvent {
