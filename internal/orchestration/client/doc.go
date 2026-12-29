@@ -34,4 +34,21 @@
 //	        fmt.Println(event.Message.GetText())
 //	    }
 //	}
+//
+// # Adding a provider
+//
+// A provider is one package under providers/ plus its blank import in
+// providers/all. The package implements HeadlessClient and HeadlessProcess and
+// registers itself, with its config keys, from init():
+//
+//	const clientType client.ClientType = "example"
+//
+//	func init() {
+//	    client.RegisterClient(clientType, func() client.HeadlessClient { return NewClient() },
+//	        client.WithConfigKeys(client.ConfigKey{Path: "example.model", Default: "large"}))
+//	}
+//
+// Users can then set coordinator_client, worker_client or observer_client to
+// "example" and orchestration.example.model in the config, and Spawn finds the
+// model in cfg.GetExtensionString("example.model").
 package client

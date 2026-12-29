@@ -14,6 +14,7 @@ import (
 	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/log"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/all" // registers the providers the config names
 	"github.com/zjrosen/perles/internal/orchestration/v2/process"
 )
 
@@ -190,20 +191,16 @@ func DefaultTimeoutsConfig() TimeoutsConfig {
 
 // OrchestrationConfig holds orchestration mode configuration.
 type OrchestrationConfig struct {
-	Client             string               `mapstructure:"client"`             // Legacy: fallback for coordinator_client and worker_client when they are unset
-	CoordinatorClient  string               `mapstructure:"coordinator_client"` // Client for coordinator (overrides Client); read via CoordinatorClientType()
-	WorkerClient       string               `mapstructure:"worker_client"`      // Client for workers (overrides Client); read via WorkerClientType()
-	ObserverClient     string               `mapstructure:"observer_client"`    // Client for observer (default: "claude"); read via ObserverClientType()
-	ObserverEnabled    bool                 `mapstructure:"observer_enabled"`   // Enable observer agent (default: false)
-	APIPort            int                  `mapstructure:"api_port"`           // HTTP API port (0 = auto-assign, default: 0)
-	Claude             ClaudeClientConfig   `mapstructure:"claude"`
-	ClaudeWorker       ClaudeClientConfig   `mapstructure:"claude_worker"`   // Worker-specific Claude config (uses claude config if empty)
-	ClaudeObserver     ClaudeClientConfig   `mapstructure:"claude_observer"` // Observer-specific Claude config (uses claude config if empty)
-	Codex              CodexClientConfig    `mapstructure:"codex"`
-	Amp                AmpClientConfig      `mapstructure:"amp"`
-	Gemini             GeminiClientConfig   `mapstructure:"gemini"`
-	OpenCode           OpenCodeClientConfig `mapstructure:"opencode"`
-	Cursor             CursorClientConfig   `mapstructure:"cursor"`
+	Client            string `mapstructure:"client"`             // Legacy: fallback for coordinator_client and worker_client when they are unset
+	CoordinatorClient string `mapstructure:"coordinator_client"` // Client for coordinator (overrides Client); read via CoordinatorClientType()
+	WorkerClient      string `mapstructure:"worker_client"`      // Client for workers (overrides Client); read via WorkerClientType()
+	ObserverClient    string `mapstructure:"observer_client"`    // Client for observer (default: "claude"); read via ObserverClientType()
+	ObserverEnabled   bool   `mapstructure:"observer_enabled"`   // Enable observer agent (default: false)
+	APIPort           int    `mapstructure:"api_port"`           // HTTP API port (0 = auto-assign, default: 0)
+	// Providers holds the providers' own blocks (orchestration.claude, orchestration.amp, ...).
+	// Their keys are registered by the provider packages (client.ConfigKeys); any other
+	// unknown key under orchestration also ends up here and is ignored.
+	Providers          client.Settings      `mapstructure:",remain"`             //nolint:tagliatelle // a remain field has no key name
 	Workflows          []WorkflowConfig     `mapstructure:"workflows"`           // Workflow template configurations
 	CommunityWorkflows []string             `mapstructure:"community_workflows"` // Community workflow IDs to enable
 	Tracing            TracingConfig        `mapstructure:"tracing"`             // Distributed tracing configuration
@@ -223,38 +220,6 @@ type OrchestrationConfig struct {
 // one foreground tool call (e.g. a Bash command with its 10-minute timeout) writes
 // nothing until it returns, so the default stays above 10 minutes.
 const DefaultTurnIdleTimeout = 15 * time.Minute
-
-// ClaudeClientConfig holds Claude-specific settings.
-type ClaudeClientConfig struct {
-	Model string            `mapstructure:"model"` // claude-opus-5-5 (default), or aliases: opus, sonnet, haiku
-	Env   map[string]string `mapstructure:"env"`   // Custom environment variables (supports ${VAR} expansion)
-}
-
-// CodexClientConfig holds Claude-specific settings.
-type CodexClientConfig struct {
-	Model string `mapstructure:"model"` // gpt-6-sol (default), gpt-6-luna
-}
-
-// AmpClientConfig holds Amp-specific settings.
-type AmpClientConfig struct {
-	Model string `mapstructure:"model"` // opus (default), sonnet
-	Mode  string `mapstructure:"mode"`  // free, rush, smart (default)
-}
-
-// GeminiClientConfig holds Gemini-specific settings.
-type GeminiClientConfig struct {
-	Model string `mapstructure:"model"` // gemini-3.8-flash (default), gemini-3.1-pro-preview
-}
-
-// OpenCodeClientConfig holds OpenCode-specific settings.
-type OpenCodeClientConfig struct {
-	Model string `mapstructure:"model"` // anthropic/claude-opus-5-5 (default)
-}
-
-// CursorClientConfig holds Cursor-specific settings.
-type CursorClientConfig struct {
-	Model string `mapstructure:"model"` // Model selection (uses Cursor's default if empty)
-}
 
 // TurnTimeouts returns the per-turn limits (turn_idle_timeout, turn_max_duration) for the
 // orchestration processes. A zero field disables that limit.
@@ -325,108 +290,7 @@ func (o OrchestrationConfig) AgentProviders() client.AgentProviders {
 // a resumed process can keep the client it was spawned with after the role's *_client
 // setting changed.
 func (o OrchestrationConfig) ProviderFor(role client.AgentProviderRole, clientType client.ClientType) client.AgentProvider {
-	switch role {
-	case client.RoleObserver:
-		return client.NewAgentProvider(clientType, o.extensionsForObserver(clientType))
-	case client.RoleWorker:
-		return client.NewAgentProvider(clientType, o.extensionsForClient(clientType, true))
-	default:
-		return client.NewAgentProvider(clientType, o.extensionsForClient(clientType, false))
-	}
-}
-
-// extensionsForObserver builds extensions for the observer client.
-// Observer defaults to claude.model, with claude_observer.model as override.
-func (o OrchestrationConfig) extensionsForObserver(clientType client.ClientType) map[string]any {
-	extensions := make(map[string]any)
-
-	switch clientType {
-	case client.ClientClaude:
-		// Priority: claude_observer.model > claude.model > (no default, let claude pick)
-		if o.ClaudeObserver.Model != "" {
-			extensions[client.ExtClaudeModel] = o.ClaudeObserver.Model
-		} else if o.Claude.Model != "" {
-			extensions[client.ExtClaudeModel] = o.Claude.Model
-		}
-		// Observer doesn't need custom env vars
-	case client.ClientCodex:
-		if o.Codex.Model != "" {
-			extensions[client.ExtCodexModel] = o.Codex.Model
-		}
-	case client.ClientAmp:
-		if o.Amp.Model != "" {
-			extensions[client.ExtAmpModel] = o.Amp.Model
-		}
-		if o.Amp.Mode != "" {
-			extensions["amp.mode"] = o.Amp.Mode
-		}
-	case client.ClientGemini:
-		if o.Gemini.Model != "" {
-			extensions[client.ExtGeminiModel] = o.Gemini.Model
-		}
-	case client.ClientOpenCode:
-		if o.OpenCode.Model != "" {
-			extensions[client.ExtOpenCodeModel] = o.OpenCode.Model
-		}
-	case client.ClientCursor:
-		if o.Cursor.Model != "" {
-			extensions[client.ExtCursorModel] = o.Cursor.Model
-		}
-	}
-
-	return extensions
-}
-
-// extensionsForClient builds extensions for the given client type.
-// If isWorker and client is claude, uses claude_worker config when env is set.
-func (o OrchestrationConfig) extensionsForClient(clientType client.ClientType, isWorker bool) map[string]any {
-	extensions := make(map[string]any)
-
-	switch clientType {
-	case client.ClientClaude:
-		cfg := o.Claude
-		// For workers, use claude_worker config if it has env vars configured
-		if isWorker && len(o.ClaudeWorker.Env) > 0 {
-			cfg = o.ClaudeWorker
-			// If worker model is empty, inherit from main claude config
-			if cfg.Model == "" {
-				cfg.Model = o.Claude.Model
-			}
-		}
-		if cfg.Model != "" {
-			extensions[client.ExtClaudeModel] = cfg.Model
-		}
-		if len(cfg.Env) > 0 {
-			extensions[client.ExtClaudeEnv] = cfg.Env
-		}
-	case client.ClientCodex:
-		if o.Codex.Model != "" {
-			extensions[client.ExtCodexModel] = o.Codex.Model
-		}
-	case client.ClientAmp:
-		if o.Amp.Model != "" {
-			extensions[client.ExtAmpModel] = o.Amp.Model
-		}
-		if o.Amp.Mode != "" {
-			// Note: Amp mode key is defined in amp package, but we use the literal here
-			// to avoid import cycle. The value is "amp.mode".
-			extensions["amp.mode"] = o.Amp.Mode
-		}
-	case client.ClientGemini:
-		if o.Gemini.Model != "" {
-			extensions[client.ExtGeminiModel] = o.Gemini.Model
-		}
-	case client.ClientOpenCode:
-		if o.OpenCode.Model != "" {
-			extensions[client.ExtOpenCodeModel] = o.OpenCode.Model
-		}
-	case client.ClientCursor:
-		if o.Cursor.Model != "" {
-			extensions[client.ExtCursorModel] = o.Cursor.Model
-		}
-	}
-
-	return extensions
+	return client.NewAgentProvider(clientType, client.ExtensionsFor(clientType, role, o.Providers))
 }
 
 // WorkflowConfig defines configuration for a workflow template.
@@ -662,45 +526,30 @@ func ValidateViews(views []ViewConfig) error {
 	return nil
 }
 
-// ValidateOrchestration checks orchestration configuration for errors.
-// Returns nil if the configuration is valid (empty values use defaults).
-// allowedClients is the list of valid AI client types for orchestration.
-var allowedClients = []string{"claude", "amp", "codex", "gemini", "opencode", "cursor"}
-
-// isAllowedClient checks if the given client type is in the allowed list.
-func isAllowedClient(c string) bool {
-	return slices.Contains(allowedClients, c)
+// validateClient checks that a client setting, if any, names a registered provider.
+func validateClient(key, value string) error {
+	if value == "" || client.IsRegistered(client.ClientType(value)) {
+		return nil
+	}
+	return fmt.Errorf("orchestration.%s must be one of %v, got %q", key, client.RegisteredClients(), value)
 }
 
+// ValidateOrchestration checks orchestration configuration for errors.
+// Returns nil if the configuration is valid (empty values use defaults).
 func ValidateOrchestration(orch OrchestrationConfig) error {
-	// Validate client type (legacy field)
-	if orch.Client != "" && !isAllowedClient(orch.Client) {
-		return fmt.Errorf("orchestration.client must be one of %v, got %q", allowedClients, orch.Client)
-	}
-
-	// Validate coordinator_client
-	if orch.CoordinatorClient != "" && !isAllowedClient(orch.CoordinatorClient) {
-		return fmt.Errorf("orchestration.coordinator_client must be one of %v, got %q", allowedClients, orch.CoordinatorClient)
-	}
-
-	// Validate worker_client
-	if orch.WorkerClient != "" && !isAllowedClient(orch.WorkerClient) {
-		return fmt.Errorf("orchestration.worker_client must be one of %v, got %q", allowedClients, orch.WorkerClient)
-	}
-
-	// Validate observer_client
-	if orch.ObserverClient != "" && !isAllowedClient(orch.ObserverClient) {
-		return fmt.Errorf("orchestration.observer_client must be one of %v, got %q", allowedClients, orch.ObserverClient)
-	}
-
-	// Validate Amp mode
-	if orch.Amp.Mode != "" {
-		switch orch.Amp.Mode {
-		case "free", "rush", "smart":
-			// Valid
-		default:
-			return fmt.Errorf("orchestration.amp.mode must be \"free\", \"rush\", or \"smart\", got %q", orch.Amp.Mode)
+	for _, c := range []struct{ key, value string }{
+		{"client", orch.Client}, // legacy
+		{"coordinator_client", orch.CoordinatorClient},
+		{"worker_client", orch.WorkerClient},
+		{"observer_client", orch.ObserverClient},
+	} {
+		if err := validateClient(c.key, c.value); err != nil {
+			return err
 		}
+	}
+
+	if err := orch.Providers.Validate(); err != nil {
+		return fmt.Errorf("orchestration.%w", err)
 	}
 
 	// Turn limits: 0 disables a limit, a negative value is a mistake
@@ -1108,19 +957,7 @@ func Defaults() Config {
 		Orchestration: OrchestrationConfig{
 			CoordinatorClient: "claude",
 			WorkerClient:      "claude",
-			Claude: ClaudeClientConfig{
-				Model: "claude-opus-5-5",
-			},
-			Amp: AmpClientConfig{
-				Model: "opus",
-				Mode:  "smart",
-			},
-			Codex: CodexClientConfig{
-				Model: "gpt-6-sol",
-			},
-			Gemini: GeminiClientConfig{
-				Model: "gemini-3.8-flash",
-			},
+			Providers:         client.DefaultSettings(),
 			Tracing: TracingConfig{
 				Enabled:      false,
 				Exporter:     "file",

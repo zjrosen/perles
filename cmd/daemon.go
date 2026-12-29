@@ -26,14 +26,6 @@ import (
 	"github.com/zjrosen/perles/internal/sound"
 	taskpkg "github.com/zjrosen/perles/internal/task"
 	"github.com/zjrosen/perles/internal/templates"
-
-	// Register AI client providers (required for AgentProvider to work)
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/amp"
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/claude"
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/codex"
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/cursor"
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/gemini"
-	_ "github.com/zjrosen/perles/internal/orchestration/client/providers/opencode"
 )
 
 // Silence unused import warning — config is used for type reference in daemonPort/runDaemon

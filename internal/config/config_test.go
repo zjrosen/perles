@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,7 +407,9 @@ func TestDefaults_TurnLimits(t *testing.T) {
 func TestValidateOrchestration_ValidClaude(t *testing.T) {
 	cfg := OrchestrationConfig{
 		Client: "claude",
-		Claude: ClaudeClientConfig{Model: "sonnet"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "sonnet"},
+		},
 	}
 	err := ValidateOrchestration(cfg)
 	require.NoError(t, err)
@@ -415,7 +418,9 @@ func TestValidateOrchestration_ValidClaude(t *testing.T) {
 func TestValidateOrchestration_ValidAmp(t *testing.T) {
 	cfg := OrchestrationConfig{
 		Client: "amp",
-		Amp:    AmpClientConfig{Model: "opus", Mode: "smart"},
+		Providers: client.Settings{
+			"amp": map[string]any{"model": "opus", "mode": "smart"},
+		},
 	}
 	err := ValidateOrchestration(cfg)
 	require.NoError(t, err)
@@ -434,7 +439,9 @@ func TestValidateOrchestration_InvalidClient(t *testing.T) {
 func TestValidateOrchestration_ValidGemini(t *testing.T) {
 	cfg := OrchestrationConfig{
 		Client: "gemini",
-		Gemini: GeminiClientConfig{Model: "gemini-2.5-pro"},
+		Providers: client.Settings{
+			"gemini": map[string]any{"model": "gemini-2.5-pro"},
+		},
 	}
 	err := ValidateOrchestration(cfg)
 	require.NoError(t, err)
@@ -453,7 +460,9 @@ func TestValidateOrchestration_ValidClaudeModels(t *testing.T) {
 	for _, model := range models {
 		cfg := OrchestrationConfig{
 			Client: "claude",
-			Claude: ClaudeClientConfig{Model: model},
+			Providers: client.Settings{
+				"claude": map[string]any{"model": model},
+			},
 		}
 		err := ValidateOrchestration(cfg)
 		require.NoError(t, err, "model %q should be valid", model)
@@ -465,7 +474,9 @@ func TestValidateOrchestration_ValidAmpModels(t *testing.T) {
 	for _, model := range models {
 		cfg := OrchestrationConfig{
 			Client: "amp",
-			Amp:    AmpClientConfig{Model: model},
+			Providers: client.Settings{
+				"amp": map[string]any{"model": model},
+			},
 		}
 		err := ValidateOrchestration(cfg)
 		require.NoError(t, err, "model %q should be valid", model)
@@ -475,7 +486,9 @@ func TestValidateOrchestration_ValidAmpModels(t *testing.T) {
 func TestValidateOrchestration_InvalidAmpMode(t *testing.T) {
 	cfg := OrchestrationConfig{
 		Client: "amp",
-		Amp:    AmpClientConfig{Mode: "invalid"},
+		Providers: client.Settings{
+			"amp": map[string]any{"mode": "invalid"},
+		},
 	}
 	err := ValidateOrchestration(cfg)
 	require.Error(t, err)
@@ -487,7 +500,9 @@ func TestValidateOrchestration_ValidAmpModes(t *testing.T) {
 	for _, mode := range modes {
 		cfg := OrchestrationConfig{
 			Client: "amp",
-			Amp:    AmpClientConfig{Mode: mode},
+			Providers: client.Settings{
+				"amp": map[string]any{"mode": mode},
+			},
 		}
 		err := ValidateOrchestration(cfg)
 		require.NoError(t, err, "mode %q should be valid", mode)
@@ -572,30 +587,17 @@ func TestValidateOrchestration_InvalidClientButValidCoordinatorWorker(t *testing
 	require.Contains(t, err.Error(), "orchestration.client")
 }
 
-// Tests for GeminiClientConfig
-
-func TestGeminiClientConfig_ZeroValue(t *testing.T) {
-	// Test that zero value GeminiClientConfig has expected defaults
-	cfg := GeminiClientConfig{}
-	require.Empty(t, cfg.Model, "Model zero value should be empty")
-}
-
-func TestGeminiClientConfig_WithModel(t *testing.T) {
-	cfg := GeminiClientConfig{
-		Model: "gemini-2.5-flash",
-	}
-	require.Equal(t, "gemini-2.5-flash", cfg.Model)
-}
-
 func TestOrchestrationConfig_GeminiField(t *testing.T) {
 	// Verify OrchestrationConfig includes Gemini field
 	cfg := OrchestrationConfig{
 		Client: "gemini",
-		Gemini: GeminiClientConfig{
-			Model: "gemini-2.5-pro",
+		Providers: client.Settings{
+			"gemini": map[string]any{
+				"model": "gemini-2.5-pro",
+			},
 		},
 	}
-	require.Equal(t, "gemini-2.5-pro", cfg.Gemini.Model)
+	require.Equal(t, "gemini-2.5-pro", cfg.Providers.String("gemini.model"))
 }
 
 func TestValidateOrchestration_ValidGeminiModels(t *testing.T) {
@@ -603,7 +605,9 @@ func TestValidateOrchestration_ValidGeminiModels(t *testing.T) {
 	for _, model := range models {
 		cfg := OrchestrationConfig{
 			Client: "gemini",
-			Gemini: GeminiClientConfig{Model: model},
+			Providers: client.Settings{
+				"gemini": map[string]any{"model": model},
+			},
 		}
 		err := ValidateOrchestration(cfg)
 		require.NoError(t, err, "model %q should be valid", model)
@@ -614,19 +618,23 @@ func TestOrchestrationConfig_OpenCodeField(t *testing.T) {
 	// Verify OrchestrationConfig includes OpenCode field
 	cfg := OrchestrationConfig{
 		Client: "opencode",
-		OpenCode: OpenCodeClientConfig{
-			Model: "anthropic/claude-sonnet-4",
+		Providers: client.Settings{
+			"opencode": map[string]any{
+				"model": "anthropic/claude-sonnet-4",
+			},
 		},
 	}
-	require.Equal(t, "anthropic/claude-sonnet-4", cfg.OpenCode.Model)
+	require.Equal(t, "anthropic/claude-sonnet-4", cfg.Providers.String("opencode.model"))
 }
 
 func TestValidateOrchestration_ValidOpenCodeModels(t *testing.T) {
 	models := []string{"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-4", "openai/gpt-4o"}
 	for _, model := range models {
 		cfg := OrchestrationConfig{
-			Client:   "opencode",
-			OpenCode: OpenCodeClientConfig{Model: model},
+			Client: "opencode",
+			Providers: client.Settings{
+				"opencode": map[string]any{"model": model},
+			},
 		}
 		err := ValidateOrchestration(cfg)
 		require.NoError(t, err, "model %q should be valid", model)
@@ -639,9 +647,9 @@ func TestDefaults_Orchestration(t *testing.T) {
 	require.Empty(t, cfg.Orchestration.Client, "legacy Client field should be empty")
 	require.Equal(t, "claude", cfg.Orchestration.CoordinatorClient)
 	require.Equal(t, "claude", cfg.Orchestration.WorkerClient)
-	require.Equal(t, "claude-opus-5-5", cfg.Orchestration.Claude.Model)
-	require.Equal(t, "opus", cfg.Orchestration.Amp.Model)
-	require.Equal(t, "smart", cfg.Orchestration.Amp.Mode)
+	require.Equal(t, "claude-opus-5-5", cfg.Orchestration.Providers.String("claude.model"))
+	require.Equal(t, "opus", cfg.Orchestration.Providers.String("amp.model"))
+	require.Equal(t, "smart", cfg.Orchestration.Providers.String("amp.mode"))
 }
 
 // Tests for workflow config validation
@@ -1987,8 +1995,10 @@ func TestAgentProviders_DifferentClients(t *testing.T) {
 	cfg := OrchestrationConfig{
 		CoordinatorClient: "claude",
 		WorkerClient:      "amp",
-		Claude:            ClaudeClientConfig{Model: "opus"},
-		Amp:               AmpClientConfig{Model: "sonnet", Mode: "smart"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"amp":    map[string]any{"model": "sonnet", "mode": "smart"},
+		},
 	}
 	providers := cfg.AgentProviders()
 
@@ -2000,7 +2010,9 @@ func TestAgentProviders_IncludesExtensions(t *testing.T) {
 	cfg := OrchestrationConfig{
 		CoordinatorClient: "claude",
 		WorkerClient:      "claude",
-		Claude:            ClaudeClientConfig{Model: "opus"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+		},
 	}
 	providers := cfg.AgentProviders()
 
@@ -2015,10 +2027,12 @@ func TestAgentProviders_WorkerUsesWorkerConfig(t *testing.T) {
 	cfg := OrchestrationConfig{
 		CoordinatorClient: "claude",
 		WorkerClient:      "claude",
-		Claude:            ClaudeClientConfig{Model: "opus"},
-		ClaudeWorker: ClaudeClientConfig{
-			Model: "sonnet",
-			Env:   map[string]string{"WORKER_KEY": "value"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"claude_worker": map[string]any{
+				"model": "sonnet",
+				"env":   map[string]string{"WORKER_KEY": "value"},
+			},
 		},
 	}
 	providers := cfg.AgentProviders()
@@ -2036,7 +2050,9 @@ func TestAgentProviders_WorkerUsesWorkerConfig(t *testing.T) {
 func TestAgentProviders_FallbackToClient(t *testing.T) {
 	cfg := OrchestrationConfig{
 		Client: "gemini",
-		Gemini: GeminiClientConfig{Model: "gemini-2.5-flash"},
+		Providers: client.Settings{
+			"gemini": map[string]any{"model": "gemini-2.5-flash"},
+		},
 	}
 	providers := cfg.AgentProviders()
 
@@ -2047,225 +2063,263 @@ func TestAgentProviders_FallbackToClient(t *testing.T) {
 }
 
 // ============================================================================
-// extensionsForClient Tests
+// ProviderFor Tests (coordinator and worker)
 // ============================================================================
 
 func TestExtensionsForClient_Claude_EmptyConfig(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForClient("claude", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
 	require.Empty(t, ext, "empty Claude config should return empty extensions")
 }
 
 func TestExtensionsForClient_Claude_WithModel(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "sonnet"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "sonnet"},
+		},
 	}
-	ext := cfg.extensionsForClient("claude", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
 	require.Equal(t, "sonnet", ext["claude.model"])
 }
 
 func TestExtensionsForClient_Claude_WithEnv(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{
-			Model: "opus",
-			Env:   map[string]string{"API_KEY": "secret"},
+		Providers: client.Settings{
+			"claude": map[string]any{
+				"model": "opus",
+				"env":   map[string]string{"API_KEY": "secret"},
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("claude", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
 	require.Equal(t, "opus", ext["claude.model"])
 	require.Equal(t, map[string]string{"API_KEY": "secret"}, ext["claude.env"])
 }
 
 func TestExtensionsForClient_Claude_WorkerUsesMainConfig(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+		},
 	}
-	ext := cfg.extensionsForClient("claude", true)
+	ext := cfg.ProviderFor(client.RoleWorker, "claude").Extensions()
 	require.Equal(t, "opus", ext["claude.model"])
 }
 
 func TestExtensionsForClient_Claude_WorkerUsesWorkerConfig(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
-		ClaudeWorker: ClaudeClientConfig{
-			Model: "sonnet",
-			Env:   map[string]string{"WORKER_KEY": "worker-secret"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"claude_worker": map[string]any{
+				"model": "sonnet",
+				"env":   map[string]string{"WORKER_KEY": "worker-secret"},
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("claude", true)
+	ext := cfg.ProviderFor(client.RoleWorker, "claude").Extensions()
 	require.Equal(t, "sonnet", ext["claude.model"])
 	require.Equal(t, map[string]string{"WORKER_KEY": "worker-secret"}, ext["claude.env"])
 }
 
 func TestExtensionsForClient_Claude_WorkerInheritsModelFromMain(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
-		ClaudeWorker: ClaudeClientConfig{
-			Model: "", // Empty - should inherit from main
-			Env:   map[string]string{"WORKER_KEY": "value"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"claude_worker": map[string]any{
+				"model": "", // Empty - should inherit from main
+				"env":   map[string]string{"WORKER_KEY": "value"},
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("claude", true)
+	ext := cfg.ProviderFor(client.RoleWorker, "claude").Extensions()
 	require.Equal(t, "opus", ext["claude.model"], "worker should inherit model from main claude config")
 	require.Equal(t, map[string]string{"WORKER_KEY": "value"}, ext["claude.env"])
 }
 
 func TestExtensionsForClient_Claude_WorkerWithoutEnvUsesMainConfig(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{
-			Model: "opus",
-			Env:   map[string]string{"MAIN_KEY": "main-value"},
-		},
-		ClaudeWorker: ClaudeClientConfig{
-			Model: "sonnet",
-			Env:   nil, // No env vars - should use main config
+		Providers: client.Settings{
+			"claude": map[string]any{
+				"model": "opus",
+				"env":   map[string]string{"MAIN_KEY": "main-value"},
+			},
+			"claude_worker": map[string]any{
+				"model": "sonnet",
+				"env":   nil, // No env vars - should use main config
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("claude", true)
+	ext := cfg.ProviderFor(client.RoleWorker, "claude").Extensions()
 	require.Equal(t, "opus", ext["claude.model"], "should use main claude config when worker has no env")
 	require.Equal(t, map[string]string{"MAIN_KEY": "main-value"}, ext["claude.env"])
 }
 
 func TestExtensionsForClient_Claude_CoordinatorIgnoresWorkerConfig(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
-		ClaudeWorker: ClaudeClientConfig{
-			Model: "sonnet",
-			Env:   map[string]string{"WORKER_KEY": "worker-secret"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"claude_worker": map[string]any{
+				"model": "sonnet",
+				"env":   map[string]string{"WORKER_KEY": "worker-secret"},
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("claude", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
 	require.Equal(t, "opus", ext["claude.model"], "coordinator should use main claude config")
 	require.NotContains(t, ext, "claude.env", "coordinator should not have worker env")
 }
 
 func TestExtensionsForClient_Codex_EmptyConfig(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForClient("codex", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "codex").Extensions()
 	require.Empty(t, ext, "empty Codex config should return empty extensions")
 }
 
 func TestExtensionsForClient_Codex_WithModel(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Codex: CodexClientConfig{Model: "gpt-6-sol"},
+		Providers: client.Settings{
+			"codex": map[string]any{"model": "gpt-6-sol"},
+		},
 	}
-	ext := cfg.extensionsForClient("codex", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "codex").Extensions()
 	require.Equal(t, "gpt-6-sol", ext["codex.model"])
 }
 
 func TestExtensionsForClient_Codex_WorkerSameAsCoordinator(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Codex: CodexClientConfig{Model: "o4-mini"},
+		Providers: client.Settings{
+			"codex": map[string]any{"model": "o4-mini"},
+		},
 	}
-	extCoord := cfg.extensionsForClient("codex", false)
-	extWorker := cfg.extensionsForClient("codex", true)
+	extCoord := cfg.ProviderFor(client.RoleCoordinator, "codex").Extensions()
+	extWorker := cfg.ProviderFor(client.RoleWorker, "codex").Extensions()
 	require.Equal(t, extCoord, extWorker, "Codex extensions should be same for coordinator and worker")
 }
 
 func TestExtensionsForClient_Amp_EmptyConfig(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForClient("amp", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "amp").Extensions()
 	require.Empty(t, ext, "empty Amp config should return empty extensions")
 }
 
 func TestExtensionsForClient_Amp_WithModel(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Amp: AmpClientConfig{Model: "sonnet"},
+		Providers: client.Settings{
+			"amp": map[string]any{"model": "sonnet"},
+		},
 	}
-	ext := cfg.extensionsForClient("amp", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "amp").Extensions()
 	require.Equal(t, "sonnet", ext["amp.model"])
 }
 
 func TestExtensionsForClient_Amp_WithMode(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Amp: AmpClientConfig{Mode: "rush"},
+		Providers: client.Settings{
+			"amp": map[string]any{"mode": "rush"},
+		},
 	}
-	ext := cfg.extensionsForClient("amp", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "amp").Extensions()
 	require.Equal(t, "rush", ext["amp.mode"])
 }
 
 func TestExtensionsForClient_Amp_WithModelAndMode(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Amp: AmpClientConfig{
-			Model: "opus",
-			Mode:  "smart",
+		Providers: client.Settings{
+			"amp": map[string]any{
+				"model": "opus",
+				"mode":  "smart",
+			},
 		},
 	}
-	ext := cfg.extensionsForClient("amp", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "amp").Extensions()
 	require.Equal(t, "opus", ext["amp.model"])
 	require.Equal(t, "smart", ext["amp.mode"])
 }
 
 func TestExtensionsForClient_Amp_WorkerSameAsCoordinator(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Amp: AmpClientConfig{Model: "opus", Mode: "smart"},
+		Providers: client.Settings{
+			"amp": map[string]any{"model": "opus", "mode": "smart"},
+		},
 	}
-	extCoord := cfg.extensionsForClient("amp", false)
-	extWorker := cfg.extensionsForClient("amp", true)
+	extCoord := cfg.ProviderFor(client.RoleCoordinator, "amp").Extensions()
+	extWorker := cfg.ProviderFor(client.RoleWorker, "amp").Extensions()
 	require.Equal(t, extCoord, extWorker, "Amp extensions should be same for coordinator and worker")
 }
 
 func TestExtensionsForClient_Gemini_EmptyConfig(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForClient("gemini", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "gemini").Extensions()
 	require.Empty(t, ext, "empty Gemini config should return empty extensions")
 }
 
 func TestExtensionsForClient_Gemini_WithModel(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Gemini: GeminiClientConfig{Model: "gemini-2.5-flash"},
+		Providers: client.Settings{
+			"gemini": map[string]any{"model": "gemini-2.5-flash"},
+		},
 	}
-	ext := cfg.extensionsForClient("gemini", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "gemini").Extensions()
 	require.Equal(t, "gemini-2.5-flash", ext["gemini.model"])
 }
 
 func TestExtensionsForClient_Gemini_WorkerSameAsCoordinator(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Gemini: GeminiClientConfig{Model: "gemini-3.8-flash"},
+		Providers: client.Settings{
+			"gemini": map[string]any{"model": "gemini-3.8-flash"},
+		},
 	}
-	extCoord := cfg.extensionsForClient("gemini", false)
-	extWorker := cfg.extensionsForClient("gemini", true)
+	extCoord := cfg.ProviderFor(client.RoleCoordinator, "gemini").Extensions()
+	extWorker := cfg.ProviderFor(client.RoleWorker, "gemini").Extensions()
 	require.Equal(t, extCoord, extWorker, "Gemini extensions should be same for coordinator and worker")
 }
 
 func TestExtensionsForClient_OpenCode_EmptyConfig(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForClient("opencode", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "opencode").Extensions()
 	require.Empty(t, ext, "empty OpenCode config should return empty extensions")
 }
 
 func TestExtensionsForClient_OpenCode_WithModel(t *testing.T) {
 	cfg := OrchestrationConfig{
-		OpenCode: OpenCodeClientConfig{Model: "opencode/glm-4.8"},
+		Providers: client.Settings{
+			"opencode": map[string]any{"model": "opencode/glm-4.8"},
+		},
 	}
-	ext := cfg.extensionsForClient("opencode", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "opencode").Extensions()
 	require.Equal(t, "opencode/glm-4.8", ext["opencode.model"])
 }
 
 func TestExtensionsForClient_OpenCode_WorkerSameAsCoordinator(t *testing.T) {
 	cfg := OrchestrationConfig{
-		OpenCode: OpenCodeClientConfig{Model: "anthropic/claude-opus-5-5"},
+		Providers: client.Settings{
+			"opencode": map[string]any{"model": "anthropic/claude-opus-5-5"},
+		},
 	}
-	extCoord := cfg.extensionsForClient("opencode", false)
-	extWorker := cfg.extensionsForClient("opencode", true)
+	extCoord := cfg.ProviderFor(client.RoleCoordinator, "opencode").Extensions()
+	extWorker := cfg.ProviderFor(client.RoleWorker, "opencode").Extensions()
 	require.Equal(t, extCoord, extWorker, "OpenCode extensions should be same for coordinator and worker")
 }
 
 func TestExtensionsForClient_UnknownClient(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
-		Codex:  CodexClientConfig{Model: "gpt-6-sol"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+			"codex":  map[string]any{"model": "gpt-6-sol"},
+		},
 	}
-	ext := cfg.extensionsForClient("unknown-client", false)
+	ext := cfg.ProviderFor(client.RoleCoordinator, "unknown-client").Extensions()
 	require.Empty(t, ext, "unknown client should return empty extensions")
 }
 
 func TestExtensionsForClient_ReturnsNewMap(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+		},
 	}
-	ext1 := cfg.extensionsForClient("claude", false)
-	ext2 := cfg.extensionsForClient("claude", false)
+	ext1 := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
+	ext2 := cfg.ProviderFor(client.RoleCoordinator, "claude").Extensions()
 	ext1["new-key"] = "value"
 	require.NotContains(t, ext2, "new-key", "should return independent maps")
 }
@@ -2852,7 +2906,9 @@ func TestAgentProviders_ObserverUsesClaudeModel(t *testing.T) {
 	// Observer should use claude.model by default
 	cfg := OrchestrationConfig{
 		ObserverEnabled: true,
-		Claude:          ClaudeClientConfig{Model: "sonnet"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "sonnet"},
+		},
 	}
 	providers := cfg.AgentProviders()
 
@@ -2865,7 +2921,9 @@ func TestAgentProviders_ObserverConfiguredClient(t *testing.T) {
 	cfg := OrchestrationConfig{
 		ObserverEnabled: true,
 		ObserverClient:  "amp",
-		Amp:             AmpClientConfig{Model: "sonnet", Mode: "smart"},
+		Providers: client.Settings{
+			"amp": map[string]any{"model": "sonnet", "mode": "smart"},
+		},
 	}
 	providers := cfg.AgentProviders()
 
@@ -2876,13 +2934,13 @@ func TestAgentProviders_ObserverConfiguredClient(t *testing.T) {
 }
 
 // ============================================================================
-// extensionsForObserver Tests
+// ProviderFor Tests (observer)
 // ============================================================================
 
 func TestExtensionsForObserver_Claude_Default(t *testing.T) {
 	// No model configured - extension not set, let claude pick
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForObserver(client.ClientClaude)
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientClaude).Extensions()
 	_, hasModel := ext[client.ExtClaudeModel]
 	require.False(t, hasModel, "observer should not set model if none configured")
 }
@@ -2890,58 +2948,70 @@ func TestExtensionsForObserver_Claude_Default(t *testing.T) {
 func TestExtensionsForObserver_Claude_WithClaudeObserverOverride(t *testing.T) {
 	// ClaudeObserver config takes precedence
 	cfg := OrchestrationConfig{
-		Claude:         ClaudeClientConfig{Model: "opus"},
-		ClaudeObserver: ClaudeClientConfig{Model: "sonnet"},
+		Providers: client.Settings{
+			"claude":          map[string]any{"model": "opus"},
+			"claude_observer": map[string]any{"model": "sonnet"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientClaude)
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientClaude).Extensions()
 	require.Equal(t, "sonnet", ext[client.ExtClaudeModel], "observer should use ClaudeObserver model")
 }
 
 func TestExtensionsForObserver_Claude_FallsBackToClaude(t *testing.T) {
 	// If ClaudeObserver not set, falls back to Claude config
 	cfg := OrchestrationConfig{
-		Claude: ClaudeClientConfig{Model: "opus"},
+		Providers: client.Settings{
+			"claude": map[string]any{"model": "opus"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientClaude)
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientClaude).Extensions()
 	require.Equal(t, "opus", ext[client.ExtClaudeModel], "observer should fall back to Claude model")
 }
 
 func TestExtensionsForObserver_Amp(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Amp: AmpClientConfig{Model: "sonnet", Mode: "smart"},
+		Providers: client.Settings{
+			"amp": map[string]any{"model": "sonnet", "mode": "smart"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientType("amp"))
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientType("amp")).Extensions()
 	require.Equal(t, "sonnet", ext["amp.model"])
 	require.Equal(t, "smart", ext["amp.mode"])
 }
 
 func TestExtensionsForObserver_Codex(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Codex: CodexClientConfig{Model: "gpt-6-sol"},
+		Providers: client.Settings{
+			"codex": map[string]any{"model": "gpt-6-sol"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientType("codex"))
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientType("codex")).Extensions()
 	require.Equal(t, "gpt-6-sol", ext[client.ExtCodexModel])
 }
 
 func TestExtensionsForObserver_Gemini(t *testing.T) {
 	cfg := OrchestrationConfig{
-		Gemini: GeminiClientConfig{Model: "gemini-3.8-flash"},
+		Providers: client.Settings{
+			"gemini": map[string]any{"model": "gemini-3.8-flash"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientType("gemini"))
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientType("gemini")).Extensions()
 	require.Equal(t, "gemini-3.8-flash", ext[client.ExtGeminiModel])
 }
 
 func TestExtensionsForObserver_OpenCode(t *testing.T) {
 	cfg := OrchestrationConfig{
-		OpenCode: OpenCodeClientConfig{Model: "anthropic/claude-opus-5-5"},
+		Providers: client.Settings{
+			"opencode": map[string]any{"model": "anthropic/claude-opus-5-5"},
+		},
 	}
-	ext := cfg.extensionsForObserver(client.ClientType("opencode"))
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientType("opencode")).Extensions()
 	require.Equal(t, "anthropic/claude-opus-5-5", ext[client.ExtOpenCodeModel])
 }
 
 func TestExtensionsForObserver_Unknown(t *testing.T) {
 	cfg := OrchestrationConfig{}
-	ext := cfg.extensionsForObserver(client.ClientType("unknown"))
+	ext := cfg.ProviderFor(client.RoleObserver, client.ClientType("unknown")).Extensions()
 	require.Empty(t, ext, "unknown client should return empty extensions")
 }
 
@@ -3056,6 +3126,17 @@ func unmarshalTemplateExact(t *testing.T, yamlText string) Config {
 	require.NoError(t, v.ReadConfig(strings.NewReader(yamlText)))
 	var cfg Config
 	require.NoError(t, v.UnmarshalExact(&cfg), "YAML must only contain keys that map to Config fields")
+
+	// Orchestration.Providers takes whatever is left under orchestration, so
+	// check that part against the providers' registered keys.
+	for block, values := range cfg.Orchestration.Providers {
+		require.IsType(t, map[string]any{}, values, "orchestration.%s is not a config key", block)
+		for key := range values.(map[string]any) {
+			require.True(t, slices.ContainsFunc(client.ConfigKeys(), func(k client.ConfigKey) bool {
+				return k.Path == block+"."+key
+			}), "orchestration.%s.%s is not a config key", block, key)
+		}
+	}
 	return cfg
 }
 
@@ -3129,7 +3210,7 @@ func TestDefaultConfigTemplate_CommentedExamplesUseKnownKeys(t *testing.T) {
 
 	t.Run("orchestration.cursor", func(t *testing.T) {
 		cfg := unmarshalTemplateExact(t, "orchestration:\n"+uncommentBlock(t, template, "  # cursor:"))
-		require.Equal(t, "composer-1", cfg.Orchestration.Cursor.Model)
+		require.Equal(t, "composer-1", cfg.Orchestration.Providers.String("cursor.model"))
 	})
 
 	t.Run("orchestration.workflows", func(t *testing.T) {
@@ -3166,10 +3247,12 @@ func TestProviderFor_UsesRecordedClientWithRoleExtensions(t *testing.T) {
 	cfg := OrchestrationConfig{
 		CoordinatorClient: "claude",
 		WorkerClient:      "claude",
-		Claude:            ClaudeClientConfig{Model: "opus"},
-		ClaudeWorker:      ClaudeClientConfig{Model: "sonnet", Env: map[string]string{"K": "v"}},
-		ClaudeObserver:    ClaudeClientConfig{Model: "haiku"},
-		Codex:             CodexClientConfig{Model: "gpt-x"},
+		Providers: client.Settings{
+			"claude":          map[string]any{"model": "opus"},
+			"claude_worker":   map[string]any{"model": "sonnet", "env": map[string]string{"K": "v"}},
+			"claude_observer": map[string]any{"model": "haiku"},
+			"codex":           map[string]any{"model": "gpt-x"},
+		},
 	}
 
 	worker := cfg.ProviderFor(client.RoleWorker, client.ClientCodex)

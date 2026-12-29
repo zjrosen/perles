@@ -9,7 +9,7 @@ import (
 func init() {
 	client.RegisterClient(client.ClientOpenCode, func() client.HeadlessClient {
 		return NewClient()
-	})
+	}, client.WithConfigKeys(client.ConfigKey{Path: client.ExtOpenCodeModel}))
 }
 
 // OpenCodeClient implements client.HeadlessClient for OpenCode CLI.

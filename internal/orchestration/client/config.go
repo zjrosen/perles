@@ -67,7 +67,8 @@ type MCPServer struct {
 	Headers map[string]string
 }
 
-// Extension keys for provider-specific configuration.
+// Extension keys of the built-in providers. A new provider defines its keys in
+// its own package and reads them with GetExtensionString or GetExtension.
 const (
 	// ExtClaudeModel specifies the Claude model (string: "sonnet", "opus", "haiku").
 	ExtClaudeModel = "claude.model"

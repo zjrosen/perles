@@ -9,7 +9,10 @@ import (
 func init() {
 	client.RegisterClient(client.ClientAmp, func() client.HeadlessClient {
 		return NewClient()
-	})
+	}, client.WithConfigKeys(
+		client.ConfigKey{Path: client.ExtAmpModel, Default: "opus"},
+		client.ConfigKey{Path: ExtAmpMode, Default: "smart", Allowed: []string{"free", "rush", "smart"}},
+	))
 }
 
 // AmpClient implements client.HeadlessClient for Amp CLI.

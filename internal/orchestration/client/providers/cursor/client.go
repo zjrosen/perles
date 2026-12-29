@@ -9,7 +9,7 @@ import (
 func init() {
 	client.RegisterClient(client.ClientCursor, func() client.HeadlessClient {
 		return NewClient()
-	})
+	}, client.WithConfigKeys(client.ConfigKey{Path: client.ExtCursorModel}))
 }
 
 // CursorClient implements client.HeadlessClient for Cursor Agent CLI.

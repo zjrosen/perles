@@ -17,6 +17,7 @@ import (
 	"github.com/zjrosen/perles/internal/config"
 	"github.com/zjrosen/perles/internal/keys"
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/orchestration/proctree"
 	"github.com/zjrosen/perles/internal/paths"
 	appreg "github.com/zjrosen/perles/internal/registry/application"
@@ -118,11 +119,11 @@ func setConfigDefaults() {
 
 	// Orchestration defaults
 	orch := defaults.Orchestration
-	viper.SetDefault("orchestration.claude.model", orch.Claude.Model)
-	viper.SetDefault("orchestration.amp.model", orch.Amp.Model)
-	viper.SetDefault("orchestration.amp.mode", orch.Amp.Mode)
-	viper.SetDefault("orchestration.codex.model", orch.Codex.Model)
-	viper.SetDefault("orchestration.gemini.model", orch.Gemini.Model)
+	for _, k := range client.ConfigKeys() { // the providers' own keys
+		if k.Default != "" {
+			viper.SetDefault("orchestration."+k.Path, k.Default)
+		}
+	}
 	viper.SetDefault("orchestration.session_storage.base_dir", orch.SessionStorage.BaseDir)
 	viper.SetDefault("orchestration.timeouts.worktree_creation", orch.Timeouts.WorktreeCreation)
 	viper.SetDefault("orchestration.turn_idle_timeout", orch.TurnIdleTimeout)

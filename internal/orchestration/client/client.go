@@ -8,6 +8,7 @@ import (
 // ClientType identifies the headless client provider.
 type ClientType string
 
+// The built-in providers. A new provider defines its type in its own package.
 const (
 	// ClientClaude is the Claude Code CLI client.
 	ClientClaude ClientType = "claude"
@@ -42,33 +43,28 @@ type HeadlessClient interface {
 // ErrUnknownClientType is returned when an unknown client type is requested.
 var ErrUnknownClientType = fmt.Errorf("unknown client type")
 
-// ClientRegistry holds registered client factories.
-// Use RegisterClient to add new client types.
-var clientRegistry = make(map[ClientType]func() HeadlessClient)
+// clientRegistry holds what each provider package registered.
+var clientRegistry = make(map[ClientType]registration)
 
-// RegisterClient registers a client factory for the given type.
-// This should be called in init() functions of provider packages.
-func RegisterClient(clientType ClientType, factory func() HeadlessClient) {
-	clientRegistry[clientType] = factory
+// RegisterClient registers a provider: the factory of its client and, through
+// options, its config keys. Provider packages call it from init(); see the
+// package documentation for adding a provider.
+func RegisterClient(clientType ClientType, factory func() HeadlessClient, opts ...RegisterOption) {
+	r := registration{factory: factory}
+	for _, opt := range opts {
+		opt(&r)
+	}
+	clientRegistry[clientType] = r
 }
 
 // NewClient creates a HeadlessClient for the given type.
 // Returns ErrUnknownClientType if the type is not registered.
 func NewClient(clientType ClientType) (HeadlessClient, error) {
-	factory, ok := clientRegistry[clientType]
+	r, ok := clientRegistry[clientType]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrUnknownClientType, clientType)
 	}
-	return factory(), nil
-}
-
-// RegisteredClients returns a slice of all registered client types.
-func RegisteredClients() []ClientType {
-	types := make([]ClientType, 0, len(clientRegistry))
-	for t := range clientRegistry {
-		types = append(types, t)
-	}
-	return types
+	return r.factory(), nil
 }
 
 // IsRegistered returns true if the given client type has been registered.

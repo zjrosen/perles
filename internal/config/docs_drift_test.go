@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/zjrosen/perles/internal/orchestration/client"
 	"github.com/zjrosen/perles/internal/testutil"
 )
 
@@ -35,6 +36,8 @@ import (
 //     path itself or a path below it (`theme.colors.*`,
 //     `flags.session-persistence`). Flag names are checked against
 //     internal/flags in that package's drift test.
+//   - The client.Settings field (the AI provider blocks) stands for the config
+//     keys the providers registered, client.ConfigKeys.
 //   - A slice of structs defined in this package (views, columns,
 //     orchestration.workflows) is reported as parent[].leaf, e.g.
 //     views[].columns[].query. The slice's own path must have a row like any
@@ -112,6 +115,16 @@ func walkConfigStruct(t reflect.Type, prefix, slice string, keys *[]configKey, p
 	for i := range t.NumField() {
 		field := t.Field(i)
 		if !field.IsExported() {
+			continue
+		}
+		if field.Type == reflect.TypeFor[client.Settings]() {
+			for _, k := range client.ConfigKeys() {
+				kind := configKeyLeaf
+				if k.Map {
+					kind = configKeyMap
+				}
+				*keys = append(*keys, configKey{Path: prefix + "." + k.Path, Kind: kind, Slice: slice})
+			}
 			continue
 		}
 		name, opts, _ := strings.Cut(field.Tag.Get("mapstructure"), ",")

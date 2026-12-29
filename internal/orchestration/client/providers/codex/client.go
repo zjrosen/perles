@@ -9,7 +9,7 @@ import (
 func init() {
 	client.RegisterClient(client.ClientCodex, func() client.HeadlessClient {
 		return NewClient()
-	})
+	}, client.WithConfigKeys(client.ConfigKey{Path: client.ExtCodexModel, Default: "gpt-6-sol"}))
 }
 
 // CodexClient implements client.HeadlessClient for Codex CLI.

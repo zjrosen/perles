@@ -9,7 +9,7 @@ import (
 func init() {
 	client.RegisterClient(client.ClientGemini, func() client.HeadlessClient {
 		return NewClient()
-	})
+	}, client.WithConfigKeys(client.ConfigKey{Path: client.ExtGeminiModel, Default: "gemini-3.8-flash"}))
 }
 
 // GeminiClient implements client.HeadlessClient for Gemini CLI.

@@ -140,7 +140,7 @@ perles/
 │   ├── git/              # Git executor for worktree operations (application, domain, infrastructure)
 │   ├── orchestration/    # AI orchestration system
 │   │   ├── client/       # Provider-agnostic headless AI client
-│   │   │   └── providers/ # amp, claude, codex, cursor, gemini, opencode
+│   │   │   └── providers/ # amp, claude, codex, cursor, gemini, opencode; all/ registers them
 │   │   ├── v2/           # V2 command processor & handlers
 │   │   ├── controlplane/ # Multi-workflow control plane (api/ = HTTP API)
 │   │   ├── mcp/          # Model Context Protocol server
@@ -364,7 +364,7 @@ code doesn't have:
 | Test package | Source | Page |
 |--------------|--------|------|
 | `internal/beads/bql`, `internal/beadsrust` | BQL fields, beads_rust limits | `docs/bql/index.md` |
-| `internal/config`, `internal/flags` | Config `mapstructure` keys, feature flags | `docs/configuration/index.md` |
+| `internal/config`, `internal/flags` | Config `mapstructure` keys, providers' registered keys, feature flags | `docs/configuration/index.md` |
 | `internal/orchestration/mcp` | Registered MCP tools per role | `docs/orchestration/index.md` |
 | `internal/keys` | Mode, help-overlay and chat-panel keys | `docs/usage/index.md`, `kanban.md`, `search.md`, `dependency-explorer.md`, `dashboard.md` |
 | `internal/registry/application` | Built-in and community `workflow` registrations | `docs/orchestration/workflows.md` |
@@ -620,6 +620,17 @@ through `mcp.ServersForRole` (`orchestration/mcp/endpoints.go`), which fills `cl
 for the spawner and the message deliverer. Each provider renders those servers in its own format
 (`formatMCPServers` in `client/providers/<name>/mcp.go`), and the `testdata/TestMCPGolden/` goldens pin
 the bytes.
+
+### Adding an AI Provider
+
+A provider is one package under `orchestration/client/providers/<name>/` plus its blank import in
+`providers/all/all.go`. Its `init()` calls `client.RegisterClient` with the client factory and
+`client.WithConfigKeys(...)` for its `orchestration.<name>.*` keys (default, allowed values, map). That is
+what `*_client` validation, the viper defaults, `config.Defaults()` and `ProviderFor` read; don't add provider
+fields or switches to `internal/config`. A set key reaches `Spawn` as `cfg.GetExtensionString("<name>.<key>")`;
+use `client.WithExtensions` only when the settings depend on the role (as claude's do). Then add a row per key to
+the AI Provider Settings table in `docs/configuration/index.md` (the drift test names them).
+`cmd/provider_registration_test.go` is a working example.
 
 ### Workflow Templates
 
