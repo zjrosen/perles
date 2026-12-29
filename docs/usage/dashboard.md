@@ -25,7 +25,7 @@ The Dashboard has up to four focus zones, visited in this order: the workflow ta
 
 Every launched workflow appears in the table with its status, name, epic ID, working directory, worker count, health (time since the last heartbeat), uptime, and start time. The epic ID, working directory, and start time columns are hidden when the table is narrow, for example while the coordinator panel is open.
 
-- A 🔔 marks a workflow whose coordinator asked for your attention (with `notify_user`). Pressing `enter` on it, or clicking it, clears the bell.
+- A 🔔 marks a workflow whose coordinator asked for your attention (with `notify_user`), or one that failed and left uncommitted changes in its worktree. For a failure, a toast also names the worktree's path, and the coordinator panel keeps it. Pressing `enter` on it, or clicking it, clears the bell.
 - A 🔒 marks a workflow owned by another Perles process. The Dashboard refuses to start, pause, resume, rename, or archive it.
 
 ### Workflow Table Keys

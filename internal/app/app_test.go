@@ -25,6 +25,8 @@ import (
 	"github.com/zjrosen/perles/internal/mode/kanban"
 	"github.com/zjrosen/perles/internal/mode/search"
 	"github.com/zjrosen/perles/internal/orchestration/client"
+	"github.com/zjrosen/perles/internal/orchestration/controlplane"
+	controlplanemocks "github.com/zjrosen/perles/internal/orchestration/controlplane/mocks"
 	v2 "github.com/zjrosen/perles/internal/orchestration/v2"
 	appreg "github.com/zjrosen/perles/internal/registry/application"
 	"github.com/zjrosen/perles/internal/task"
@@ -2559,4 +2561,30 @@ func TestApp_RemappedSearchKeyIsTakenFromModes(t *testing.T) {
 	// The query input has the focus now, but b leaves Search instead of typing.
 	newModel, _ = m.Update(testutil.KeyPress("b"))
 	require.Equal(t, mode.ModeKanban, newModel.(Model).currentMode)
+}
+
+// TestApp_FailedWorkflowWorktreeToastOutsideDashboard verifies that the notice about a failed
+// workflow's uncommitted worktree also shows while the user is in another mode.
+func TestApp_FailedWorkflowWorktreeToastOutsideDashboard(t *testing.T) {
+	cp := controlplanemocks.NewMockControlPlane(t)
+	cp.EXPECT().List(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+	m := createTestModel(t)
+	m.dashboard = dashboard.New(dashboard.Config{ControlPlane: cp, Services: m.services})
+	require.Equal(t, mode.ModeKanban, m.currentMode)
+
+	newModel, cmd := m.Update(controlplane.ControlPlaneEvent{
+		Type:         controlplane.EventWorkflowFailed,
+		WorkflowID:   "wf-1",
+		WorkflowName: "My workflow",
+		Payload:      controlplane.WorkflowFailedPayload{UncommittedWorktree: "/tmp/wt"},
+	})
+	batch, ok := cmd().(tea.BatchMsg)
+	require.True(t, ok)
+	for _, c := range batch {
+		if toast, ok := c().(mode.ShowToastMsg); ok {
+			newModel, _ = newModel.(Model).Update(toast)
+		}
+	}
+	require.Contains(t, newModel.(Model).toaster.View(), "My workflow failed. Uncommitted changes left in /tmp/wt")
 }

@@ -1421,9 +1421,15 @@ func (m Model) getFilteredWorkflows() []*controlplane.WorkflowInstance {
 // It updates the cached WorkflowUIState for any workflow that sends events,
 // regardless of whether that workflow is currently selected.
 func (m Model) handleControlPlaneEvent(event controlplane.ControlPlaneEvent) (mode.Controller, tea.Cmd) {
-	// Handle EventWorkflowFailed: proactively clean up state for failed workflows
+	// Handle EventWorkflowFailed: proactively clean up state for failed workflows, unless
+	// the user has to be told about uncommitted changes left in the worktree
+	var notice tea.Cmd
 	if event.Type == controlplane.EventWorkflowFailed && event.WorkflowID != "" {
-		delete(m.workflowUIState, event.WorkflowID)
+		if payload, ok := event.Payload.(controlplane.WorkflowFailedPayload); ok && payload.UncommittedWorktree != "" {
+			notice = m.noteUncommittedWorktree(event, payload.UncommittedWorktree)
+		} else {
+			delete(m.workflowUIState, event.WorkflowID)
+		}
 	}
 
 	// Refresh workflow list on any lifecycle event
@@ -1431,6 +1437,7 @@ func (m Model) handleControlPlaneEvent(event controlplane.ControlPlaneEvent) (mo
 		return m, tea.Batch(
 			m.loadWorkflows(),
 			m.listenForEvents(),
+			notice,
 		)
 	}
 
@@ -1448,6 +1455,36 @@ func (m Model) handleControlPlaneEvent(event controlplane.ControlPlaneEvent) (mo
 
 	// For other events, just continue listening
 	return m, m.listenForEvents()
+}
+
+// noteUncommittedWorktree tells the user that a failed workflow left uncommitted changes in
+// its worktree: it returns a toast command, and because a toast is gone after seconds, it also
+// sets the row's notification bell and adds the path to the coordinator conversation.
+func (m *Model) noteUncommittedWorktree(event controlplane.ControlPlaneEvent, path string) tea.Cmd {
+	uiState := m.getOrCreateUIState(event.WorkflowID)
+	uiState.markProcessesStopped()
+	uiState.HasNotification = true
+	uiState.CoordinatorMessages = append(uiState.CoordinatorMessages, chatrender.Message{
+		Role:      "system",
+		Content:   "Workflow failed. Its worktree has uncommitted changes and was left in place: " + path,
+		Timestamp: event.Timestamp,
+	})
+	uiState.LastUpdated = event.Timestamp // a zero time would make it the first to be evicted
+
+	if m.showCoordinatorPanel && m.coordinatorPanel != nil && m.coordinatorPanel.workflowID == event.WorkflowID {
+		m.coordinatorPanel.SetWorkflow(event.WorkflowID, uiState)
+	}
+
+	name := event.WorkflowName
+	if name == "" {
+		name = string(event.WorkflowID)
+	}
+	return func() tea.Msg {
+		return mode.ShowToastMsg{
+			Message: fmt.Sprintf("%s failed. Uncommitted changes left in %s", name, path),
+			Style:   toaster.StyleWarn,
+		}
+	}
 }
 
 // handleStartWorkflowFailed handles errors when starting a workflow fails.

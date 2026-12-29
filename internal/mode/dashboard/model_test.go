@@ -20,6 +20,7 @@ import (
 	"github.com/zjrosen/perles/internal/orchestration/controlplane"
 	controlplanemocks "github.com/zjrosen/perles/internal/orchestration/controlplane/mocks"
 	"github.com/zjrosen/perles/internal/orchestration/events"
+	"github.com/zjrosen/perles/internal/ui/shared/chatrender"
 	"github.com/zjrosen/perles/internal/ui/shared/editor"
 	"github.com/zjrosen/perles/internal/ui/shared/formmodal"
 	"github.com/zjrosen/perles/internal/ui/shared/modal"
@@ -1545,6 +1546,83 @@ func TestModel_EventWorkflowFailed_OnlyRemovesMatchingWorkflow(t *testing.T) {
 	// Verify only wf-1 was removed
 	require.NotContains(t, m.workflowUIState, controlplane.WorkflowID("wf-1"))
 	require.Contains(t, m.workflowUIState, controlplane.WorkflowID("wf-2"), "wf-2 should remain in cache")
+}
+
+func TestModel_EventWorkflowFailed_UncommittedWorktree(t *testing.T) {
+	const path = "/tmp/worktrees/perles-wf-1"
+	failed := controlplane.ControlPlaneEvent{
+		Type:         controlplane.EventWorkflowFailed,
+		WorkflowID:   "wf-1",
+		WorkflowName: "Workflow 1",
+		Timestamp:    time.Now(),
+		Payload:      controlplane.WorkflowFailedPayload{UncommittedWorktree: path},
+	}
+	newModel := func(t *testing.T) Model {
+		m, _ := createTestModel(t, []*controlplane.WorkflowInstance{
+			createTestWorkflow("wf-1", "Workflow 1", controlplane.WorkflowRunning),
+		})
+		state := m.getOrCreateUIState("wf-1")
+		state.CoordinatorStatus = events.ProcessStatusWorking
+		state.CoordinatorMessages = []chatrender.Message{{Role: "assistant", Content: "earlier"}}
+		state.WorkerStatus["worker-1"] = events.ProcessStatusWorking
+		state.WorkerStatus["worker-2"] = events.ProcessStatusRetired
+		return m
+	}
+	toasts := func(cmd tea.Cmd) []mode.ShowToastMsg {
+		msgs := []tea.Msg{cmd()}
+		if batch, ok := msgs[0].(tea.BatchMsg); ok { // tea.Batch returns a lone command as is
+			msgs = nil
+			for _, c := range batch {
+				msgs = append(msgs, c())
+			}
+		}
+		var found []mode.ShowToastMsg
+		for _, msg := range msgs {
+			if toast, ok := msg.(mode.ShowToastMsg); ok {
+				found = append(found, toast)
+			}
+		}
+		return found
+	}
+
+	t.Run("toast, bell and message", func(t *testing.T) {
+		result, cmd := newModel(t).Update(failed)
+		m := result.(Model)
+
+		require.Equal(t, []mode.ShowToastMsg{{
+			Message: "Workflow 1 failed. Uncommitted changes left in " + path,
+			Style:   toaster.StyleWarn,
+		}}, toasts(cmd))
+
+		state := m.workflowUIState["wf-1"]
+		require.NotNil(t, state)
+		require.True(t, state.HasNotification)
+		require.Len(t, state.CoordinatorMessages, 2, "the conversation is kept")
+		require.Contains(t, state.CoordinatorMessages[1].Content, path)
+		require.Equal(t, events.ProcessStatusStopped, state.CoordinatorStatus)
+		require.Empty(t, state.ObserverStatus)
+		require.Equal(t, events.ProcessStatusStopped, state.WorkerStatus["worker-1"])
+		require.Equal(t, events.ProcessStatusRetired, state.WorkerStatus["worker-2"])
+		require.False(t, state.LastUpdated.IsZero())
+	})
+
+	t.Run("open panel shows it at once", func(t *testing.T) {
+		m := newModel(t)
+		m.openCoordinatorPanelForSelected()
+		result, _ := m.Update(failed)
+		m = result.(Model)
+		require.Len(t, m.coordinatorPanel.coordinatorMessages, 2)
+		require.Contains(t, m.coordinatorPanel.coordinatorMessages[1].Content, path)
+		require.Equal(t, events.ProcessStatusStopped, m.coordinatorPanel.coordinatorStatus)
+	})
+
+	t.Run("no notice without uncommitted changes", func(t *testing.T) {
+		clean := failed
+		clean.Payload = controlplane.WorkflowFailedPayload{}
+		result, cmd := newModel(t).Update(clean)
+		require.Empty(t, toasts(cmd))
+		require.NotContains(t, result.(Model).workflowUIState, controlplane.WorkflowID("wf-1"))
+	})
 }
 
 func TestModel_EventWorkflowFailed_NoopForNonexistentCache(t *testing.T) {

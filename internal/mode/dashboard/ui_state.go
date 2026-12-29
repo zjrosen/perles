@@ -70,7 +70,8 @@ type WorkflowUIState struct {
 	WorkerScrollOffsets     map[string]int
 
 	// Notification state
-	// HasNotification is set to true when a ProcessUserNotification event is received.
+	// HasNotification is set to true when a ProcessUserNotification event is received, or when
+	// the workflow failed and left uncommitted changes in its worktree.
 	// This is used to highlight the workflow row in the dashboard to draw user attention.
 	// Cleared when the user selects the row and presses Enter.
 	HasNotification bool
@@ -105,6 +106,22 @@ func NewWorkflowUIState() *WorkflowUIState {
 		WorkerScrollOffsets:     make(map[string]int),
 		CommandLogEntries:       make([]CommandLogEntry, 0),
 		LastUpdated:             time.Time{},
+	}
+}
+
+// markProcessesStopped shows every process that was still alive as stopped, for a workflow
+// whose processes were torn down but whose state is kept.
+func (s *WorkflowUIState) markProcessesStopped() {
+	stop := func(status events.ProcessStatus) events.ProcessStatus {
+		if status == "" || status.IsDone() {
+			return status
+		}
+		return events.ProcessStatusStopped
+	}
+	s.CoordinatorStatus = stop(s.CoordinatorStatus)
+	s.ObserverStatus = stop(s.ObserverStatus)
+	for id, status := range s.WorkerStatus {
+		s.WorkerStatus[id] = stop(status)
 	}
 }
 
