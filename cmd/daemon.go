@@ -244,11 +244,14 @@ func runDaemon(_ *cobra.Command, _ []string) error {
 	return nil
 }
 
-// validateDaemonConfig rejects an orchestration configuration the TUI would reject
-// (e.g. a negative orchestration.turn_idle_timeout), so the daemon and TUI agree.
+// validateDaemonConfig rejects an orchestration or sound configuration the TUI would
+// reject (e.g. a negative orchestration.turn_idle_timeout), so the daemon and TUI agree.
 func validateDaemonConfig(c *config.Config) error {
 	if err := config.ValidateOrchestration(c.Orchestration); err != nil {
 		return fmt.Errorf("invalid orchestration configuration: %w", err)
+	}
+	if err := config.ValidateSound(c.Sound); err != nil {
+		return fmt.Errorf("invalid sound configuration: %w", err)
 	}
 	return nil
 }
