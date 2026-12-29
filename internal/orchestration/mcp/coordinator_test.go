@@ -871,7 +871,7 @@ func TestIntegration_QueryWorkerState(t *testing.T) {
 // CommitApprovalPrompt includes post_accountability_summary instructions for the worker.
 func TestCommitApprovalPrompt_IncludesAccountabilityInstructions(t *testing.T) {
 	taskID := "perles-abc.1"
-	p := prompt.CommitApprovalPrompt(taskID, "")
+	p := prompt.CommitApprovalPrompt(taskID, "", "")
 
 	require.Contains(t, p, "post_accountability_summary", "Prompt should include post_accountability_summary instruction")
 	require.Contains(t, p, "After Committing", "Prompt should instruct to document after committing")
@@ -885,7 +885,7 @@ func TestCommitApprovalPrompt_IncludesAccountabilityInstructions(t *testing.T) {
 // into the post_accountability_summary example in the prompt.
 func TestCommitApprovalPrompt_TaskIDInterpolated(t *testing.T) {
 	taskID := "perles-xyz.42"
-	p := prompt.CommitApprovalPrompt(taskID, "")
+	p := prompt.CommitApprovalPrompt(taskID, "", "")
 
 	// The task ID should appear twice - once in the approval message, once in the example
 	occurrences := strings.Count(p, taskID)
@@ -899,10 +899,25 @@ func TestCommitApprovalPrompt_TaskIDInterpolated(t *testing.T) {
 func TestCommitApprovalPrompt_WithCommitMessage(t *testing.T) {
 	taskID := "perles-test.1"
 	commitMsg := "feat(orchestration): add reflection support"
-	p := prompt.CommitApprovalPrompt(taskID, commitMsg)
+	p := prompt.CommitApprovalPrompt(taskID, commitMsg, "")
 
 	require.Contains(t, p, commitMsg, "Prompt should include the suggested commit message")
 	require.Contains(t, p, "Suggested commit message", "Prompt should have commit message section")
+	require.NotContains(t, p, "Before Committing", "No instructions section without instructions")
+}
+
+// TestCommitApprovalPrompt_WithInstructions verifies pre-commit instructions get their own
+// section ahead of the commit request, separate from the suggested message.
+func TestCommitApprovalPrompt_WithInstructions(t *testing.T) {
+	instructions := "Add a ctrl+j no-op subtest"
+	p := prompt.CommitApprovalPrompt("perles-test.1", "fix: x", instructions)
+
+	require.Contains(t, p, "## Before Committing")
+	require.Contains(t, p, instructions)
+	require.Less(t, strings.Index(p, instructions), strings.Index(p, "Please create a git commit"),
+		"Instructions must come before the commit request")
+	require.Less(t, strings.Index(p, "Please create a git commit"), strings.Index(p, "Suggested commit message"),
+		"The suggested message must not swallow the instructions")
 }
 
 // ============================================================================

@@ -152,6 +152,7 @@ type approveCommitArgs struct {
 	ImplementerID string `json:"implementer_id"`
 	TaskID        string `json:"task_id"`
 	CommitMessage string `json:"commit_message,omitempty"`
+	Instructions  string `json:"instructions,omitempty"`
 }
 
 // reportImplementationCompleteArgs holds arguments for report_implementation_complete tool.
@@ -587,6 +588,8 @@ func (a *V2Adapter) HandleApproveCommit(ctx context.Context, args json.RawMessag
 	}
 
 	cmd := command.NewApproveCommitCommand(command.SourceMCPTool, parsed.ImplementerID, parsed.TaskID)
+	cmd.CommitMessage = parsed.CommitMessage
+	cmd.Instructions = parsed.Instructions
 	if err := cmd.Validate(); err != nil {
 		return nil, fmt.Errorf("approve_commit command validation failed: %w", err)
 	}

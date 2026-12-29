@@ -122,6 +122,8 @@ type ApproveCommitCommand struct {
 	*BaseCommand
 	ImplementerID string // Required: ID of the worker who implemented the task
 	TaskID        string // Required: BD task ID to commit
+	CommitMessage string // Optional: suggested commit message passed to the implementer
+	Instructions  string // Optional: changes the implementer must make before committing
 }
 
 // NewApproveCommitCommand creates a new ApproveCommitCommand.

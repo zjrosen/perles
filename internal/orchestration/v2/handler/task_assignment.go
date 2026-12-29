@@ -742,7 +742,7 @@ func (h *ApproveCommitHandler) Handle(ctx context.Context, cmd command.Command) 
 	}
 
 	// 6. Queue CommitApprovalPrompt to the implementer (from coordinator)
-	commitPrompt := prompt.CommitApprovalPrompt(approveCmd.TaskID, "")
+	commitPrompt := prompt.CommitApprovalPrompt(approveCmd.TaskID, approveCmd.CommitMessage, approveCmd.Instructions)
 	queue := h.queueRepo.GetOrCreate(approveCmd.ImplementerID)
 	if err := queue.Enqueue(commitPrompt, repository.SenderCoordinator); err != nil {
 		return nil, fmt.Errorf("failed to queue commit prompt: %w", err)

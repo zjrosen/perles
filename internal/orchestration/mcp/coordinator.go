@@ -371,7 +371,8 @@ func (cs *CoordinatorServer) registerTools() {
 			Properties: map[string]*PropertySchema{
 				"implementer_id": {Type: "string", Description: "Worker ID to instruct to commit"},
 				"task_id":        {Type: "string", Description: "The bd task ID"},
-				"commit_message": {Type: "string", Description: "Suggested commit message (optional)"},
+				"commit_message": {Type: "string", Description: "Suggested commit message (optional). Message text only; put anything the worker must do in instructions"},
+				"instructions":   {Type: "string", Description: "Changes the worker must make before committing, e.g. reviewer minor findings to fold in (optional). The worker reruns the affected tests and lint first"},
 			},
 			Required: []string{"implementer_id", "task_id"},
 		},

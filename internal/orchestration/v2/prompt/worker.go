@@ -504,12 +504,28 @@ When you have addressed all feedback, report via fabric_reply(content="Ready for
 }
 
 // CommitApprovalPrompt generates the prompt sent to an implementer when their code is approved.
-func CommitApprovalPrompt(taskID, commitMessage string) string {
+// A non-empty instructions string lists changes the implementer must make before committing
+// (e.g. reviewer minor findings); a non-empty commitMessage is the suggested message text.
+func CommitApprovalPrompt(taskID, commitMessage, instructions string) string {
 	prompt := fmt.Sprintf(`[COMMIT APPROVED]
 
-Your implementation of task **%s** has been **APPROVED** by the reviewer.
+Your implementation of task **%s** has been **APPROVED** by the reviewer.`, taskID)
 
-Please create a git commit for your changes.`, taskID)
+	if instructions != "" {
+		prompt += fmt.Sprintf(`
+
+## Before Committing
+
+Make these changes first, then rerun the tests for the packages you touched and make lint:
+
+%s
+
+Mention each change in your commit message body.`, instructions)
+	}
+
+	prompt += `
+
+Please create a git commit for your changes.`
 
 	if commitMessage != "" {
 		prompt += fmt.Sprintf(`

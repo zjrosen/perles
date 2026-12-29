@@ -91,7 +91,7 @@ func TestReviewAssignmentPromptSimple_IsShorterThanComplex(t *testing.T) {
 // TestCommitApprovalPrompt_UsesAccountabilitySummary verifies post_accountability_summary is referenced.
 func TestCommitApprovalPrompt_UsesAccountabilitySummary(t *testing.T) {
 	taskID := "perles-abc.1"
-	prompt := CommitApprovalPrompt(taskID, "")
+	prompt := CommitApprovalPrompt(taskID, "", "")
 
 	require.Contains(t, prompt, "post_accountability_summary",
 		"Prompt should include post_accountability_summary instruction")
@@ -101,7 +101,7 @@ func TestCommitApprovalPrompt_UsesAccountabilitySummary(t *testing.T) {
 
 // TestCommitApprovalPrompt_IncludesAccountabilityFields verifies all new fields are documented.
 func TestCommitApprovalPrompt_IncludesAccountabilityFields(t *testing.T) {
-	prompt := CommitApprovalPrompt("test-task", "")
+	prompt := CommitApprovalPrompt("test-task", "", "")
 
 	fields := []string{
 		"task_id",
@@ -122,7 +122,7 @@ func TestCommitApprovalPrompt_IncludesAccountabilityFields(t *testing.T) {
 
 // TestCommitApprovalPrompt_IncludesRetroStructure verifies retro feedback structure.
 func TestCommitApprovalPrompt_IncludesRetroStructure(t *testing.T) {
-	prompt := CommitApprovalPrompt("test-task", "")
+	prompt := CommitApprovalPrompt("test-task", "", "")
 
 	// The example should show the retro structure
 	require.Contains(t, prompt, "went_well", "Prompt should show went_well in retro")

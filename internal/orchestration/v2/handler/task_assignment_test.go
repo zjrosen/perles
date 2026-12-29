@@ -852,6 +852,42 @@ func TestApproveCommitHandler_TransitionsToCommitting(t *testing.T) {
 	require.Equal(t, repository.TaskCommitting, updatedTask.Status)
 }
 
+// TestApproveCommitHandler_ForwardsMessageAndInstructions verifies the suggested commit
+// message and pre-commit instructions reach the implementer's queued prompt.
+func TestApproveCommitHandler_ForwardsMessageAndInstructions(t *testing.T) {
+	processRepo := repository.NewMemoryProcessRepository()
+	taskRepo := repository.NewMemoryTaskRepository()
+	processRepo.AddProcess(&repository.Process{
+		ID:        "worker-1",
+		Role:      repository.RoleWorker,
+		Status:    repository.StatusWorking,
+		Phase:     phasePtr(events.ProcessPhaseAwaitingReview),
+		TaskID:    "perles-abc1.2",
+		CreatedAt: time.Now(),
+	})
+	_ = taskRepo.Save(&repository.TaskAssignment{
+		TaskID:      "perles-abc1.2",
+		Implementer: "worker-1",
+		Reviewer:    "worker-2",
+		Status:      repository.TaskApproved,
+		StartedAt:   time.Now(),
+	})
+	queueRepo := repository.NewMemoryQueueRepository(0)
+	handler := NewApproveCommitHandler(processRepo, taskRepo, queueRepo)
+
+	cmd := command.NewApproveCommitCommand(command.SourceMCPTool, "worker-1", "perles-abc1.2")
+	cmd.CommitMessage = "refactor(keys): use bindings"
+	cmd.Instructions = "Add the ctrl+j no-op subtest"
+	_, err := handler.Handle(context.Background(), cmd)
+	require.NoError(t, err)
+
+	entry, ok := queueRepo.GetOrCreate("worker-1").Dequeue()
+	require.True(t, ok)
+	require.Contains(t, entry.Content, "refactor(keys): use bindings")
+	require.Contains(t, entry.Content, "## Before Committing")
+	require.Contains(t, entry.Content, "Add the ctrl+j no-op subtest")
+}
+
 func TestApproveCommitHandler_FailsIfNotApproved(t *testing.T) {
 	processRepo := repository.NewMemoryProcessRepository()
 	taskRepo := repository.NewMemoryTaskRepository()
