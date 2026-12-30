@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -1879,835 +1880,824 @@ func TestSession_Close_GeneratesSummary(t *testing.T) {
 }
 
 // Tests for AttachToBrokers
+//
+// A session handles broker events on its own goroutines, and Close does not
+// wait for them. These tests run in a synctest bubble, so that synctest.Wait
+// returns only once every published event has been handled. Subscribing is
+// synchronous: events published after an Attach call are never missed.
 
 func TestSession_AttachToBrokers(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-attach-brokers"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-attach-brokers"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Create brokers (coordinator events flow through v2EventBus as ProcessEvent)
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	msgBroker := pubsub.NewBroker[message.Event]()
-	mcpBroker := pubsub.NewBroker[events.MCPEvent]()
+		// Create brokers (coordinator events flow through v2EventBus as ProcessEvent)
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		mcpBroker := pubsub.NewBroker[events.MCPEvent]()
 
-	// Attach to all brokers
-	session.AttachToBrokers(ctx, processBroker, msgBroker, mcpBroker)
+		// Attach to all brokers
+		session.AttachToBrokers(ctx, processBroker, msgBroker, mcpBroker)
 
-	// Give goroutines time to start
-	time.Sleep(10 * time.Millisecond)
+		// Verify subscribers are attached (broker subscriber count should be 1 for each)
+		require.Equal(t, 1, processBroker.SubscriberCount())
+		require.Equal(t, 1, msgBroker.SubscriberCount())
+		require.Equal(t, 1, mcpBroker.SubscriberCount())
 
-	// Verify subscribers are attached (broker subscriber count should be 1 for each)
-	require.Equal(t, 1, processBroker.SubscriberCount())
-	require.Equal(t, 1, msgBroker.SubscriberCount())
-	require.Equal(t, 1, mcpBroker.SubscriberCount())
-
-	// Cleanup
-	cancel()
-	processBroker.Close()
-	msgBroker.Close()
-	mcpBroker.Close()
-	_ = session.Close(StatusCompleted)
+		// Cleanup
+		cancel()
+		processBroker.Close()
+		msgBroker.Close()
+		mcpBroker.Close()
+		_ = session.Close(StatusCompleted)
+	})
 }
 
 func TestSession_AttachToBrokers_NilBrokers(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-nil-brokers"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-nil-brokers"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Should not panic with nil brokers
-	session.AttachToBrokers(ctx, nil, nil, nil)
+		// Should not panic with nil brokers
+		session.AttachToBrokers(ctx, nil, nil, nil)
 
-	// Give time for any potential goroutines
-	time.Sleep(10 * time.Millisecond)
+		// Wait for any goroutines
+		synctest.Wait()
 
-	_ = session.Close(StatusCompleted)
+		_ = session.Close(StatusCompleted)
+	})
 }
 
 func TestSession_CoordinatorSubscriber(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-coord-subscriber"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-coord-subscriber"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Coordinator events flow through v2EventBus as ProcessEvent with Role=RoleCoordinator
-	v2EventBus := pubsub.NewBroker[any]()
-	defer v2EventBus.Close()
+		// Coordinator events flow through v2EventBus as ProcessEvent with Role=RoleCoordinator
+		v2EventBus := pubsub.NewBroker[any]()
+		defer v2EventBus.Close()
 
-	session.AttachV2EventBus(ctx, v2EventBus)
+		session.AttachV2EventBus(ctx, v2EventBus)
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish a coordinator output event (equivalent to CoordinatorChat)
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
+			WithOutput("Starting orchestration session...").
+			WithRawJSON([]byte(`{"type":"chat","content":"Starting orchestration session..."}`)))
 
-	// Publish a coordinator output event (equivalent to CoordinatorChat)
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
-		WithOutput("Starting orchestration session...").
-		WithRawJSON([]byte(`{"type":"chat","content":"Starting orchestration session..."}`)))
+		// Publish a token usage event
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "coordinator", events.RoleCoordinator).
+			WithMetrics(&metrics.TokenMetrics{
+				TokensUsed:   100,
+				OutputTokens: 50,
+				TotalCostUSD: 0.05,
+			}))
 
-	// Publish a token usage event
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "coordinator", events.RoleCoordinator).
-		WithMetrics(&metrics.TokenMetrics{
-			TokensUsed:   100,
-			OutputTokens: 50,
-			TotalCostUSD: 0.05,
-		}))
+		// Wait until the published events are processed
+		synctest.Wait()
 
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
 
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
+		// Verify coordinator messages.jsonl has the output event (structured JSONL)
+		msgsPath := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
+		data, err := os.ReadFile(msgsPath)
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"role":"coordinator"`)
+		require.Contains(t, string(data), "Starting orchestration session...")
 
-	// Verify coordinator messages.jsonl has the output event (structured JSONL)
-	msgsPath := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
-	data, err := os.ReadFile(msgsPath)
-	require.NoError(t, err)
-	require.Contains(t, string(data), `"role":"coordinator"`)
-	require.Contains(t, string(data), "Starting orchestration session...")
+		// Verify raw.jsonl has the raw JSON
+		rawPath := filepath.Join(sessionDir, "coordinator", "raw.jsonl")
+		rawData, err := os.ReadFile(rawPath)
+		require.NoError(t, err)
+		require.Contains(t, string(rawData), `"type":"chat"`)
 
-	// Verify raw.jsonl has the raw JSON
-	rawPath := filepath.Join(sessionDir, "coordinator", "raw.jsonl")
-	rawData, err := os.ReadFile(rawPath)
-	require.NoError(t, err)
-	require.Contains(t, string(rawData), `"type":"chat"`)
-
-	// Verify metadata has token usage
-	meta, err := Load(sessionDir)
-	require.NoError(t, err)
-	require.Equal(t, 50, meta.TokenUsage.TotalOutputTokens)
-	require.InDelta(t, 0.05, meta.TokenUsage.TotalCostUSD, 0.001)
+		// Verify metadata has token usage
+		meta, err := Load(sessionDir)
+		require.NoError(t, err)
+		require.Equal(t, 50, meta.TokenUsage.TotalOutputTokens)
+		require.InDelta(t, 0.05, meta.TokenUsage.TotalCostUSD, 0.001)
+	})
 }
 
 func TestSession_WorkerSubscriber(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-worker-subscriber"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-worker-subscriber"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	defer processBroker.Close()
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		defer processBroker.Close()
 
-	session.AttachToBrokers(ctx, processBroker, nil, nil)
+		session.AttachToBrokers(ctx, processBroker, nil, nil)
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish worker spawned event
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
 
-	// Publish worker spawned event
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
+		// Publish worker output event
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "worker-1", events.RoleWorker).
+			WithOutput("Starting implementation...").
+			WithRawJSON([]byte(`{"type":"output","content":"Starting implementation..."}`)))
 
-	// Publish worker output event
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "worker-1", events.RoleWorker).
-		WithOutput("Starting implementation...").
-		WithRawJSON([]byte(`{"type":"output","content":"Starting implementation..."}`)))
+		// Publish worker status change (retired)
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
+			WithStatus(events.ProcessStatusRetired).
+			WithPhase(events.ProcessPhaseIdle))
 
-	// Publish worker status change (retired)
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
-		WithStatus(events.ProcessStatusRetired).
-		WithPhase(events.ProcessPhaseIdle))
+		// Wait until the published events are processed
+		synctest.Wait()
 
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
 
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
+		// Verify worker messages.jsonl has content (structured JSONL)
+		msgsPath := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
+		data, err := os.ReadFile(msgsPath)
+		require.NoError(t, err)
+		require.Contains(t, string(data), "Worker spawned")
+		require.Contains(t, string(data), "Starting implementation...")
+		// Status changes no longer write to messages.jsonl (not user-visible chat)
+		// But metadata is still updated
 
-	// Verify worker messages.jsonl has content (structured JSONL)
-	msgsPath := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
-	data, err := os.ReadFile(msgsPath)
-	require.NoError(t, err)
-	require.Contains(t, string(data), "Worker spawned")
-	require.Contains(t, string(data), "Starting implementation...")
-	// Status changes no longer write to messages.jsonl (not user-visible chat)
-	// But metadata is still updated
+		// Verify raw.jsonl has content
+		rawPath := filepath.Join(sessionDir, "workers", "worker-1", "raw.jsonl")
+		rawData, err := os.ReadFile(rawPath)
+		require.NoError(t, err)
+		require.Contains(t, string(rawData), `"type":"output"`)
 
-	// Verify raw.jsonl has content
-	rawPath := filepath.Join(sessionDir, "workers", "worker-1", "raw.jsonl")
-	rawData, err := os.ReadFile(rawPath)
-	require.NoError(t, err)
-	require.Contains(t, string(rawData), `"type":"output"`)
-
-	// Verify metadata has worker info
-	meta, err := Load(sessionDir)
-	require.NoError(t, err)
-	require.Len(t, meta.Workers, 1)
-	require.Equal(t, "worker-1", meta.Workers[0].ID)
-	require.False(t, meta.Workers[0].SpawnedAt.IsZero())
-	require.False(t, meta.Workers[0].RetiredAt.IsZero())
-	require.Equal(t, "idle", meta.Workers[0].FinalPhase)
+		// Verify metadata has worker info
+		meta, err := Load(sessionDir)
+		require.NoError(t, err)
+		require.Len(t, meta.Workers, 1)
+		require.Equal(t, "worker-1", meta.Workers[0].ID)
+		require.False(t, meta.Workers[0].SpawnedAt.IsZero())
+		require.False(t, meta.Workers[0].RetiredAt.IsZero())
+		require.Equal(t, "idle", meta.Workers[0].FinalPhase)
+	})
 }
 
 func TestSession_MessageSubscriber(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-message-subscriber"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-message-subscriber"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	msgBroker := pubsub.NewBroker[message.Event]()
-	defer msgBroker.Close()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		defer msgBroker.Close()
 
-	session.AttachToBrokers(ctx, nil, msgBroker, nil)
+		session.AttachToBrokers(ctx, nil, msgBroker, nil)
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish a message event
+		timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
+		msgBroker.Publish(pubsub.UpdatedEvent, message.Event{
+			Type: message.EventPosted,
+			Entry: message.Entry{
+				ID:        "msg-001",
+				Timestamp: timestamp,
+				From:      "COORDINATOR",
+				To:        "ALL",
+				Content:   "Starting work on epic",
+				Type:      message.MessageInfo,
+			},
+		})
 
-	// Publish a message event
-	timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
-	msgBroker.Publish(pubsub.UpdatedEvent, message.Event{
-		Type: message.EventPosted,
-		Entry: message.Entry{
-			ID:        "msg-001",
-			Timestamp: timestamp,
-			From:      "COORDINATOR",
-			To:        "ALL",
-			Content:   "Starting work on epic",
-			Type:      message.MessageInfo,
-		},
+		// Wait until the published events are processed
+		synctest.Wait()
+
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
+
+		// Verify messages.jsonl has the message
+		messagesPath := filepath.Join(sessionDir, "messages.jsonl")
+		data, err := os.ReadFile(messagesPath)
+		require.NoError(t, err)
+
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Len(t, lines, 1)
+
+		// Parse and verify message
+		var parsed message.Entry
+		err = json.Unmarshal([]byte(lines[0]), &parsed)
+		require.NoError(t, err)
+		require.Equal(t, "msg-001", parsed.ID)
+		require.Equal(t, "COORDINATOR", parsed.From)
+		require.Equal(t, "Starting work on epic", parsed.Content)
 	})
-
-	// Give time for event to be processed
-	time.Sleep(50 * time.Millisecond)
-
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
-
-	// Verify messages.jsonl has the message
-	messagesPath := filepath.Join(sessionDir, "messages.jsonl")
-	data, err := os.ReadFile(messagesPath)
-	require.NoError(t, err)
-
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	require.Len(t, lines, 1)
-
-	// Parse and verify message
-	var parsed message.Entry
-	err = json.Unmarshal([]byte(lines[0]), &parsed)
-	require.NoError(t, err)
-	require.Equal(t, "msg-001", parsed.ID)
-	require.Equal(t, "COORDINATOR", parsed.From)
-	require.Equal(t, "Starting work on epic", parsed.Content)
 }
 
 func TestSession_MCPSubscriber(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-mcp-subscriber"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-mcp-subscriber"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	mcpBroker := pubsub.NewBroker[events.MCPEvent]()
-	defer mcpBroker.Close()
+		mcpBroker := pubsub.NewBroker[events.MCPEvent]()
+		defer mcpBroker.Close()
 
-	session.AttachToBrokers(ctx, nil, nil, mcpBroker)
+		session.AttachToBrokers(ctx, nil, nil, mcpBroker)
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish MCP events
+		timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
+		mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
+			Timestamp:    timestamp,
+			Type:         events.MCPToolCall,
+			Method:       "tools/call",
+			ToolName:     "spawn_worker",
+			WorkerID:     "",
+			RequestJSON:  []byte(`{"workerID":"worker-1"}`),
+			ResponseJSON: nil,
+			Duration:     50 * time.Millisecond,
+		})
 
-	// Publish MCP events
-	timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
-	mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
-		Timestamp:    timestamp,
-		Type:         events.MCPToolCall,
-		Method:       "tools/call",
-		ToolName:     "spawn_worker",
-		WorkerID:     "",
-		RequestJSON:  []byte(`{"workerID":"worker-1"}`),
-		ResponseJSON: nil,
-		Duration:     50 * time.Millisecond,
+		mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
+			Timestamp:    timestamp.Add(100 * time.Millisecond),
+			Type:         events.MCPToolResult,
+			Method:       "tools/call",
+			ToolName:     "spawn_worker",
+			WorkerID:     "",
+			RequestJSON:  nil,
+			ResponseJSON: []byte(`{"success":true,"workerID":"worker-1"}`),
+			Duration:     50 * time.Millisecond,
+		})
+
+		// Wait until the published events are processed
+		synctest.Wait()
+
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
+
+		// Verify mcp_requests.jsonl has the events
+		mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
+		data, err := os.ReadFile(mcpPath)
+		require.NoError(t, err)
+
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Len(t, lines, 2)
+
+		// Parse and verify first event
+		var parsed1 events.MCPEvent
+		err = json.Unmarshal([]byte(lines[0]), &parsed1)
+		require.NoError(t, err)
+		require.Equal(t, events.MCPToolCall, parsed1.Type)
+		require.Equal(t, "spawn_worker", parsed1.ToolName)
+
+		// Parse and verify second event
+		var parsed2 events.MCPEvent
+		err = json.Unmarshal([]byte(lines[1]), &parsed2)
+		require.NoError(t, err)
+		require.Equal(t, events.MCPToolResult, parsed2.Type)
 	})
-
-	mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
-		Timestamp:    timestamp.Add(100 * time.Millisecond),
-		Type:         events.MCPToolResult,
-		Method:       "tools/call",
-		ToolName:     "spawn_worker",
-		WorkerID:     "",
-		RequestJSON:  nil,
-		ResponseJSON: []byte(`{"success":true,"workerID":"worker-1"}`),
-		Duration:     50 * time.Millisecond,
-	})
-
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
-
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
-
-	// Verify mcp_requests.jsonl has the events
-	mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
-	data, err := os.ReadFile(mcpPath)
-	require.NoError(t, err)
-
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	require.Len(t, lines, 2)
-
-	// Parse and verify first event
-	var parsed1 events.MCPEvent
-	err = json.Unmarshal([]byte(lines[0]), &parsed1)
-	require.NoError(t, err)
-	require.Equal(t, events.MCPToolCall, parsed1.Type)
-	require.Equal(t, "spawn_worker", parsed1.ToolName)
-
-	// Parse and verify second event
-	var parsed2 events.MCPEvent
-	err = json.Unmarshal([]byte(lines[1]), &parsed2)
-	require.NoError(t, err)
-	require.Equal(t, events.MCPToolResult, parsed2.Type)
 }
 
 func TestSession_ContextCancellation(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-context-cancel"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-context-cancel"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(context.Background())
 
-	// Create brokers (coordinator events flow through v2EventBus)
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	msgBroker := pubsub.NewBroker[message.Event]()
-	mcpBroker := pubsub.NewBroker[events.MCPEvent]()
+		// Create brokers (coordinator events flow through v2EventBus)
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		mcpBroker := pubsub.NewBroker[events.MCPEvent]()
 
-	// Attach to all brokers
-	session.AttachToBrokers(ctx, processBroker, msgBroker, mcpBroker)
+		// Attach to all brokers
+		session.AttachToBrokers(ctx, processBroker, msgBroker, mcpBroker)
 
-	// Give goroutines time to start
-	time.Sleep(10 * time.Millisecond)
+		// Verify subscribers are attached
+		require.Equal(t, 1, processBroker.SubscriberCount())
+		require.Equal(t, 1, msgBroker.SubscriberCount())
+		require.Equal(t, 1, mcpBroker.SubscriberCount())
 
-	// Verify subscribers are attached
-	require.Equal(t, 1, processBroker.SubscriberCount())
-	require.Equal(t, 1, msgBroker.SubscriberCount())
-	require.Equal(t, 1, mcpBroker.SubscriberCount())
+		// Cancel the context
+		cancel()
 
-	// Cancel the context
-	cancel()
+		// Wait for the subscriptions to be removed
+		synctest.Wait()
 
-	// Give time for cleanup
-	time.Sleep(50 * time.Millisecond)
+		// Verify subscribers are cleaned up
+		require.Equal(t, 0, processBroker.SubscriberCount())
+		require.Equal(t, 0, msgBroker.SubscriberCount())
+		require.Equal(t, 0, mcpBroker.SubscriberCount())
 
-	// Verify subscribers are cleaned up
-	require.Equal(t, 0, processBroker.SubscriberCount())
-	require.Equal(t, 0, msgBroker.SubscriberCount())
-	require.Equal(t, 0, mcpBroker.SubscriberCount())
-
-	// Cleanup
-	processBroker.Close()
-	msgBroker.Close()
-	mcpBroker.Close()
-	_ = session.Close(StatusCompleted)
+		// Cleanup
+		processBroker.Close()
+		msgBroker.Close()
+		mcpBroker.Close()
+		_ = session.Close(StatusCompleted)
+	})
 }
 
 func TestSession_HighThroughput(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping high-throughput test in short mode")
-	}
-
-	baseDir := t.TempDir()
-	sessionID := "test-high-throughput"
-	sessionDir := filepath.Join(baseDir, "session")
-
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Create brokers with larger buffer for high throughput
-	processBroker := pubsub.NewBrokerWithBuffer[events.ProcessEvent](256)
-	defer processBroker.Close()
-
-	session.AttachToBrokers(ctx, processBroker, nil, nil)
-
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
-
-	// Publish 100 events with small delays to simulate normal load (not stress test)
-	// This tests that under normal operation (< 100 events/sec) no events are dropped
-	const eventCount = 100
-	for i := 0; i < eventCount; i++ {
-		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "worker-1", events.RoleWorker).
-			WithOutput(fmt.Sprintf("Event %d", i)))
-		// Small delay to allow subscriber to process (simulates realistic event rate)
-		if i%10 == 0 {
-			time.Sleep(time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("Skipping high-throughput test in short mode")
 		}
-	}
 
-	// Give time for all events to be processed
-	time.Sleep(200 * time.Millisecond)
+		baseDir := t.TempDir()
+		sessionID := "test-high-throughput"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	// Verify worker messages.jsonl has content (structured JSONL format)
-	msgsPath := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
-	data, err := os.ReadFile(msgsPath)
-	require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Under normal load (with small delays), all events should be captured
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	require.Equal(t, eventCount, len(lines), "Expected all events to be captured under normal load")
+		// Create brokers with larger buffer for high throughput
+		processBroker := pubsub.NewBrokerWithBuffer[events.ProcessEvent](256)
+		defer processBroker.Close()
 
-	// Verify first message is valid JSONL
-	var decoded chatrender.Message
-	err = json.Unmarshal([]byte(lines[0]), &decoded)
-	require.NoError(t, err)
-	require.Equal(t, "assistant", decoded.Role)
-	require.Equal(t, "Event 0", decoded.Content)
+		session.AttachToBrokers(ctx, processBroker, nil, nil)
+
+		// Publish 100 events with small delays to simulate normal load (not stress test)
+		// This tests that under normal operation (< 100 events/sec) no events are dropped
+		const eventCount = 100
+		for i := 0; i < eventCount; i++ {
+			processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "worker-1", events.RoleWorker).
+				WithOutput(fmt.Sprintf("Event %d", i)))
+			// Small delay to allow subscriber to process (simulates realistic event rate)
+			if i%10 == 0 {
+				time.Sleep(time.Millisecond)
+			}
+		}
+
+		// Wait until the published events are processed
+		synctest.Wait()
+
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
+
+		// Verify worker messages.jsonl has content (structured JSONL format)
+		msgsPath := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
+		data, err := os.ReadFile(msgsPath)
+		require.NoError(t, err)
+
+		// Under normal load (with small delays), all events should be captured
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Equal(t, eventCount, len(lines), "Expected all events to be captured under normal load")
+
+		// Verify first message is valid JSONL
+		var decoded chatrender.Message
+		err = json.Unmarshal([]byte(lines[0]), &decoded)
+		require.NoError(t, err)
+		require.Equal(t, "assistant", decoded.Role)
+		require.Equal(t, "Event 0", decoded.Content)
+	})
 }
 
 func TestSession_TokenUsageAggregation(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-token-aggregation"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-token-aggregation"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Use v2EventBus for both coordinator and worker events
-	v2EventBus := pubsub.NewBroker[any]()
-	defer v2EventBus.Close()
+		// Use v2EventBus for both coordinator and worker events
+		v2EventBus := pubsub.NewBroker[any]()
+		defer v2EventBus.Close()
 
-	session.AttachV2EventBus(ctx, v2EventBus)
+		session.AttachV2EventBus(ctx, v2EventBus)
 
-	// Give goroutines time to start
-	time.Sleep(10 * time.Millisecond)
+		// Add workers to session first (required for per-worker token tracking)
+		now := time.Now()
+		session.addWorker("worker-1", now, "/project")
+		session.addWorker("worker-2", now, "/project")
 
-	// Add workers to session first (required for per-worker token tracking)
-	now := time.Now()
-	session.addWorker("worker-1", now, "/project")
-	session.addWorker("worker-2", now, "/project")
+		// Publish multiple token usage events from coordinator and workers
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "coordinator", events.RoleCoordinator).
+			WithMetrics(&metrics.TokenMetrics{
+				TokensUsed:   100,
+				OutputTokens: 50,
+				TotalCostUSD: 0.01,
+			}))
 
-	// Publish multiple token usage events from coordinator and workers
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "coordinator", events.RoleCoordinator).
-		WithMetrics(&metrics.TokenMetrics{
-			TokensUsed:   100,
-			OutputTokens: 50,
-			TotalCostUSD: 0.01,
-		}))
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "worker-1", events.RoleWorker).
+			WithMetrics(&metrics.TokenMetrics{
+				TokensUsed:   200,
+				OutputTokens: 75,
+				TotalCostUSD: 0.02,
+			}))
 
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "worker-1", events.RoleWorker).
-		WithMetrics(&metrics.TokenMetrics{
-			TokensUsed:   200,
-			OutputTokens: 75,
-			TotalCostUSD: 0.02,
-		}))
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "worker-2", events.RoleWorker).
+			WithMetrics(&metrics.TokenMetrics{
+				TokensUsed:   300,
+				OutputTokens: 100,
+				TotalCostUSD: 0.03,
+			}))
 
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessTokenUsage, "worker-2", events.RoleWorker).
-		WithMetrics(&metrics.TokenMetrics{
-			TokensUsed:   300,
-			OutputTokens: 100,
-			TotalCostUSD: 0.03,
-		}))
+		// Wait until the published events are processed
+		synctest.Wait()
 
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
+		// Close session to flush and update metadata
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
 
-	// Close session to flush and update metadata
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
+		// Verify token usage:
+		// - TotalOutputTokens: accumulated (output tokens are incremental per-turn)
+		// - TotalCostUSD: accumulated (cost is incremental per-turn)
+		meta, err := Load(sessionDir)
+		require.NoError(t, err)
+		require.Equal(t, 225, meta.TokenUsage.TotalOutputTokens) // 50 + 75 + 100
+		require.InDelta(t, 0.06, meta.TokenUsage.TotalCostUSD, 0.001)
 
-	// Verify token usage:
-	// - TotalOutputTokens: accumulated (output tokens are incremental per-turn)
-	// - TotalCostUSD: accumulated (cost is incremental per-turn)
-	meta, err := Load(sessionDir)
-	require.NoError(t, err)
-	require.Equal(t, 225, meta.TokenUsage.TotalOutputTokens) // 50 + 75 + 100
-	require.InDelta(t, 0.06, meta.TokenUsage.TotalCostUSD, 0.001)
-
-	// Verify per-process tracking
-	require.Equal(t, 50, meta.CoordinatorTokenUsage.TotalOutputTokens)
-	require.InDelta(t, 0.01, meta.CoordinatorTokenUsage.TotalCostUSD, 0.001)
+		// Verify per-process tracking
+		require.Equal(t, 50, meta.CoordinatorTokenUsage.TotalOutputTokens)
+		require.InDelta(t, 0.01, meta.CoordinatorTokenUsage.TotalCostUSD, 0.001)
+	})
 }
 
 func TestSession_WorkerMetadataUpdates(t *testing.T) {
-	baseDir := t.TempDir()
-	sessionID := "test-worker-metadata"
-	sessionDir := filepath.Join(baseDir, "session")
+	synctest.Test(t, func(t *testing.T) {
+		baseDir := t.TempDir()
+		sessionID := "test-worker-metadata"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	defer processBroker.Close()
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		defer processBroker.Close()
 
-	session.AttachToBrokers(ctx, processBroker, nil, nil)
+		session.AttachToBrokers(ctx, processBroker, nil, nil)
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Spawn multiple workers
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-2", events.RoleWorker))
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-3", events.RoleWorker))
 
-	// Spawn multiple workers
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-2", events.RoleWorker))
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-3", events.RoleWorker))
+		// Status changes
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
+			WithStatus(events.ProcessStatusWorking).
+			WithPhase(events.ProcessPhaseImplementing))
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-2", events.RoleWorker).
+			WithStatus(events.ProcessStatusWorking).
+			WithPhase(events.ProcessPhaseReviewing))
 
-	// Status changes
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
-		WithStatus(events.ProcessStatusWorking).
-		WithPhase(events.ProcessPhaseImplementing))
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-2", events.RoleWorker).
-		WithStatus(events.ProcessStatusWorking).
-		WithPhase(events.ProcessPhaseReviewing))
+		// Retire one worker
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
+			WithStatus(events.ProcessStatusRetired).
+			WithPhase(events.ProcessPhaseIdle))
 
-	// Retire one worker
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessStatusChange, "worker-1", events.RoleWorker).
-		WithStatus(events.ProcessStatusRetired).
-		WithPhase(events.ProcessPhaseIdle))
+		// Wait until the published events are processed
+		synctest.Wait()
 
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
+		// Close session
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
 
-	// Close session
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
+		// Verify worker metadata
+		meta, err := Load(sessionDir)
+		require.NoError(t, err)
+		require.Len(t, meta.Workers, 3)
 
-	// Verify worker metadata
-	meta, err := Load(sessionDir)
-	require.NoError(t, err)
-	require.Len(t, meta.Workers, 3)
-
-	// Find worker-1 and verify retirement
-	var worker1Found, worker2Found bool
-	for _, w := range meta.Workers {
-		if w.ID == "worker-1" {
-			worker1Found = true
-			require.False(t, w.RetiredAt.IsZero(), "worker-1 should have retirement time")
-			require.Equal(t, "idle", w.FinalPhase)
+		// Find worker-1 and verify retirement
+		var worker1Found, worker2Found bool
+		for _, w := range meta.Workers {
+			if w.ID == "worker-1" {
+				worker1Found = true
+				require.False(t, w.RetiredAt.IsZero(), "worker-1 should have retirement time")
+				require.Equal(t, "idle", w.FinalPhase)
+			}
+			if w.ID == "worker-2" {
+				worker2Found = true
+				require.True(t, w.RetiredAt.IsZero(), "worker-2 should not be retired")
+				require.Equal(t, "reviewing", w.FinalPhase)
+			}
 		}
-		if w.ID == "worker-2" {
-			worker2Found = true
-			require.True(t, w.RetiredAt.IsZero(), "worker-2 should not be retired")
-			require.Equal(t, "reviewing", w.FinalPhase)
-		}
-	}
-	require.True(t, worker1Found, "worker-1 should be in metadata")
-	require.True(t, worker2Found, "worker-2 should be in metadata")
+		require.True(t, worker1Found, "worker-1 should be in metadata")
+		require.True(t, worker2Found, "worker-2 should be in metadata")
+	})
 }
 
 // Tests for late broker attachment (simulating real initialization flow)
 
 func TestSession_LateCoordinatorAttach(t *testing.T) {
-	// This test verifies that the v2EventBus can be attached separately
-	// after the session is created, and handles both coordinator and worker events.
-	// In the new architecture, coordinator events flow through v2EventBus as
-	// ProcessEvent with Role=RoleCoordinator.
+	synctest.Test(t, func(t *testing.T) {
+		// This test verifies that the v2EventBus can be attached separately
+		// after the session is created, and handles both coordinator and worker events.
+		// In the new architecture, coordinator events flow through v2EventBus as
+		// ProcessEvent with Role=RoleCoordinator.
 
-	baseDir := t.TempDir()
-	sessionID := "test-late-coord-attach"
-	sessionDir := filepath.Join(baseDir, "session")
+		baseDir := t.TempDir()
+		sessionID := "test-late-coord-attach"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Step 1: First attach pool and message brokers
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	msgBroker := pubsub.NewBroker[message.Event]()
-	defer processBroker.Close()
-	defer msgBroker.Close()
+		// Step 1: First attach pool and message brokers
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		defer processBroker.Close()
+		defer msgBroker.Close()
 
-	session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
+		session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
 
-	// Give goroutines time to start
-	time.Sleep(10 * time.Millisecond)
+		// Verify process and message brokers are attached
+		require.Equal(t, 1, processBroker.SubscriberCount())
+		require.Equal(t, 1, msgBroker.SubscriberCount())
 
-	// Verify process and message brokers are attached
-	require.Equal(t, 1, processBroker.SubscriberCount())
-	require.Equal(t, 1, msgBroker.SubscriberCount())
+		// Publish some worker events before v2EventBus is attached
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
 
-	// Publish some worker events before v2EventBus is attached
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
+		// Step 2: Later, attach v2EventBus (handles both coordinator and worker events)
+		v2EventBus := pubsub.NewBroker[any]()
+		defer v2EventBus.Close()
 
-	// Step 2: Later, attach v2EventBus (handles both coordinator and worker events)
-	v2EventBus := pubsub.NewBroker[any]()
-	defer v2EventBus.Close()
+		session.AttachV2EventBus(ctx, v2EventBus)
 
-	session.AttachV2EventBus(ctx, v2EventBus)
+		// Verify v2EventBus is now attached
+		require.Equal(t, 1, v2EventBus.SubscriberCount())
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish coordinator events after attachment (via ProcessEvent with RoleCoordinator)
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
+			WithOutput("First coordinator message"))
 
-	// Verify v2EventBus is now attached
-	require.Equal(t, 1, v2EventBus.SubscriberCount())
+		// Wait until the published events are processed
+		synctest.Wait()
 
-	// Publish coordinator events after attachment (via ProcessEvent with RoleCoordinator)
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
-		WithOutput("First coordinator message"))
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
 
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
+		// Verify worker events were captured (from before v2EventBus attached)
+		// ProcessSpawned events now write to messages.jsonl as system messages
+		worker1Msgs := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
+		workerData, err := os.ReadFile(worker1Msgs)
+		require.NoError(t, err)
+		require.Contains(t, string(workerData), "Worker spawned")
 
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
-
-	// Verify worker events were captured (from before v2EventBus attached)
-	// ProcessSpawned events now write to messages.jsonl as system messages
-	worker1Msgs := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
-	workerData, err := os.ReadFile(worker1Msgs)
-	require.NoError(t, err)
-	require.Contains(t, string(workerData), "Worker spawned")
-
-	// Verify coordinator events were captured (from after attachment)
-	// Now writes to messages.jsonl as structured JSONL
-	coordMsgs := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
-	coordData, err := os.ReadFile(coordMsgs)
-	require.NoError(t, err)
-	require.Contains(t, string(coordData), `"role":"coordinator"`)
-	require.Contains(t, string(coordData), "First coordinator message")
+		// Verify coordinator events were captured (from after attachment)
+		// Now writes to messages.jsonl as structured JSONL
+		coordMsgs := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
+		coordData, err := os.ReadFile(coordMsgs)
+		require.NoError(t, err)
+		require.Contains(t, string(coordData), `"role":"coordinator"`)
+		require.Contains(t, string(coordData), "First coordinator message")
+	})
 }
 
 func TestSession_MCPBrokerAttach(t *testing.T) {
-	// This test verifies that the MCP broker can be attached separately
-	// after the MCP server is created during initialization.
+	synctest.Test(t, func(t *testing.T) {
+		// This test verifies that the MCP broker can be attached separately
+		// after the MCP server is created during initialization.
 
-	baseDir := t.TempDir()
-	sessionID := "test-mcp-attach"
-	sessionDir := filepath.Join(baseDir, "session")
+		baseDir := t.TempDir()
+		sessionID := "test-mcp-attach"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close(StatusCompleted) })
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close(StatusCompleted) })
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Step 1: First attach pool and message brokers (with nil for MCP)
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	msgBroker := pubsub.NewBroker[message.Event]()
-	defer processBroker.Close()
-	defer msgBroker.Close()
+		// Step 1: First attach pool and message brokers (with nil for MCP)
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		defer processBroker.Close()
+		defer msgBroker.Close()
 
-	session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
+		session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
 
-	// Give goroutines time to start
-	time.Sleep(10 * time.Millisecond)
+		// Step 2: Later, attach MCP broker (simulates after MCP server creation)
+		mcpBroker := pubsub.NewBroker[events.MCPEvent]()
+		defer mcpBroker.Close()
 
-	// Step 2: Later, attach MCP broker (simulates after MCP server creation)
-	mcpBroker := pubsub.NewBroker[events.MCPEvent]()
-	defer mcpBroker.Close()
+		session.AttachMCPBroker(ctx, mcpBroker)
 
-	session.AttachMCPBroker(ctx, mcpBroker)
+		// Verify MCP broker is attached
+		require.Equal(t, 1, mcpBroker.SubscriberCount())
 
-	// Give goroutine time to start
-	time.Sleep(10 * time.Millisecond)
+		// Publish MCP events after attachment
+		timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
+		mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
+			Timestamp:   timestamp,
+			Type:        events.MCPToolCall,
+			Method:      "tools/call",
+			ToolName:    "spawn_worker",
+			RequestJSON: []byte(`{"workerID":"worker-1"}`),
+			Duration:    50 * time.Millisecond,
+		})
 
-	// Verify MCP broker is attached
-	require.Equal(t, 1, mcpBroker.SubscriberCount())
+		mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
+			Timestamp:    timestamp.Add(100 * time.Millisecond),
+			Type:         events.MCPToolResult,
+			Method:       "tools/call",
+			ToolName:     "spawn_worker",
+			ResponseJSON: []byte(`{"success":true}`),
+			Duration:     50 * time.Millisecond,
+		})
 
-	// Publish MCP events after attachment
-	timestamp := time.Date(2025, 1, 15, 10, 30, 45, 0, time.UTC)
-	mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
-		Timestamp:   timestamp,
-		Type:        events.MCPToolCall,
-		Method:      "tools/call",
-		ToolName:    "spawn_worker",
-		RequestJSON: []byte(`{"workerID":"worker-1"}`),
-		Duration:    50 * time.Millisecond,
+		// Wait until the published events are processed
+		synctest.Wait()
+
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
+
+		// Verify MCP events were captured
+		mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
+		mcpData, err := os.ReadFile(mcpPath)
+		require.NoError(t, err)
+
+		lines := strings.Split(strings.TrimSpace(string(mcpData)), "\n")
+		require.Len(t, lines, 2)
+
+		// Parse and verify events
+		var parsed1 events.MCPEvent
+		err = json.Unmarshal([]byte(lines[0]), &parsed1)
+		require.NoError(t, err)
+		require.Equal(t, events.MCPToolCall, parsed1.Type)
+		require.Equal(t, "spawn_worker", parsed1.ToolName)
+
+		var parsed2 events.MCPEvent
+		err = json.Unmarshal([]byte(lines[1]), &parsed2)
+		require.NoError(t, err)
+		require.Equal(t, events.MCPToolResult, parsed2.Type)
 	})
-
-	mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
-		Timestamp:    timestamp.Add(100 * time.Millisecond),
-		Type:         events.MCPToolResult,
-		Method:       "tools/call",
-		ToolName:     "spawn_worker",
-		ResponseJSON: []byte(`{"success":true}`),
-		Duration:     50 * time.Millisecond,
-	})
-
-	// Give time for events to be processed
-	time.Sleep(50 * time.Millisecond)
-
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
-
-	// Verify MCP events were captured
-	mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
-	mcpData, err := os.ReadFile(mcpPath)
-	require.NoError(t, err)
-
-	lines := strings.Split(strings.TrimSpace(string(mcpData)), "\n")
-	require.Len(t, lines, 2)
-
-	// Parse and verify events
-	var parsed1 events.MCPEvent
-	err = json.Unmarshal([]byte(lines[0]), &parsed1)
-	require.NoError(t, err)
-	require.Equal(t, events.MCPToolCall, parsed1.Type)
-	require.Equal(t, "spawn_worker", parsed1.ToolName)
-
-	var parsed2 events.MCPEvent
-	err = json.Unmarshal([]byte(lines[1]), &parsed2)
-	require.NoError(t, err)
-	require.Equal(t, events.MCPToolResult, parsed2.Type)
 }
 
 func TestSession_AllFourBrokersFromAllBrokers(t *testing.T) {
-	// Integration test: Events from all broker types captured in session files
-	// This simulates the full initialization flow with staggered broker attachment
-	// In v2 architecture, coordinator events flow through v2EventBus as ProcessEvent
+	synctest.Test(t, func(t *testing.T) {
+		// Integration test: Events from all broker types captured in session files
+		// This simulates the full initialization flow with staggered broker attachment
+		// In v2 architecture, coordinator events flow through v2EventBus as ProcessEvent
 
-	baseDir := t.TempDir()
-	sessionID := "test-all-four-brokers"
-	sessionDir := filepath.Join(baseDir, "session")
+		baseDir := t.TempDir()
+		sessionID := "test-all-four-brokers"
+		sessionDir := filepath.Join(baseDir, "session")
 
-	session, err := New(sessionID, sessionDir)
-	require.NoError(t, err)
+		session, err := New(sessionID, sessionDir)
+		require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	// Create all brokers (coordinator events flow through v2EventBus)
-	v2EventBus := pubsub.NewBroker[any]()
-	processBroker := pubsub.NewBroker[events.ProcessEvent]()
-	msgBroker := pubsub.NewBroker[message.Event]()
-	mcpBroker := pubsub.NewBroker[events.MCPEvent]()
-	defer v2EventBus.Close()
-	defer processBroker.Close()
-	defer msgBroker.Close()
-	defer mcpBroker.Close()
+		// Create all brokers (coordinator events flow through v2EventBus)
+		v2EventBus := pubsub.NewBroker[any]()
+		processBroker := pubsub.NewBroker[events.ProcessEvent]()
+		msgBroker := pubsub.NewBroker[message.Event]()
+		mcpBroker := pubsub.NewBroker[events.MCPEvent]()
+		defer v2EventBus.Close()
+		defer processBroker.Close()
+		defer msgBroker.Close()
+		defer mcpBroker.Close()
 
-	// Phase 1: Attach process and message brokers first (simulating createWorkspace)
-	session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
-	time.Sleep(10 * time.Millisecond)
+		// Phase 1: Attach process and message brokers first (simulating createWorkspace)
+		session.AttachToBrokers(ctx, processBroker, msgBroker, nil)
 
-	// Phase 2: Attach MCP broker (simulating after MCP server creation)
-	session.AttachMCPBroker(ctx, mcpBroker)
-	time.Sleep(10 * time.Millisecond)
+		// Phase 2: Attach MCP broker (simulating after MCP server creation)
+		session.AttachMCPBroker(ctx, mcpBroker)
 
-	// Phase 3: Attach v2EventBus (handles both coordinator and worker events)
-	session.AttachV2EventBus(ctx, v2EventBus)
-	time.Sleep(10 * time.Millisecond)
+		// Phase 3: Attach v2EventBus (handles both coordinator and worker events)
+		session.AttachV2EventBus(ctx, v2EventBus)
 
-	// Verify all brokers are attached
-	require.Equal(t, 1, v2EventBus.SubscriberCount(), "v2EventBus should have 1 subscriber")
-	require.Equal(t, 1, processBroker.SubscriberCount(), "worker broker should have 1 subscriber")
-	require.Equal(t, 1, msgBroker.SubscriberCount(), "message broker should have 1 subscriber")
-	require.Equal(t, 1, mcpBroker.SubscriberCount(), "MCP broker should have 1 subscriber")
+		// Verify all brokers are attached
+		require.Equal(t, 1, v2EventBus.SubscriberCount(), "v2EventBus should have 1 subscriber")
+		require.Equal(t, 1, processBroker.SubscriberCount(), "worker broker should have 1 subscriber")
+		require.Equal(t, 1, msgBroker.SubscriberCount(), "message broker should have 1 subscriber")
+		require.Equal(t, 1, mcpBroker.SubscriberCount(), "MCP broker should have 1 subscriber")
 
-	// Publish events from all sources
-	timestamp := time.Now()
+		// Publish events from all sources
+		timestamp := time.Now()
 
-	// Coordinator event (via v2EventBus as ProcessEvent)
-	v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
-		WithOutput("Orchestration started"))
+		// Coordinator event (via v2EventBus as ProcessEvent)
+		v2EventBus.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessOutput, "", events.RoleCoordinator).
+			WithOutput("Orchestration started"))
 
-	// Worker event
-	processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
+		// Worker event
+		processBroker.Publish(pubsub.UpdatedEvent, events.NewProcessEvent(events.ProcessSpawned, "worker-1", events.RoleWorker))
 
-	// Message event
-	msgBroker.Publish(pubsub.UpdatedEvent, message.Event{
-		Type: message.EventPosted,
-		Entry: message.Entry{
-			ID:        "msg-001",
-			Timestamp: timestamp,
-			From:      "COORDINATOR",
-			To:        "ALL",
-			Content:   "Starting work",
-			Type:      message.MessageInfo,
-		},
+		// Message event
+		msgBroker.Publish(pubsub.UpdatedEvent, message.Event{
+			Type: message.EventPosted,
+			Entry: message.Entry{
+				ID:        "msg-001",
+				Timestamp: timestamp,
+				From:      "COORDINATOR",
+				To:        "ALL",
+				Content:   "Starting work",
+				Type:      message.MessageInfo,
+			},
+		})
+
+		// MCP event
+		mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
+			Timestamp:   timestamp,
+			Type:        events.MCPToolCall,
+			Method:      "tools/call",
+			ToolName:    "test_tool",
+			RequestJSON: []byte(`{"test":true}`),
+			Duration:    10 * time.Millisecond,
+		})
+
+		// Wait until the published events are processed
+		synctest.Wait()
+
+		// Close session to flush buffers
+		err = session.Close(StatusCompleted)
+		require.NoError(t, err)
+
+		// Verify all 4 log files have content
+
+		// 1. Coordinator chat messages (now uses messages.jsonl with structured JSONL)
+		coordMsgs := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
+		coordData, err := os.ReadFile(coordMsgs)
+		require.NoError(t, err)
+		require.Contains(t, string(coordData), "Orchestration started")
+		require.Contains(t, string(coordData), `"role":"coordinator"`)
+
+		// 2. Worker chat messages (now uses messages.jsonl with structured JSONL)
+		workerMsgs := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
+		workerData, err := os.ReadFile(workerMsgs)
+		require.NoError(t, err)
+		require.Contains(t, string(workerData), "Worker spawned")
+
+		// 3. Inter-agent messages log (unchanged)
+		messagesPath := filepath.Join(sessionDir, "messages.jsonl")
+		messagesData, err := os.ReadFile(messagesPath)
+		require.NoError(t, err)
+		require.Contains(t, string(messagesData), "Starting work")
+
+		// 4. MCP log (unchanged)
+		mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
+		mcpData, err := os.ReadFile(mcpPath)
+		require.NoError(t, err)
+		require.Contains(t, string(mcpData), "test_tool")
 	})
-
-	// MCP event
-	mcpBroker.Publish(pubsub.UpdatedEvent, events.MCPEvent{
-		Timestamp:   timestamp,
-		Type:        events.MCPToolCall,
-		Method:      "tools/call",
-		ToolName:    "test_tool",
-		RequestJSON: []byte(`{"test":true}`),
-		Duration:    10 * time.Millisecond,
-	})
-
-	// Give time for all events to be processed
-	time.Sleep(100 * time.Millisecond)
-
-	// Close session to flush buffers
-	err = session.Close(StatusCompleted)
-	require.NoError(t, err)
-
-	// Verify all 4 log files have content
-
-	// 1. Coordinator chat messages (now uses messages.jsonl with structured JSONL)
-	coordMsgs := filepath.Join(sessionDir, "coordinator", "messages.jsonl")
-	coordData, err := os.ReadFile(coordMsgs)
-	require.NoError(t, err)
-	require.Contains(t, string(coordData), "Orchestration started")
-	require.Contains(t, string(coordData), `"role":"coordinator"`)
-
-	// 2. Worker chat messages (now uses messages.jsonl with structured JSONL)
-	workerMsgs := filepath.Join(sessionDir, "workers", "worker-1", "messages.jsonl")
-	workerData, err := os.ReadFile(workerMsgs)
-	require.NoError(t, err)
-	require.Contains(t, string(workerData), "Worker spawned")
-
-	// 3. Inter-agent messages log (unchanged)
-	messagesPath := filepath.Join(sessionDir, "messages.jsonl")
-	messagesData, err := os.ReadFile(messagesPath)
-	require.NoError(t, err)
-	require.Contains(t, string(messagesData), "Starting work")
-
-	// 4. MCP log (unchanged)
-	mcpPath := filepath.Join(sessionDir, "mcp_requests.jsonl")
-	mcpData, err := os.ReadFile(mcpPath)
-	require.NoError(t, err)
-	require.Contains(t, string(mcpData), "test_tool")
 }
 
 // Tests for WriteWorkerAccountabilitySummary
