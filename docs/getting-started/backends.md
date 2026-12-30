@@ -108,7 +108,7 @@ perles
 
 - The server must be running when perles starts. If perles can't reach it, it shows a screen with the address it tried instead of the board.
 - Server mode needs a Dolt SQL server v2.6.0 or newer, as `bd` does. Older servers are unsupported: perles doesn't refuse them, but only notes the version in the [debug log](index.md#debug-mode).
-- The board refreshes when `bd` touches `.beads/last-touched`. `bd dep add` and `bd label add` don't touch it, so press `r` after those.
+- The board refreshes within about a second of any change to the database. Perles checks the database's content hash (`dolt_hashof_db()`) every second, so it also sees writes made by other clients of the same server. If the server refuses that query, perles watches `.beads/last-touched` instead, which `bd dep`, `bd label`, `bd reopen` and `bd delete` don't touch: press `r` after those.
 
 Perles reads the connection settings (host, port, user, password, database, socket, TLS) from the same `BEADS_DOLT_*` environment variables and files as `bd`. The variables are listed in [Configuration › Environment Variables](../configuration/index.md#environment-variables).
 

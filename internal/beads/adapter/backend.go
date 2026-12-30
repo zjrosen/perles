@@ -13,7 +13,9 @@ import (
 	infrabeads "github.com/zjrosen/perles/internal/beads/infrastructure"
 	"github.com/zjrosen/perles/internal/cachemanager"
 	"github.com/zjrosen/perles/internal/log"
+	"github.com/zjrosen/perles/internal/pubsub"
 	"github.com/zjrosen/perles/internal/task"
+	"github.com/zjrosen/perles/internal/watcher"
 )
 
 // Compile-time check: BeadsBackend implements task.Backend.
@@ -28,6 +30,7 @@ type BeadsBackend struct {
 	bqlCache      cachemanager.Flushable
 	depGraphCache cachemanager.Flushable
 	external      *externalBlockers
+	changes       *hashPoller
 }
 
 // NewBeadsBackend creates the beads backend for the workspace at dataDir.
@@ -106,6 +109,10 @@ func newBeadsBackend(dataDir, workDir string, deps backendDeps) (task.Backend, e
 		bqlCache:      bqlCache,
 		depGraphCache: depGraphCache,
 		external:      external,
+		changes: newHashPoller(
+			func(ctx context.Context) (string, error) { return readDatabaseHash(ctx, client.DB()) },
+			func() (manifestWatcher, error) { return watchLastTouched(client.DBPath()) },
+		),
 		services: task.BackendServices{
 			TaskExecutor:      taskExec,
 			QueryExecutor:     queryExec,
@@ -188,9 +195,23 @@ func (b *BeadsBackend) FlushCaches(ctx context.Context) error {
 	return nil
 }
 
-// Close releases all backend resources.
+// Changes returns the broker on which the backend publishes
+// watcher.DBChanged when the database's content changed (see hashPoller). The
+// first call starts the polling, so perles daemon, which never calls it, does
+// not poll. The app subscribes to it instead of watching a file. The
+// FlushCaches that follows an event only reads, so it causes no further event.
+func (b *BeadsBackend) Changes() *pubsub.Broker[watcher.WatcherEvent] {
+	b.changes.start()
+	return b.changes.broker
+}
+
+// Close stops the change polling and releases all backend resources.
 func (b *BeadsBackend) Close() error {
-	return b.client.Close()
+	var err error
+	if b.changes != nil {
+		err = b.changes.stop()
+	}
+	return errors.Join(err, b.client.Close())
 }
 
 // beadsCapabilities returns the static capabilities for the beads backend.
@@ -208,10 +229,11 @@ func beadsCapabilities() task.BackendCapabilities {
 	}
 }
 
-// doltWatcherConfig watches bd's .beads/last-touched sentinel, which bd
-// rewrites after commands that touch an issue, with a longer debounce to
-// coalesce rapid bd commands (e.g., bulk creates/deletes in a loop). The
-// watcher watches the parent of DBPath (.beads/dolt), i.e. the .beads dir.
+// doltWatcherConfig watches bd's .beads/last-touched sentinel, the fallback
+// for a server that refuses the database hash query (see hashPoller). bd
+// rewrites it after many, but not all, commands that change an issue. The
+// longer debounce coalesces rapid bd commands (e.g., bulk creates in a loop).
+// The watcher watches the parent of DBPath (.beads/dolt), i.e. the .beads dir.
 func doltWatcherConfig() task.WatcherConfig {
 	return task.WatcherConfig{
 		RelevantFiles:    []string{"last-touched"},

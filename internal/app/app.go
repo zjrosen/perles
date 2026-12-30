@@ -134,7 +134,8 @@ type closeOnce struct {
 
 // changeNotifier is implemented by backends that detect data changes
 // themselves instead of through a file watcher on Services().DBPath (the
-// beads embedded-Dolt snapshot backend, which reports DBPath ""). The app
+// beads backends: the embedded-Dolt snapshot backend, which reports DBPath "",
+// and the server-mode backend, which polls the database hash). The app
 // listens to Changes() and handles its events like file-watcher events:
 // DBChanged flushes the backend caches and reloads the active mode, and
 // WatcherError is only logged. The backend owns the broker and closes it in
@@ -142,10 +143,10 @@ type closeOnce struct {
 //
 // The FlushCaches call that follows each DBChanged must not itself cause
 // another change event, or the app and the backend would refresh each other
-// forever. A backend publishes DBChanged only after installing new data, so
-// that FlushCaches finds nothing new and must publish nothing. The snapshot
-// backend's hash gate guarantees this: the manifest hash still equals the
-// installed snapshot's, so the flush is dropped without a rebuild.
+// forever. The snapshot backend publishes DBChanged only after installing new
+// data, and its hash gate then drops the flush without a rebuild: the
+// manifest hash still equals the installed snapshot's. The server-mode
+// backend's flush only drops caches and never changes the database hash.
 type changeNotifier interface {
 	Changes() *pubsub.Broker[watcher.WatcherEvent]
 }

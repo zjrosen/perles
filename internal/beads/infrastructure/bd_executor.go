@@ -369,8 +369,9 @@ func (e *BDExecutor) SetLabels(issueID string, labels []string) error {
 // shape (issue_type, parent, dependencies) onto domain.Issue.
 //
 // --readonly is a bd global flag, so it goes before the subcommand. Plain
-// 'show --json' rewrites .beads/last-touched, which perles watches, so each
-// read would trigger a needless refresh. Read-only bd also skips migrations
+// 'show --json' rewrites .beads/last-touched, which perles watches when
+// it cannot poll the database hash, so each read would trigger a needless
+// refresh. Read-only bd also skips migrations
 // and gate files.
 func (e *BDExecutor) ShowIssue(issueID string) (*domain.Issue, error) {
 	start := time.Now()

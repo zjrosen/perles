@@ -1031,9 +1031,11 @@ key tables here; they drift. Context the generated page doesn't carry:
   the shell or user config, or bd's pin in `~/.config/beads/trusted-endpoints.json`, which perles
   only reads. An unreachable
   server and an older beads version each have their own screen
-- Auto-refresh watches `beads.db`/`beads.db-wal` (beads_rust) or `.beads/last-touched` (beads
-  server mode; `bd dep add`/`bd label add` don't touch it, follow-up perles-chl). Embedded workspaces
-  refresh from the backend's own hash-gated watch on `noms/manifest` (`Changes()` broker, `DBPath` is
+- Auto-refresh watches `beads.db`/`beads.db-wal` (beads_rust). Beads server mode polls
+  `dolt_hashof_db()` every second (`hashPoller` in `adapter/hash_poller.go`, started by the first
+  `Changes()` call, so never in `perles daemon`): every write changes it and reads don't. Only a server
+  that refuses the first hash query gets the `.beads/last-touched` watcher instead, which misses
+  `bd dep`, `bd label`, `bd reopen` and `bd delete`. Embedded workspaces refresh from the backend's own hash-gated watch on `noms/manifest` (`Changes()` broker, `DBPath` is
   empty): reads, which rewrite the manifest with the same bytes, cause no rebuild, and only installed
   snapshots send `DBChanged`. That watcher debounces 500ms with a 2s maximum wait (`manifestMaxWait`, via
   `watcher.Config.MaxWait`, which only it sets; perles-8q4), so under sustained external writes, which never

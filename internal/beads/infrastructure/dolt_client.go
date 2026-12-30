@@ -143,8 +143,9 @@ func (c *DoltClient) Close() error {
 	return c.db.Close()
 }
 
-// DBPath returns the path to the Dolt database directory. The file watcher
-// watches its parent, the .beads directory, for bd's last-touched sentinel.
+// DBPath returns the path to the Dolt database directory. The fallback file
+// watcher watches its parent, the .beads directory, for bd's last-touched
+// sentinel.
 func (c *DoltClient) DBPath() string {
 	return c.doltDir
 }
