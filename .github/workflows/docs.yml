@@ -7,6 +7,11 @@ permissions:
   contents: read
   pages: write
   id-token: write
+# GitHub Pages refuses a deployment while another is in progress, so run one at a
+# time. A running deploy finishes; only the newest waiting run is kept.
+concurrency:
+  group: pages
+  cancel-in-progress: false
 jobs:
   deploy:
     environment:
