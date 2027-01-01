@@ -115,6 +115,16 @@ func TestProjectEnvKeyAllowed(t *testing.T) {
 		"BEADS_DOLT_SECURE_FILE_PRIV":   false,
 		"DOLT_REMOTE_PASSWORD":          false,
 		"EDITOR":                        false,
+		// bd 1.5: named remotes, their tokens, credential-helper requests and
+		// secrets a credentials file may name.
+		"BD_REMOTE":                     false,
+		"BD_NO_PERSONAL_REMOTES":        false,
+		"BD_TOKEN_BUDGET":               false,
+		"BEADS_CREDENTIAL_REQUEST":      false,
+		"BEADS_OAUTH_CLIENT_SECRET":     false,
+		"BD_ANYTHING_SECRET":            false,
+		"BD_LINEAR_OAUTH_CLIENT_SECRET": true,
+		"BEADS_SECRET_NAME":             true,
 	} {
 		require.Equal(t, want, projectEnvKeyAllowed(key), key)
 	}

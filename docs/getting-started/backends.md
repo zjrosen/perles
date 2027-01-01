@@ -137,10 +137,10 @@ bd keeps `trusted-endpoints.json` in `$XDG_CONFIG_HOME/beads/` when `XDG_CONFIG_
 
 ### `.beads/.env`
 
-Like `bd`, perles also reads the connection variables from the workspace's `.beads/.env` when they are not set in your shell. It reads the file the way bd 1.4 does:
+Like `bd`, perles also reads the connection variables from the workspace's `.beads/.env` when they are not set in your shell. It reads the file the way bd 1.5 does:
 
 - Values are taken literally: a value that uses `$VAR` is ignored.
-- Keys bd refuses from that file are ignored, among them `BEADS_DOLT_SERVER_HOST`, `BEADS_CREDENTIALS_FILE`, `BEADS_SHARED_SERVER_DIR`, `BEADS_DOLT_DATA_DIR` and anything ending in `_COMMAND` or `_BIN`. Set those in your shell.
+- Keys bd refuses from that file are ignored, among them `BEADS_DOLT_SERVER_HOST`, `BEADS_CREDENTIALS_FILE`, `BEADS_SHARED_SERVER_DIR`, `BEADS_DOLT_DATA_DIR`, `BD_REMOTE`, anything starting with `BEADS_CREDENTIAL_` or `BD_TOKEN_`, and anything ending in `_COMMAND`, `_BIN` or `_SECRET`. Set those in your shell.
 
 Perles uses the file only to find the Dolt server and never passes its values on: `bd` reads the file itself, and AI agents don't see it.
 

@@ -46,7 +46,7 @@ func (e beadsEnv) lookup(key string) (value string, fromDotenv bool) {
 	return v, ok
 }
 
-// loadBeadsEnv reads <beadsDir>/.env the way bd 1.4 imports it: values taken
+// loadBeadsEnv reads <beadsDir>/.env the way bd 1.5 imports it: values taken
 // literally (bd ignores a value that $VAR expansion would change), keys
 // upper-cased, and only the keys bd admits (projectEnvKeyAllowed). BEADS_DIR is
 // skipped because perles has already resolved the directory. A missing or
@@ -128,7 +128,7 @@ func readBeadsEnvFile(path string) (values map[string]string, expanded []string,
 }
 
 // Keys bd refuses from a project .beads/.env (beads internal/creds
-// AllowedProjectEnvKey, bd 1.4.1): settings bd runs as commands, credentials it
+// AllowedProjectEnvKey, bd 1.5): settings bd runs as commands, credentials it
 // presents ahead of the user's own, settings that redirect where credentials
 // go, files bd writes, security opt-outs and the Dolt servers' data
 // directories. Each must come from the user's shell or user config.
@@ -139,9 +139,11 @@ var (
 		"BD_MAIL_DELEGATE", "BD_PAGER", "BEADS_DOLT_BIN",
 		// Credentials.
 		"BEADS_HTTP_TOKEN",
-		// Credential redirects.
+		// Credential redirects, including the named remote (and so the saved
+		// login) bd sends requests to, and the switch that turns that off.
 		"BEADS_DOLT_SERVER_HOST", "BEADS_CREDENTIALS_FILE", "BEADS_CENTRAL_CONFIG",
 		"BEADS_HTTP_CA_FILE", "BEADS_HTTP_ALLOW_INSECURE", "BEADS_SERVE_TOKEN_FILE",
+		"BD_REMOTE", "BD_NO_PERSONAL_REMOTES",
 		// Output files.
 		"BEADS_MEM_PROFILE", "BEADS_MEM_STATS", "BEADS_PROXIED_SERVER_LOG",
 		// Security opt-outs.
@@ -151,6 +153,18 @@ var (
 	}
 	// projectEnvCommandSuffixes mark any key as a command or binary bd runs.
 	projectEnvCommandSuffixes = []string{"_COMMAND", "_BIN", "_BINARY"}
+	// projectEnvCredentialPrefixes mark a credential helper's request
+	// variables (BEADS_CREDENTIAL_*) and the variables a named remote's login
+	// reads its bearer from (BD_TOKEN_*).
+	projectEnvCredentialPrefixes = []string{"BEADS_CREDENTIAL_", "BD_TOKEN_"}
+)
+
+// projectEnvSecretSuffix marks a key as a secret a credentials-file section
+// may name (client_secret_env). bd still admits the one documented key,
+// projectEnvAdmittedSecret.
+const (
+	projectEnvSecretSuffix   = "_SECRET"
+	projectEnvAdmittedSecret = "BD_LINEAR_OAUTH_CLIENT_SECRET"
 )
 
 // projectEnvKeyAllowed reports whether bd imports the upper-cased key from a
@@ -169,5 +183,10 @@ func projectEnvKeyAllowed(upper string) bool {
 			return false
 		}
 	}
-	return true
+	for _, prefix := range projectEnvCredentialPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return false
+		}
+	}
+	return !strings.HasSuffix(upper, projectEnvSecretSuffix) || upper == projectEnvAdmittedSecret
 }
