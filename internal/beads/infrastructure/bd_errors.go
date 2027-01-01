@@ -19,8 +19,15 @@ const maxBDMessageRunes = 500
 
 // Hints prefixed to bd's own text for failure classes perles can name.
 const (
-	hintMigrate           = "beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema`"
-	hintMigrateCoordinate = "beads database needs a schema migration coordinated with its remote: follow bd's guidance"
+	hintMigrate = "beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema`"
+	// hintMigrateRemote names no migrating command: which step is right
+	// (migrate with --force and push, pull, or pull first) depends on where
+	// this clone stands against its remote, and the bare `bd migrate schema`
+	// prints bd's stop for it without migrating (bd 1.4 and 1.5).
+	hintMigrateRemote = "beads database needs a schema migration, and only one clone of its Dolt remote may run it: " +
+		"run `bd migrate schema` in a terminal and follow the steps bd prints for this clone"
+	hintMigrateShared = "beads database needs a one-way schema migration, and every client of its Dolt server shares it: " +
+		"upgrade bd on each client, then run `bd migrate schema` once"
 	hintUpgradeBD         = "bd is older than the beads database: upgrade bd"
 	hintFrozen            = "workspace is frozen for a migration: retry once it finishes"
 	hintDolt              = "Dolt ≥ 2.6.0 required: upgrade dolt (and restart the Dolt server)"
@@ -302,10 +309,15 @@ func classifyBDFailure(f bdFailure, exitCode int) string {
 	case f.keys["remote_migrate_gate"],
 		strings.Contains(lower, "remote-backed"),
 		strings.Contains(lower, "shared server database"):
-		if strings.Contains(lower, "adopt") || strings.Contains(lower, "forked") {
-			return hintMigrateCoordinate
+		// bd's remote-migrate gate. A database with a Dolt remote ignores the
+		// bare `bd migrate schema` as consent: one designated clone migrates
+		// with --force and pushes, the others pull, and a clone behind its
+		// remote pulls first (beads #4259, #6575, #8975). A shared server with
+		// no remote takes the bare verb once every client is upgraded (#5920).
+		if strings.Contains(lower, "shared server database") && !strings.Contains(lower, "remote-backed") {
+			return hintMigrateShared
 		}
-		return hintMigrate
+		return hintMigrateRemote
 	case strings.Contains(lower, "gateway server owns"):
 		// The gateway's administrator migrates it, and bd's text says so.
 		return ""

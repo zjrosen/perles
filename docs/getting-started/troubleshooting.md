@@ -175,7 +175,8 @@ Perles writes through `bd`, which can refuse a write. The refusal shows up as an
 | Hint | What to do |
 |------|------------|
 | `` beads database needs a one-way schema migration: back up .beads, then run `bd migrate schema` `` | Back up `.beads`, then run `bd migrate schema` |
-| `beads database needs a schema migration coordinated with its remote: follow bd's guidance` | Follow bd's text, and the beads [upgrade guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md) for remote-backed databases |
+| `` beads database needs a schema migration, and only one clone of its Dolt remote may run it: run `bd migrate schema` in a terminal and follow the steps bd prints for this clone `` | The database syncs with a Dolt remote, so a plain `bd migrate schema` doesn't migrate it. Run it anyway: bd then prints the step for this clone. One clone migrates with `bd migrate schema --force` and publishes with `bd dolt push`; every other clone, and a clone behind its remote, runs `bd dolt pull` instead. See the beads [upgrade guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md) |
+| `` beads database needs a one-way schema migration, and every client of its Dolt server shares it: upgrade bd on each client, then run `bd migrate schema` once `` | Upgrade `bd` everywhere that uses the shared server, then run `bd migrate schema` from one workspace |
 | `bd is older than the beads database: upgrade bd` | Upgrade `bd` |
 | `workspace is frozen for a migration: retry once it finishes` | Wait for the migration to finish, then retry |
 | `Dolt ≥ 2.6.0 required: upgrade dolt (and restart the Dolt server)` | Upgrade Dolt, then restart the server (`bd dolt stop`, `bd dolt start` for a bd-managed one) |

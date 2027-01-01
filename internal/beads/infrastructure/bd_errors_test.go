@@ -209,6 +209,20 @@ func TestBDError_Classification(t *testing.T) {
   "remote_migrate_gate": {"decision": "adopt"},
   "schema_version": 1
 }`
+	// bd 1.5's stop for a clone behind its remote (#6575): a blunt stop whose
+	// remedy is a pull, never a forced migrate.
+	remoteBehind := `{
+  "error": "refusing to auto-apply 1 pending schema migration to a remote-backed database (v74 -> v75): migrating clones independently forks the schema (#4259)",
+  "hint": "Coordination decision required: only ONE clone may migrate a shared remote",
+  "remote_migrate_gate": {"pending": 1, "fallback_reason": "data-behind", "data_behind_shape": "fast-forward"},
+  "schema_version": 1
+}`
+	remoteFork := "Error: refusing to migrate a remote-backed database (v74 -> v75): this clone and the remote applied different content for migration(s) 0075 — the schema has already forked (#4259)\n"
+	sharedNoRemote := `{
+  "error": "refusing to auto-apply 1 pending schema migration to a shared server database (v74 -> v75): migrating would lock out every co-resident bd client still on the old schema (#5920)",
+  "remote_migrate_gate": {"decision": "shared-no-remote", "pending": 1},
+  "schema_version": 1
+}`
 	frozenProse := "⛔ ERROR: workspace is frozen for migration (by alice).\n" +
 		"   Reason: moving to dolt\n" +
 		"   bd update is blocked by the freeze marker at /repo/.beads/MIGRATION-FREEZE.\n" +
@@ -255,14 +269,32 @@ func TestBDError_Classification(t *testing.T) {
 		{
 			name:     "remote-backed migrate gate",
 			out:      bdFailed(1, "", remoteGate),
-			hint:     hintMigrate,
+			hint:     hintMigrateRemote,
 			contains: "remote-backed database",
 		},
 		{
 			name:     "remote-backed adopt",
 			out:      bdFailed(1, "", remoteAdopt),
-			hint:     hintMigrateCoordinate,
+			hint:     hintMigrateRemote,
 			contains: "adopt it instead",
+		},
+		{
+			name:     "remote-backed clone behind its remote (bd 1.5)",
+			out:      bdFailed(1, "", remoteBehind),
+			hint:     hintMigrateRemote,
+			contains: "(v74 -> v75)",
+		},
+		{
+			name:     "remote-backed schema fork (prose)",
+			out:      bdFailed(1, "", remoteFork),
+			hint:     hintMigrateRemote,
+			contains: "the schema has already forked",
+		},
+		{
+			name:     "shared server database without a remote",
+			out:      bdFailed(1, "", sharedNoRemote),
+			hint:     hintMigrateShared,
+			contains: "co-resident bd client",
 		},
 		{
 			name:     "migration freeze by exit code",
