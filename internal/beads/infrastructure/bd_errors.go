@@ -180,8 +180,22 @@ func parseBDFailure(stdout, stderr string) bdFailure {
 }
 
 // scan walks s line by line, decoding any JSON object that starts a line and
-// collecting the remaining lines as prose when keepProse is set.
+// collecting the remaining lines as prose when keepProse is set. bd's
+// advisories (isBDAdvisoryLine, unconfinedServerWarning) are left out of the
+// prose: bd prints them on every command, so in a failure they only push its
+// refusal back and past maxBDMessageRunes.
 func (f *bdFailure) scan(s string, keepProse bool) {
+	// held is an unconfined-server warning block read so far. It is dropped
+	// once its remedy line ends it, and kept as prose if it does not end as
+	// bd's block does, so that a changed warning never hides a refusal.
+	var held []string
+	keep := func(lines ...string) {
+		for _, l := range lines {
+			if p := cleanProseLine(l); p != "" {
+				f.prose = append(f.prose, p)
+			}
+		}
+	}
 	for s != "" {
 		line, rest, _ := strings.Cut(s, "\n")
 		trimmed := strings.TrimSpace(line)
@@ -196,12 +210,47 @@ func (f *bdFailure) scan(s string, keepProse bool) {
 			}
 		}
 		if keepProse {
-			if p := cleanProseLine(trimmed); p != "" {
-				f.prose = append(f.prose, p)
+			switch {
+			case held != nil:
+				held = append(held, trimmed)
+				if unconfinedServerWarningEnd(trimmed) {
+					held = nil
+				} else if len(held) >= unconfinedServerWarningMaxLines {
+					keep(held...)
+					held = nil
+				}
+			case unconfinedServerWarningStart(trimmed):
+				held = []string{trimmed}
+			case isBDAdvisoryLine(trimmed):
+			default:
+				keep(trimmed)
 			}
 		}
 		s = rest
 	}
+	keep(held...)
+}
+
+// isBDAdvisoryLine reports whether line is one of bd's one-line notices
+// about a setting it ignored ("beads: ignoring KEY from .beads/.env (...)",
+// a relative BEADS_SHARED_SERVER_DIR, a workspace-stored mail.delegate).
+func isBDAdvisoryLine(line string) bool {
+	return strings.HasPrefix(line, "beads: ignoring ")
+}
+
+// bd >= 1.4.1 warns, on every command, about a bd-managed Dolt server that an
+// older bd started without secure_file_priv (beads doltsecure
+// UnconfinedWarning). Each of its three forms starts with a "Warning:" line
+// naming secure_file_priv and ends, at most five lines later, with the
+// indented restart command.
+const unconfinedServerWarningMaxLines = 5
+
+func unconfinedServerWarningStart(line string) bool {
+	return strings.HasPrefix(line, "Warning: ") && strings.Contains(line, "without secure_file_priv")
+}
+
+func unconfinedServerWarningEnd(line string) bool {
+	return line == "bd dolt stop" || line == "bd dolt stop && bd dolt start"
 }
 
 // addJSON records an error object, unwrapping the BD_JSON_ENVELOPE shape.

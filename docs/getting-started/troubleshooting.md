@@ -185,6 +185,8 @@ Perles writes through `bd`, which can refuse a write. The refusal shows up as an
 
 Other refusals, such as closing an issue that still has open children, show bd's text as it is.
 
+Warnings that `bd` prints on every command are left out of the toast, so that the refusal comes first. These are its warning about a Dolt server started without `secure_file_priv` by an older bd, and its `beads: ignoring …` notices about settings it didn't use. Run any `bd` command in a terminal to see them. The `secure_file_priv` warning goes away once you restart the server: `bd dolt stop && bd dolt start`.
+
 When you save notes that `bd` won't overwrite, perles retries with `--force` if nobody changed them since you opened the issue. If someone did, the save fails with "notes were changed by someone else since this issue was opened; reopen it to see the latest notes, then save again".
 
 ---

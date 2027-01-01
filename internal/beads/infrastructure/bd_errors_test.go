@@ -354,6 +354,85 @@ func TestBDError_Classification(t *testing.T) {
 	}
 }
 
+// TestBDError_DropsAdvisories: bd >= 1.4.1 prints an unconfined-server
+// warning, and notices about ignored settings, on every command. They are
+// left out of a failure's message so bd's refusal leads it; a warning block
+// that does not end as bd's does is kept.
+func TestBDError_DropsAdvisories(t *testing.T) {
+	const (
+		serverWarning = "Warning: this workspace's Dolt server is running without secure_file_priv, likely started by an older bd, so LOAD_FILE, LOAD DATA and SELECT ... INTO OUTFILE on it are not confined.\n" +
+			"Restart it to apply the setting:\n" +
+			"  bd dolt stop && bd dolt start\n"
+		sharedWarning = "Warning: the shared Dolt server is running without secure_file_priv, likely started by an older bd, so LOAD_FILE, LOAD DATA and SELECT ... INTO OUTFILE on it are not confined.\n" +
+			"Upgrade every bd that uses the shared server first (other installs, and tools that bundle bd:\n" +
+			"an older bd that starts it again leaves the setting out), then restart it once,\n" +
+			"from any workspace that uses it:\n" +
+			"  bd dolt stop && bd dolt start\n"
+		proxiedWarning = "Warning: this workspace's proxied Dolt server is running without secure_file_priv, likely started by an older bd, so LOAD_FILE, LOAD DATA and SELECT ... INTO OUTFILE on it are not confined.\n" +
+			"Upgrade every bd that uses this server root first (other installs, and tools that bundle bd:\n" +
+			"an older bd that starts it again leaves the setting out), then stop it once;\n" +
+			"the next bd command starts it again with the setting:\n" +
+			"  bd dolt stop\n"
+		envNotice = "beads: ignoring BD_REMOTE from .beads/.env (credential target settings must come from your shell environment or user config)\n"
+		refusal   = "Error updating X-1: cannot close X-1: 1 open child issue(s); close children first or use --force to override\n"
+	)
+	// bd 1.5.1 on a server-mode workspace whose server an older bd started:
+	// `bd --readonly show <missing id> --json`.
+	showStdout := "{\n  \"error\": \"no issues found matching the provided IDs\",\n  \"schema_version\": 1\n}\n"
+	showStderr := serverWarning + "Issue X-404 not found\n"
+	gate := `{
+  "error": "refusing to auto-apply 1 pending schema migration to a remote-backed database (v74 -> v75): migrating clones independently forks the schema (#4259)",
+  "remote_migrate_gate": {"pending": 1},
+  "schema_version": 1
+}`
+
+	cases := []struct {
+		name   string
+		out    bdOutput
+		prefix string
+		hint   string
+	}{
+		{name: "workspace server warning", out: bdFailed(1, showStdout, showStderr), prefix: "bd update failed: Issue X-404 not found"},
+		{name: "shared server warning", out: bdFailed(1, "", sharedWarning+refusal), prefix: "bd update failed: Error updating X-1: cannot close X-1"},
+		{name: "proxied server warning", out: bdFailed(1, "", proxiedWarning+refusal), prefix: "bd update failed: Error updating X-1: cannot close X-1"},
+		{name: ".env notice", out: bdFailed(1, "", envNotice+refusal), prefix: "bd update failed: Error updating X-1: cannot close X-1"},
+		{
+			name:   "warning ahead of the remote-migrate gate",
+			out:    bdFailed(1, "", serverWarning+envNotice+gate),
+			prefix: "bd update failed: " + hintMigrateRemote + " — refusing to auto-apply 1 pending schema migration",
+			hint:   hintMigrateRemote,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := bdErrorFor(t, []string{"update", "X-1", "--json"}, tc.out)
+			bdErr, ok := errors.AsType[*bdError](err)
+			require.True(t, ok)
+			require.Equal(t, tc.hint, bdErr.Hint)
+			require.True(t, strings.HasPrefix(err.Error(), tc.prefix), err.Error())
+			require.NotContains(t, err.Error(), "secure_file_priv")
+			require.NotContains(t, err.Error(), "bd dolt stop")
+			require.NotContains(t, err.Error(), "beads: ignoring")
+		})
+	}
+
+	t.Run("a warning block that does not end as bd's is kept", func(t *testing.T) {
+		stderr := "Warning: a future Dolt server is running without secure_file_priv.\n" +
+			"Error: cannot close X-1: 1 open child issue(s)\n"
+		err := bdErrorFor(t, []string{"close", "X-1", "--json"}, bdFailed(1, "", stderr))
+		require.Contains(t, err.Error(), "cannot close X-1: 1 open child issue(s)")
+		require.Contains(t, err.Error(), "secure_file_priv")
+	})
+	t.Run("a long block is kept once it passes five lines", func(t *testing.T) {
+		stderr := "Warning: a future Dolt server is running without secure_file_priv.\n" +
+			"line two\nline three\nline four\nline five\n" +
+			"Error: cannot close X-1: 1 open child issue(s)\n" +
+			"  bd dolt stop\n"
+		err := bdErrorFor(t, []string{"close", "X-1", "--json"}, bdFailed(1, "", stderr))
+		require.Contains(t, err.Error(), "line five cannot close X-1: 1 open child issue(s)")
+	})
+}
+
 func TestBDError_Timeout(t *testing.T) {
 	executor := newRawTestExecutor(func(...string) bdOutput {
 		return bdOutput{ExitCode: -1, Err: errors.New("signal: killed"), TimedOut: true}
