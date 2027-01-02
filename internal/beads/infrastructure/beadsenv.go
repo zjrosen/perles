@@ -164,7 +164,7 @@ var (
 // projectEnvAdmittedSecret.
 const (
 	projectEnvSecretSuffix   = "_SECRET"
-	projectEnvAdmittedSecret = "BD_LINEAR_OAUTH_CLIENT_SECRET"
+	projectEnvAdmittedSecret = "BD_LINEAR_OAUTH_CLIENT_SECRET" //nolint:gosec // G101: an environment variable's name, not a credential
 )
 
 // projectEnvKeyAllowed reports whether bd imports the upper-cased key from a
