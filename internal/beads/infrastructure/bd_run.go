@@ -54,8 +54,9 @@ type BDRequest struct {
 	Stdin string
 	// Env holds extra KEY=VALUE entries, merged after bdEnviron: each one
 	// replaces any inherited entry with the same key, and a later entry
-	// replaces an earlier one. BD_JSON_ENVELOPE and, when the runner has a
-	// beads dir, BEADS_DIR stay pinned, so entries for them are ignored.
+	// replaces an earlier one. BD_JSON_ENVELOPE, BD_NO_PERSONAL_REMOTES and,
+	// when the runner has a beads dir, BEADS_DIR stay pinned, so entries for
+	// them are ignored.
 	Env []string
 	// Timeout bounds this invocation; zero or negative means the
 	// executor's timeout (defaultBDTimeout unless overridden).
@@ -153,18 +154,19 @@ func (e *BDExecutor) requestTimeout(req BDRequest) time.Duration {
 //
 // It drops any inherited BD_JSON_ENVELOPE (bd >= 1.3 wraps every --json
 // payload as {"schema_version":1,"data":...} when it is "1"; any other value
-// disables the envelope, so it is pinned to "0") and, when beadsDir is set,
-// any inherited BEADS_DIR, replacing it with beadsDir. Duplicate keys are
-// removed rather than relying on last-one-wins.
+// disables the envelope, so it is pinned to "0"), any inherited
+// BD_NO_PERSONAL_REMOTES (pinned to "1", see noPersonalRemotesEnv) and, when
+// beadsDir is set, any inherited BEADS_DIR, replacing it with beadsDir.
+// Duplicate keys are removed rather than relying on last-one-wins.
 func bdEnviron(base []string, beadsDir string) []string {
-	env := make([]string, 0, len(base)+2)
+	env := make([]string, 0, len(base)+3)
 	for _, kv := range base {
 		if isPinnedBDEnvKey(envKey(kv), beadsDir) {
 			continue
 		}
 		env = append(env, kv)
 	}
-	env = append(env, "BD_JSON_ENVELOPE=0")
+	env = append(env, "BD_JSON_ENVELOPE=0", noPersonalRemotesEnv)
 	if beadsDir != "" {
 		env = append(env, "BEADS_DIR="+beadsDir)
 	}
@@ -203,11 +205,23 @@ func mergeBDEnv(env, extra []string, beadsDir string) []string {
 	return append(merged, kept...)
 }
 
+// noPersonalRemotesEnv turns off bd's ambient named-remote selection
+// (bd >= 1.5: BD_REMOTE, a directory's `bd connect NAME`, the user's
+// default remote) and the login `bd remote login` saved for a connected
+// directory, as bd asks of a tool that runs bd for its own workspaces. Perles
+// reads the workspace it resolved, so every bd it runs must use that
+// workspace too, never a personal service the user's registry selects. The
+// BEADS_DIR perles sets already wins over BD_REMOTE; this also covers a run
+// without one. bd releases without named remotes ignore it.
+const noPersonalRemotesEnv = "BD_NO_PERSONAL_REMOTES=1"
+
 // isPinnedBDEnvKey reports whether bdEnviron sets key itself for beadsDir:
-// BD_JSON_ENVELOPE always, BEADS_DIR when beadsDir is set. Keys compare
-// case-insensitively, as Windows environment keys do.
+// BD_JSON_ENVELOPE and BD_NO_PERSONAL_REMOTES always, BEADS_DIR when
+// beadsDir is set. Keys compare case-insensitively, as Windows environment
+// keys do.
 func isPinnedBDEnvKey(key, beadsDir string) bool {
 	return strings.EqualFold(key, "BD_JSON_ENVELOPE") ||
+		strings.EqualFold(key, "BD_NO_PERSONAL_REMOTES") ||
 		(beadsDir != "" && strings.EqualFold(key, "BEADS_DIR"))
 }
 

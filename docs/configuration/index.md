@@ -174,6 +174,8 @@ If tracing is enabled but the tracer can't be created (for example, the trace fi
 | `BEADS_DOLT_SERVER_SOCKET` | Connect through this Unix socket instead of TCP |
 | `BEADS_DOLT_SERVER_TLS` | `1` or `true` connects with TLS; any other value connects without it. When unset, `dolt_server_tls` in `.beads/metadata.json` decides |
 
+Perles also sets `BD_NO_PERSONAL_REMOTES=1` for every `bd` command it runs, as bd 1.5 asks of tools that run `bd` for you. bd 1.5's named remotes (`BD_REMOTE`, or a directory connected with `bd connect NAME`) then never send perles' reads and writes to another service. Your own `bd` commands, and the AI agents perles starts, still use them.
+
 Server mode, how perles finds the Dolt server, confirming a remote server and `.beads/.env` are described in [Backends › Dolt server mode](../getting-started/backends.md#dolt-server-mode).
 
 The `BEADS_DOLT_*` variables only matter for the Dolt backend. See [Debug Mode](../getting-started/index.md#debug-mode) for `PERLES_DEBUG` and `PERLES_LOG`.

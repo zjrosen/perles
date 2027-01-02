@@ -20,6 +20,7 @@ func TestBDEnviron(t *testing.T) {
 		"PATH=/usr/bin",
 		"BD_JSON_ENVELOPE=1",
 		"BEADS_DIR=/inherited/.beads",
+		"BD_NO_PERSONAL_REMOTES=0",
 		"HOME=/home/me",
 	}
 
@@ -28,6 +29,7 @@ func TestBDEnviron(t *testing.T) {
 		"PATH=/usr/bin",
 		"HOME=/home/me",
 		"BD_JSON_ENVELOPE=0",
+		"BD_NO_PERSONAL_REMOTES=1",
 		"BEADS_DIR=/abs/.beads",
 	}, env)
 
@@ -38,6 +40,7 @@ func TestBDEnviron(t *testing.T) {
 		"BEADS_DIR=/inherited/.beads",
 		"HOME=/home/me",
 		"BD_JSON_ENVELOPE=0",
+		"BD_NO_PERSONAL_REMOTES=1",
 	}, env)
 }
 
@@ -52,6 +55,7 @@ func TestMergeBDEnv(t *testing.T) {
 		"BD_EXPORT_EXCLUDE_OWNERS=__perles_none__", // replaces the inherited value
 		"BD_EXPORT_EXCLUDE_OWNER=first",
 		"BD_JSON_ENVELOPE=1",                      // pinned: ignored
+		"BD_NO_PERSONAL_REMOTES=0",                // pinned: ignored
 		"beads_dir=/caller/.beads",                // pinned (keys compare case-insensitively): ignored
 		"BD_EXPORT_EXCLUDE_OWNER=__perles_none__", // a later entry replaces an earlier one
 	}, "/abs/.beads")
@@ -59,6 +63,7 @@ func TestMergeBDEnv(t *testing.T) {
 		"PATH=/usr/bin",
 		"HOME=/home/me",
 		"BD_JSON_ENVELOPE=0",
+		"BD_NO_PERSONAL_REMOTES=1",
 		"BEADS_DIR=/abs/.beads",
 		"BD_EXPORT_EXCLUDE_OWNERS=__perles_none__",
 		"BD_EXPORT_EXCLUDE_OWNER=__perles_none__",
@@ -66,7 +71,7 @@ func TestMergeBDEnv(t *testing.T) {
 
 	// Without a beads dir BEADS_DIR is not pinned, so a caller's value wins.
 	merged = mergeBDEnv(bdEnviron([]string{"BEADS_DIR=/inherited/.beads"}, ""), []string{"BEADS_DIR=/caller/.beads"}, "")
-	require.Equal(t, []string{"BD_JSON_ENVELOPE=0", "BEADS_DIR=/caller/.beads"}, merged)
+	require.Equal(t, []string{"BD_JSON_ENVELOPE=0", "BD_NO_PERSONAL_REMOTES=1", "BEADS_DIR=/caller/.beads"}, merged)
 
 	// No extra entries: bdEnviron's output is returned as is.
 	require.Equal(t, env, mergeBDEnv(env, nil, "/abs/.beads"))
@@ -90,6 +95,7 @@ case "$1" in
   env)
     printf 'BEADS_DIR=%s\n' "$BEADS_DIR"
     printf 'BD_JSON_ENVELOPE=%s\n' "${BD_JSON_ENVELOPE-unset}"
+    printf 'BD_NO_PERSONAL_REMOTES=%s\n' "${BD_NO_PERSONAL_REMOTES-unset}"
     printf 'CWD=%s\n' "$(pwd -P)"
     for a in "$@"; do printf 'ARG=%s\n' "$a"; done
     ;;
@@ -133,6 +139,7 @@ func installFakeBD(t *testing.T) {
 func TestBDExecutor_ExecBD_EnvironmentAndArgs(t *testing.T) {
 	installFakeBD(t)
 	t.Setenv("BD_JSON_ENVELOPE", "1")
+	t.Setenv("BD_NO_PERSONAL_REMOTES", "0")
 	t.Setenv("BEADS_DIR", "/should/be/replaced")
 
 	workDir := t.TempDir()
@@ -150,8 +157,9 @@ func TestBDExecutor_ExecBD_EnvironmentAndArgs(t *testing.T) {
 
 	require.Equal(t, "BEADS_DIR="+wantBeadsDir, lines[0], "BEADS_DIR is absolute and replaces the inherited one")
 	require.Equal(t, "BD_JSON_ENVELOPE=0", lines[1], "inherited envelope setting is dropped")
-	require.Equal(t, "CWD="+wantCwd, lines[2])
-	require.Equal(t, []string{"ARG=env", "ARG=--title=-dash value", "ARG=--notes=a", "b"}, lines[3:])
+	require.Equal(t, "BD_NO_PERSONAL_REMOTES=1", lines[2], "bd never selects a personal named remote")
+	require.Equal(t, "CWD="+wantCwd, lines[3])
+	require.Equal(t, []string{"ARG=env", "ARG=--title=-dash value", "ARG=--notes=a", "b"}, lines[4:])
 }
 
 func TestBDExecutor_ExecBD_StderrRefusal(t *testing.T) {
@@ -231,11 +239,12 @@ func TestBDRunner_ExtraEnv(t *testing.T) {
 	run := NewBDRunner(t.TempDir(), beadsDir)
 
 	out, err := run(context.Background(), BDRequest{
-		Args: []string{"getenv", "BD_EXPORT_EXCLUDE_OWNERS", "BD_EXPORT_EXCLUDE_OWNER", "BD_JSON_ENVELOPE", "BEADS_DIR"},
+		Args: []string{"getenv", "BD_EXPORT_EXCLUDE_OWNERS", "BD_EXPORT_EXCLUDE_OWNER", "BD_JSON_ENVELOPE", "BD_NO_PERSONAL_REMOTES", "BEADS_DIR"},
 		Env: []string{
 			"BD_EXPORT_EXCLUDE_OWNERS=__perles_none__",
 			"BD_EXPORT_EXCLUDE_OWNER=__perles_none__",
 			"BD_JSON_ENVELOPE=1",
+			"BD_NO_PERSONAL_REMOTES=0",
 			"BEADS_DIR=/caller/.beads",
 		},
 	})
@@ -244,6 +253,7 @@ func TestBDRunner_ExtraEnv(t *testing.T) {
 		"BD_EXPORT_EXCLUDE_OWNERS=__perles_none__", // overrides the inherited value
 		"BD_EXPORT_EXCLUDE_OWNER=__perles_none__",  // added
 		"BD_JSON_ENVELOPE=0",                       // still pinned
+		"BD_NO_PERSONAL_REMOTES=1",                 // still pinned
 		"BEADS_DIR=" + beadsDir,                    // still pinned
 	}, strings.Split(strings.TrimSpace(out), "\n"))
 
@@ -275,6 +285,7 @@ func TestBDRunner_ExtraEnvNoDuplicateKeys(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BD_EXPORT_EXCLUDE_OWNERS", "alice")
 	t.Setenv("BD_JSON_ENVELOPE", "1")
+	t.Setenv("BD_NO_PERSONAL_REMOTES", "0")
 
 	beadsDir := filepath.Join(t.TempDir(), ".beads")
 	out, err := NewBDRunner(t.TempDir(), beadsDir)(context.Background(), BDRequest{
@@ -291,6 +302,7 @@ func TestBDRunner_ExtraEnvNoDuplicateKeys(t *testing.T) {
 	}
 	require.Equal(t, []string{"__perles_none__"}, values["BD_EXPORT_EXCLUDE_OWNERS"])
 	require.Equal(t, []string{"0"}, values["BD_JSON_ENVELOPE"])
+	require.Equal(t, []string{"1"}, values["BD_NO_PERSONAL_REMOTES"])
 	require.Equal(t, []string{beadsDir}, values["BEADS_DIR"])
 }
 

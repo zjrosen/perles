@@ -132,10 +132,11 @@ func TestDefaultBDContextRunner_DisabledInTests(t *testing.T) {
 func TestBDContextEnv(t *testing.T) {
 	env := bdContextEnv([]string{
 		"PATH=/bin", "BD_JSON_ENVELOPE=1", "BEADS_DIR=/elsewhere", "BEADS_DOLT_SERVER_MODE=1", "BD_JSON_ENVELOPE_X=keep",
+		"BD_NO_PERSONAL_REMOTES=0",
 	}, "/abs/.beads")
 
 	require.Equal(t, []string{
-		"PATH=/bin", "BEADS_DOLT_SERVER_MODE=1", "BD_JSON_ENVELOPE_X=keep", "BEADS_DIR=/abs/.beads",
+		"PATH=/bin", "BEADS_DOLT_SERVER_MODE=1", "BD_JSON_ENVELOPE_X=keep", "BD_NO_PERSONAL_REMOTES=1", "BEADS_DIR=/abs/.beads",
 	}, env)
 }
 
@@ -146,10 +147,11 @@ func TestRunBDContextCommand(t *testing.T) {
 		t.Skip("uses a POSIX shell script")
 	}
 	t.Setenv("BD_JSON_ENVELOPE", "1")
+	t.Setenv("BD_NO_PERSONAL_REMOTES", "0")
 
 	binDir := t.TempDir()
 	script := writeFile(t, binDir, "fake-bd", `#!/bin/sh
-printf '{"args":"%s","beads_dir":"%s","envelope":"%s","pwd":"%s","bd_version":"1.3.2"}' "$*" "$BEADS_DIR" "${BD_JSON_ENVELOPE:-unset}" "$(pwd -P)"
+printf '{"args":"%s","beads_dir":"%s","envelope":"%s","no_personal_remotes":"%s","pwd":"%s","bd_version":"1.3.2"}' "$*" "$BEADS_DIR" "${BD_JSON_ENVELOPE:-unset}" "${BD_NO_PERSONAL_REMOTES:-unset}" "$(pwd -P)"
 `)
 	require.NoError(t, os.Chmod(script, 0o700)) //nolint:gosec // test script must be executable
 
@@ -163,6 +165,7 @@ printf '{"args":"%s","beads_dir":"%s","envelope":"%s","pwd":"%s","bd_version":"1
 	got := string(out)
 	require.Contains(t, got, `"args":"context --json"`)
 	require.Contains(t, got, `"envelope":"unset"`)
+	require.Contains(t, got, `"no_personal_remotes":"1"`)
 	absBeads, err := filepath.Abs(relBeads)
 	require.NoError(t, err)
 	require.Contains(t, got, `"beads_dir":"`+absBeads+`"`)

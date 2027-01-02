@@ -56,7 +56,8 @@ func defaultBDContextRunner(ctx context.Context, beadsDir, workDir string) ([]by
 }
 
 // runBDContextCommand runs `<bin> context --json` with BEADS_DIR set to the
-// absolute beadsDir and BD_JSON_ENVELOPE removed from the environment.
+// absolute beadsDir, BD_NO_PERSONAL_REMOTES set and BD_JSON_ENVELOPE removed
+// from the environment.
 func runBDContextCommand(ctx context.Context, bin, beadsDir, workDir string) ([]byte, error) {
 	absBeadsDir, err := filepath.Abs(beadsDir)
 	if err != nil {
@@ -91,18 +92,19 @@ func runBDContextCommand(ctx context.Context, bin, beadsDir, workDir string) ([]
 	return stdout.Bytes(), nil
 }
 
-// bdContextEnv returns env with BEADS_DIR replaced by beadsDir and
-// BD_JSON_ENVELOPE removed.
+// bdContextEnv returns env with BEADS_DIR replaced by beadsDir,
+// BD_NO_PERSONAL_REMOTES pinned as for every bd perles runs
+// (noPersonalRemotesEnv) and BD_JSON_ENVELOPE removed.
 func bdContextEnv(env []string, beadsDir string) []string {
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == "BEADS_DIR" || name == "BD_JSON_ENVELOPE" {
+		if name == "BEADS_DIR" || name == "BD_JSON_ENVELOPE" || name == "BD_NO_PERSONAL_REMOTES" {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, "BEADS_DIR="+beadsDir)
+	return append(out, noPersonalRemotesEnv, "BEADS_DIR="+beadsDir)
 }
 
 // bdContextTooOldError rejects a bd context answer whose bd_version is empty
